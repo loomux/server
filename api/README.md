@@ -354,7 +354,11 @@ or gave one the server refused.
     - **Blocking** (`?wait=true`): waits for the job and
       answers `200 {reply, dispatch_id, conversation_id, status, …}`, or
       `500 {error, error_class, dispatch_id, …}` if it failed or was
-      interrupted. A wait whose session ends (logout, `DELETE
+      interrupted. A failure before any agent turn started (a routing
+      failure, or a message refused before sending) also carries
+      `agent_turn_started: false`, so a client doesn't send the user to a
+      session that never existed (LOOM-319). A wait whose session ends
+      (logout, `DELETE
       /sessions/{id}`, or expiry) is `401` at once, without the reply
       (LOOM-182); the job carries on and its result is in the
       conversation.
@@ -387,6 +391,10 @@ or gave one the server refused.
       from a terminal, see the holds below) isn't typed into it: the job
       fails with `error_class` `held` (LOOM-267), and its `error` names
       who holds it.
+    - When the routing model can't decide where the message goes — both
+      its primary and escalation model failed or timed out — the job
+      fails with `error_class` `routing_failed` (LOOM-319). No agent turn
+      ran and no session exists; `agent_turn_started` is `false`.
     - `workspace_hint` (LOOM-46) is optional — a client-supplied workspace
       ID (e.g. a chat UI already focused on that workspace's conversation)
       that's folded into the router model's prompt as advisory context
@@ -394,7 +402,8 @@ or gave one the server refused.
       which workspace a message actually goes to.
   - `GET /api/v1/dispatches/{id}` — auth-gated (LOOM-80), one dispatch job:
     `{dispatch_id, conversation_id, status, reply?, error?, error_class?,
-    created_at, started_at?, finished_at?}`, `status` one of `queued`,
+    agent_turn_started?, created_at, started_at?, finished_at?}`, `status`
+    one of `queued`,
     `running`, `succeeded`, `failed`, `interrupted` (shutdown or restart
     cut it off; error class `interrupted`); `404` if unknown.
   - `GET /api/v1/workspaces` — auth-gated (LOOM-19), lists registered
@@ -549,7 +558,8 @@ or gave one the server refused.
     heuristic tier).
 
     Since LOOM-80 the same stream also carries `event: dispatch_update`,
-    `data: {dispatch_id, status, reply?, error?, error_class?, updated_at}`,
+    `data: {dispatch_id, status, reply?, error?, error_class?,
+    agent_turn_started?, updated_at}`,
     whenever one of the conversation's dispatch jobs changes. On connect it
     reports jobs still in flight (so a client reconnecting mid-turn picks
     up where it was) but not ones already finished. With the reply on the

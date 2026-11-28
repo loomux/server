@@ -221,6 +221,7 @@ GET /api/v1/conversations/{id} response .confirmations[].target_name string omit
 GET /api/v1/conversations/{id} response .confirmations[].workspace_name string omitempty
 GET /api/v1/conversations/{id} response .conversation_id string
 GET /api/v1/conversations/{id} response .dispatches []object
+GET /api/v1/conversations/{id} response .dispatches[].agent_turn_started boolean omitempty nullable
 GET /api/v1/conversations/{id} response .dispatches[].confirmation_id string omitempty
 GET /api/v1/conversations/{id} response .dispatches[].conversation_id string
 GET /api/v1/conversations/{id} response .dispatches[].created_at time
@@ -326,6 +327,7 @@ GET /api/v1/conversations/{id}/events status 500
 GET /api/v1/conversations/{id}/events status 501
 GET /api/v1/conversations/{id}/stream
 GET /api/v1/conversations/{id}/stream event:dispatch_update - object
+GET /api/v1/conversations/{id}/stream event:dispatch_update .agent_turn_started boolean omitempty nullable
 GET /api/v1/conversations/{id}/stream event:dispatch_update .dispatch_id string
 GET /api/v1/conversations/{id}/stream event:dispatch_update .error string omitempty
 GET /api/v1/conversations/{id}/stream event:dispatch_update .error_class string omitempty
@@ -400,6 +402,7 @@ GET /api/v1/credentials status 500
 GET /api/v1/dispatches/{id}
 GET /api/v1/dispatches/{id} request-header Authorization
 GET /api/v1/dispatches/{id} response - object
+GET /api/v1/dispatches/{id} response .agent_turn_started boolean omitempty nullable
 GET /api/v1/dispatches/{id} response .confirmation_id string omitempty
 GET /api/v1/dispatches/{id} response .conversation_id string
 GET /api/v1/dispatches/{id} response .created_at time
@@ -1006,6 +1009,7 @@ POST /api/v1/dispatch request-header Authorization
 POST /api/v1/dispatch request-header Idempotency-Key
 POST /api/v1/dispatch request-header Prefer
 POST /api/v1/dispatch response - object
+POST /api/v1/dispatch response .agent_turn_started boolean omitempty nullable
 POST /api/v1/dispatch response .confirmation_id string omitempty
 POST /api/v1/dispatch response .conversation_id string
 POST /api/v1/dispatch response .created_at time

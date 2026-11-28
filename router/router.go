@@ -434,8 +434,8 @@ func (r *Router) dispatch(ctx context.Context, conversationID, message string, o
 	if err != nil {
 		log.Error("routing failed", "error", err)
 		m.outcome = metrics.OutcomeFailure
-		m.errClass = string(registry.ErrorClassInternal)
-		return "", fmt.Errorf("router: dispatch: routing failed: %w", err)
+		m.errClass = string(registry.ErrorClassRoutingFailed)
+		return "", &RoutingError{Err: err}
 	}
 	// No target means nowhere to provision or run anything (LOOM-68). The
 	// routing model isn't offered either action then, but whichever model

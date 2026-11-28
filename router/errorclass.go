@@ -56,6 +56,10 @@ func classifyDispatchError(err error) string {
 	if errors.As(err, &classed) {
 		return string(classed.class)
 	}
+	var routing *RoutingError
+	if errors.As(err, &routing) {
+		return string(registry.ErrorClassRoutingFailed)
+	}
 	if errors.Is(err, targets.ErrTextTooLarge) {
 		return string(registry.ErrorClassMessageTooLarge)
 	}
@@ -76,6 +80,17 @@ func classifyDispatchError(err error) string {
 	}
 	return string(registry.ErrorClassInternal)
 }
+
+// RoutingError is a dispatch that failed before any agent turn started:
+// the routing model couldn't decide where the message goes because both
+// its primary and escalation model failed or timed out (LOOM-319). It
+// keeps the underlying error reachable for logging and classification.
+type RoutingError struct {
+	Err error
+}
+
+func (e *RoutingError) Error() string { return "router: dispatch: routing failed: " + e.Err.Error() }
+func (e *RoutingError) Unwrap() error { return e.Err }
 
 // classedError is a dispatch error that carries the class its task
 // failed with, for the job and the metrics: an agent that isn't signed

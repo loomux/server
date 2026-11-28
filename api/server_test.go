@@ -21,6 +21,7 @@ import (
 	"github.com/Loomux/server/dispatch"
 	"github.com/Loomux/server/registry"
 	"github.com/Loomux/server/registry/sqlite"
+	"github.com/Loomux/server/router"
 )
 
 const testPassword = "correct-horse-battery-staple"
@@ -87,7 +88,7 @@ func newTestServerOn(t *testing.T, store registry.Store, optsFor func(registry.S
 	dispatcher := &fakeDispatcher{}
 	dispatcher.Jobs = dispatch.New(store, func(ctx context.Context, d *registry.Dispatch) (string, error) {
 		return dispatcher.Dispatch(ctx, d.ConversationID, d.Message, d.WorkspaceHint)
-	})
+	}, dispatch.WithErrorClassifier(router.ClassifyError))
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()

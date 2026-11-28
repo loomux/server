@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -93,9 +94,44 @@ func TestClassifyError(t *testing.T) {
 		{fmt.Errorf("send message: %w", orchestrator.ErrHumanTakeover), registry.ErrorClassHeld},
 		// A turn the takeover ended is taken_over, not held.
 		{fmt.Errorf("%w: %w", orchestrator.ErrTakenOver, orchestrator.ErrHumanTakeover), registry.ErrorClassTakenOver},
+		// LOOM-319: both routing models failed or timed out; no agent turn
+		// ran, so this is not the generic internal error.
+		{&router.RoutingError{Err: errors.New("primary and escalation timed out")}, registry.ErrorClassRoutingFailed},
 	} {
 		if got := router.ClassifyError(tc.err); got != tc.want {
 			t.Errorf("ClassifyError(%v) = %q, want %q", tc.err, got, tc.want)
 		}
+	}
+}
+
+// LOOM-319: when both routing models fail, the dispatch says so and is
+// classed routing_failed; nothing is launched, so no task or session
+// exists for the user to check.
+func TestDispatch_RoutingFailure_NoAgentTurn(t *testing.T) {
+	store, exec, r, model := setup(t)
+	model.DecideFunc = func(ctx context.Context, message string, workspaces []router.WorkspaceSnapshot) (router.Decision, error) {
+		return router.Decision{}, errors.New("llmrouter: decide: primary model failed (call failed: context deadline exceeded); " +
+			"escalation model also failed: call failed: context deadline exceeded")
+	}
+
+	_, err := r.Dispatch(context.Background(), "conv-routing", "hello there")
+	if err == nil {
+		t.Fatal("Dispatch succeeded, want a routing failure")
+	}
+	if got := router.ClassifyError(err); got != registry.ErrorClassRoutingFailed {
+		t.Errorf("ClassifyError = %q, want routing_failed (%v)", got, err)
+	}
+	if !strings.Contains(err.Error(), "routing failed") {
+		t.Errorf("error = %q, want it to say routing failed", err)
+	}
+	if len(exec.sessions) != 0 {
+		t.Errorf("launched %d sessions, want none", len(exec.sessions))
+	}
+	tasks, terr := store.ListTasks(context.Background())
+	if terr != nil {
+		t.Fatalf("ListTasks: %v", terr)
+	}
+	if len(tasks) != 0 {
+		t.Errorf("created %d tasks, want none: %+v", len(tasks), tasks)
 	}
 }

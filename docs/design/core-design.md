@@ -789,6 +789,13 @@ Four independent axes:
   its target (up to 40 minutes: a stopped machine's ready wait with its
   image pulled, LOOM-222, and the probe), the limit is 45 minutes from
   the workspace's creation (LOOM-242).
+- **A routing failure is its own dispatch error** (LOOM-319): when the
+  routing model's decision call fails — both the primary model and the
+  escalation model failed or timed out — the dispatch fails with
+  `error_class` `routing_failed`, before a task exists. The API body also
+  carries `agent_turn_started: false`: nothing was launched, so there is
+  no session to inspect, and a client points at the router's model
+  provider instead.
 - **Every dispatch error after a task exists fails that task** with a
   reason and error class (LOOM-77) — a failed send, an abandoned or broken
   wait, a capture/relay failure —

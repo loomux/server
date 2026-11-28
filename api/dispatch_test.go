@@ -14,20 +14,22 @@ import (
 
 	"github.com/Loomux/server/api"
 	"github.com/Loomux/server/registry"
+	"github.com/Loomux/server/router"
 	"github.com/Loomux/server/targets"
 )
 
 // LOOM-80 dispatch jobs: see docs/design/async-dispatch-design.md.
 
 type dispatchReply struct {
-	DispatchID     string `json:"dispatch_id"`
-	ConversationID string `json:"conversation_id"`
-	Status         string `json:"status"`
-	Reply          string `json:"reply"`
-	Error          string `json:"error"`
-	ErrorClass     string `json:"error_class"`
-	ConfirmationID string `json:"confirmation_id"`
-	Code           string `json:"code"`
+	DispatchID       string `json:"dispatch_id"`
+	ConversationID   string `json:"conversation_id"`
+	Status           string `json:"status"`
+	Reply            string `json:"reply"`
+	Error            string `json:"error"`
+	ErrorClass       string `json:"error_class"`
+	AgentTurnStarted *bool  `json:"agent_turn_started"`
+	ConfirmationID   string `json:"confirmation_id"`
+	Code             string `json:"code"`
 }
 
 func postDispatch(t *testing.T, ctx context.Context, url, token string, body map[string]string, headers map[string]string) (*http.Response, dispatchReply, error) {
@@ -304,6 +306,32 @@ func TestDispatch_Failure_BlockingReturns500WithClass(t *testing.T) {
 	if resp.StatusCode != http.StatusInternalServerError || out.Error != "router: dispatch: it broke" ||
 		out.ErrorClass != "internal" || out.DispatchID == "" {
 		t.Fatalf("failed dispatch = %d %+v", resp.StatusCode, out)
+	}
+}
+
+// LOOM-319: a routing failure has its own class, and the body says no
+// agent turn started, so a client doesn't point the user at a session
+// that never existed.
+func TestDispatch_RoutingFailure_BlockingSaysNoAgentTurn(t *testing.T) {
+	srv, dispatcher, _ := newTestServer(t)
+	dispatcher.DispatchFunc = func(ctx context.Context, c, m, h string) (string, error) {
+		return "", &router.RoutingError{Err: errors.New(
+			"llmrouter: decide: primary model failed (call failed: context deadline exceeded); " +
+				"escalation model also failed: call failed: context deadline exceeded")}
+	}
+	token, _ := login(t, srv.URL, testPassword)
+	resp, out := mustPostDispatch(t, srv.URL+"/api/v1/dispatch?wait=true", token, map[string]string{"conversation_id": "c", "message": "hi"}, nil)
+	if resp.StatusCode != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500", resp.StatusCode)
+	}
+	if out.ErrorClass != "routing_failed" || !strings.Contains(out.Error, "routing failed") {
+		t.Fatalf("failed dispatch = %+v, want error_class routing_failed and the cause", out)
+	}
+	if out.AgentTurnStarted == nil || *out.AgentTurnStarted {
+		t.Fatalf("agent_turn_started = %v, want false", out.AgentTurnStarted)
+	}
+	if out.DispatchID == "" {
+		t.Fatal("no dispatch_id on a failed blocking dispatch")
 	}
 }
 
