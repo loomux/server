@@ -175,7 +175,7 @@ exists.
 
 ### SSE `GET /api/v1/conversations/{id}/stream`
 
-New `event: dispatch_update`, `data: {dispatch_id, status, reply?, error?, error_class?, updated_at}`,
+New `event: dispatch_update`, `data: {dispatch_id, status, reply?, error?, error_class?, agent_turn_started?, updated_at}`,
 sent whenever a job of this conversation changes, from the same poll loop as `task_update` (which is
 unchanged). On connect the stream sends the current state of any non-terminal job, so a client that
 reconnects mid-turn picks up where it was. Stage events (routing/provisioning/…) stay LOOM-96.

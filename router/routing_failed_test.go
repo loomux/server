@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -191,21 +192,23 @@ func TestDispatch_RoutingCutOff_ParentContextEnded(t *testing.T) {
 					}
 				}()
 			} else {
-				// The dispatch's time limit runs out during routing.
-				ctx, cancel = context.WithTimeout(context.Background(), 2*time.Second)
+				// The dispatch's time limit runs out during routing: the
+				// context expires only once the routing call has arrived, so
+				// a slow runner can't expire it before routing starts.
+				dl := newExpiringContext()
+				ctx, cancel = dl, dl.expire
+				go func() {
+					select {
+					case <-arrived:
+						dl.expire()
+					case <-time.After(30 * time.Second):
+					}
+				}()
 			}
 			defer cancel()
 			_, err = r.Dispatch(ctx, "conv-cut-off-"+tc.name, "hello there")
 			if err == nil {
 				t.Fatal("Dispatch succeeded, want it cut off")
-			}
-			if tc.cause == context.DeadlineExceeded {
-				// The deadline must have hit during routing, not before it.
-				select {
-				case <-arrived:
-				default:
-					t.Fatal("the routing call never reached the provider before the deadline")
-				}
 			}
 			if got := router.ClassifyError(err); got == registry.ErrorClassRoutingFailed {
 				t.Errorf("ClassifyError = routing_failed for a dispatch whose own context ended (%v)", err)
@@ -244,3 +247,27 @@ func TestClassifyError_RoutingWrappedAndInternalUntouched(t *testing.T) {
 }
 
 func ptr[T any](v T) *T { return &v }
+
+// expiringContext is a context whose deadline "passes" when expire is
+// called: Err is context.DeadlineExceeded from then on, as for a real
+// time limit, but the moment is the test's to choose.
+type expiringContext struct {
+	context.Context
+	done chan struct{}
+	once sync.Once
+}
+
+func newExpiringContext() *expiringContext {
+	return &expiringContext{Context: context.Background(), done: make(chan struct{})}
+}
+
+func (c *expiringContext) expire()               { c.once.Do(func() { close(c.done) }) }
+func (c *expiringContext) Done() <-chan struct{} { return c.done }
+func (c *expiringContext) Err() error {
+	select {
+	case <-c.done:
+		return context.DeadlineExceeded
+	default:
+		return nil
+	}
+}
