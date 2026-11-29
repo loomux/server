@@ -80,6 +80,11 @@ prepares it for login, we can have methods and functions for agent auth status."
    Loomux never types into the sign-in session, never completes the browser or device flow and
    never sees a credential: the person does all of it by attaching. It reads the pane only for
    the login URL, above — never automatically pastes, and never sends keys.
+
+   **Owner decision, 2026-11-29 (LOOM-317):** this reverses LOOM-316's "never captures its pane".
+   Loomux may capture the sign-in pane **for the login URL only**: the URL is returned in the
+   sign-in answer and is **never stored or logged**, and nothing else from the pane is kept,
+   stored or logged.
 4. **Cleanup.** The sign-in is done, and its session killed and forgotten, when:
    - a probe (any: pre-launch, periodic, on demand) finds the agent `logged_in` where the previous
      probe had not, with a sign-in session recorded (the person signed in there); or
