@@ -57,7 +57,8 @@ func withSignIn(types router.AgentTypeRegistry) {
 	check.Details = fakeAuthDetails
 	at.AuthCheck = &check
 	at.SignIn = &router.SignIn{Args: []string{"auth", "login"}, CredentialEnv: []string{"ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"},
-		LoginURLHosts: []string{"claude.ai", "claude.com"}}
+		LoginURLs: []router.LoginURL{{Host: "claude.ai", Path: "/oauth/authorize",
+			Params: []string{"client_id", "response_type", "code_challenge", "state"}}}}
 	types["claude-code"] = at
 }
 
@@ -187,7 +188,7 @@ func TestPrepareSignIn_ReturnsTheLoginURL(t *testing.T) {
 // A URL the CLI is still printing isn't taken: the capture waits until
 // two in a row read the same URL (LOOM-317 review).
 func TestPrepareSignIn_WaitsForTheURLToStopChanging(t *testing.T) {
-	const full = "https://claude.ai/oauth/authorize?code=true&client_id=abc&state=xyz&code_challenge=S256"
+	const full = "https://claude.ai/oauth/authorize?code=true&client_id=abc&response_type=code&state=xyz&code_challenge=S256"
 	h := signInHarness(t, router.WithSignInURLWait(3*time.Second))
 	var mu sync.Mutex
 	calls := 0
@@ -211,6 +212,58 @@ func TestPrepareSignIn_WaitsForTheURLToStopChanging(t *testing.T) {
 	}
 }
 
+// A session a dispatch opened a moment ago may still be printing its URL
+// when a sign-in call reuses it: the reuse waits for a stable URL too.
+func TestPrepareSignIn_ReusedYoungSessionWaitsForTheURL(t *testing.T) {
+	const full = "https://claude.ai/oauth/authorize?code=true&client_id=abc&response_type=code&state=xyz&code_challenge=S256"
+	h := signInHarness(t, router.WithSignInURLWait(3*time.Second))
+	h.exec.capture = full
+	if res := h.prepare(t, false); !res.Opened {
+		t.Fatalf("first prepare = %+v, want opened", res)
+	}
+	var mu sync.Mutex
+	calls := 0
+	h.exec.captureFunc = func() string {
+		mu.Lock()
+		defer mu.Unlock()
+		calls++
+		if calls == 1 {
+			return full[:len(full)-12] // still printing
+		}
+		return full
+	}
+	res := h.prepare(t, false)
+	if !res.Reused || res.LoginURL != full {
+		t.Errorf("reused result = %+v, want the whole URL", res)
+	}
+}
+
+// The capture's wait runs outside the sign-in lock: a close queued on the
+// same agent isn't held up behind it (LOOM-317 review).
+func TestPrepareSignIn_CaptureDoesNotHoldTheLock(t *testing.T) {
+	h := signInHarness(t, router.WithSignInURLWait(3*time.Second))
+	started := make(chan struct{})
+	var once sync.Once
+	h.exec.captureFunc = func() string {
+		once.Do(func() { close(started) })
+		return "" // never a URL: the prepare waits its full 3s
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = h.r.PrepareSignIn(context.Background(), h.target.ID, "claude-code", false)
+	}()
+	<-started
+	t0 := time.Now()
+	if err := h.r.CloseSignIn(context.Background(), h.target.ID, "claude-code"); err != nil {
+		t.Fatalf("CloseSignIn: %v", err)
+	}
+	if took := time.Since(t0); took > time.Second {
+		t.Errorf("CloseSignIn waited %s behind the capture", took)
+	}
+	<-done
+}
+
 // The owner's rule for the capture (2026-11-29): the login URL is only
 // returned, never stored or logged, and nothing else from the pane is
 // kept. A device code and the URL sit in the pane as sentinels; after a
@@ -219,7 +272,7 @@ func TestPrepareSignIn_WaitsForTheURLToStopChanging(t *testing.T) {
 // that carries pane text.
 func TestPrepareSignIn_URLAndPaneNeverLoggedOrStored(t *testing.T) {
 	const deviceCode = "SENTINEL-DEVICE-CODE-7Q4K"
-	const loginURL = "https://claude.ai/oauth/authorize?code=true&state=SENTINEL-STATE-9X2Z"
+	const loginURL = "https://claude.ai/oauth/authorize?code=true&client_id=abc&response_type=code&code_challenge=S256&state=SENTINEL-STATE-9X2Z"
 	for _, tc := range []struct {
 		name string
 		fail bool

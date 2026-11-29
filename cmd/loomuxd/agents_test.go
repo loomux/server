@@ -317,6 +317,22 @@ func TestAgentsSignIn_AlreadyExpiredIsNotAFailure(t *testing.T) {
 	}
 }
 
+// The CLI saying logged in while the API derives the sign-in expired (an
+// expiry already past) is not a success: it reports the expiry.
+func TestAgentsSignIn_LoggedInButExpiredIsNotSignedIn(t *testing.T) {
+	fastPoll(t)
+	expiredButLoggedIn := `{"agent_type":"claude-code","available":true,"auth_status":"logged_in","checked_at":"2026-11-20T10:05:00Z",` +
+		`"auth":{"state":"expired","method":"claude.ai","expires_at":"2026-11-20T09:00:00Z"}}`
+	api := &fakeAgentAPI{jetProbe: `{"health":{"reachable":true},"agents":[` + expiredButLoggedIn + `]}`}
+	out, errOut, code, _ := runAgentsWith(t, api, "sign-in", "-target", "jet01", "-agent", "claude-code", "-wait", "100ms")
+	if strings.Contains(out, "Signed in:") {
+		t.Errorf("output = %q, want no success for an expired sign-in", out)
+	}
+	if code == 0 || !strings.Contains(errOut, "expired") {
+		t.Errorf("exit %d, stderr %q; want the expiry reported", code, errOut)
+	}
+}
+
 // -restart while signed in (another account): the old login still says
 // logged_in, so the CLI doesn't claim the new one finished.
 func TestAgentsSignIn_RestartWhileSignedInDoesNotClaimSuccess(t *testing.T) {

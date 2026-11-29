@@ -143,6 +143,17 @@ type agentsSignInSession struct {
 	LoginURL       string         `json:"login_url"`
 }
 
+// signedIn says the agent is signed in as the API derives it: auth.state
+// logged_in with no sign-in problem (an expiry or a problem wins over the
+// CLI's own word). Only a server too old to send auth falls back to the
+// CLI's auth_status.
+func (a agentsAgent) signedIn() bool {
+	if a.Auth == nil {
+		return a.AuthStatus == "logged_in"
+	}
+	return a.Auth.State == "logged_in" && a.Auth.Problem == nil
+}
+
 // signIn is the agent's open sign-in session, if any.
 func (a agentsAgent) signIn() *agentsSignInSession {
 	if a.Auth == nil {
@@ -404,8 +415,7 @@ func agentsSignIn(c *agentsClient, target, agent string, restart, closeIt bool, 
 // accounts) isn't reported signed in before the new login finishes.
 // Every sleep and request is bounded by the wait.
 func waitForSignIn(c *agentsClient, t agentsTarget, agent string, initial agentsAgent, before *agentsSignInSession, wait time.Duration, stdout io.Writer) error {
-	if initial.Auth != nil && initial.Auth.Problem == nil &&
-		(initial.Auth.State == "logged_in" || initial.AuthStatus == "logged_in") {
+	if initial.signedIn() {
 		fmt.Fprintf(stdout, "\n%s on %s was already signed in when this sign-in opened, so Loomux can't tell when the new login finishes. "+
 			"When it has, check with `loomuxd agents status -target %s -refresh`.\n", agent, t.Name, t.Name)
 		return nil
@@ -453,11 +463,6 @@ func waitForSignIn(c *agentsClient, t agentsTarget, agent string, initial agents
 			continue
 		}
 		state = a.state()
-		if a.Auth != nil && a.Auth.Problem == nil &&
-			(a.Auth.State == "logged_in" || a.AuthStatus == "logged_in") {
-			fmt.Fprintf(stdout, "\nSigned in: %s on %s is %s now.\n", agent, t.Name, state)
-			return nil
-		}
 		// A problem counts only if it's new: another kind, or seen again
 		// after the one the sign-in started with.
 		if p := a.Auth; p != nil && p.Problem != nil &&
@@ -468,6 +473,12 @@ func waitForSignIn(c *agentsClient, t agentsTarget, agent string, initial agents
 		if a.Auth != nil && a.Auth.State == "expired" && !initialExpired {
 			return fmt.Errorf("the sign-in for %s on %s failed: the agent reports the sign-in expired; run `loomuxd agents sign-in -restart -wait 0 -target %s -agent %s` and try again",
 				agent, t.Name, t.Name, agent)
+		}
+		// Checked after every failure above, so a CLI that says logged in
+		// while the sign-in is expired is never reported signed in.
+		if a.signedIn() {
+			fmt.Fprintf(stdout, "\nSigned in: %s on %s is %s now.\n", agent, t.Name, state)
+			return nil
 		}
 		// The session gone while still signed out means the CLI's login
 		// ended without one (a cancelled browser flow, a closed shell).
