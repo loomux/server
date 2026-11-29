@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -57,6 +58,11 @@ func (e *apiError) Error() string {
 // do sends method path with body as JSON (none when nil) and decodes the
 // response into out (ignored when nil or 204).
 func (c *agentsClient) do(method, path string, body, out any) error {
+	return c.doCtx(context.Background(), method, path, body, out)
+}
+
+// doCtx is do bounded by ctx as well as the client's own timeout.
+func (c *agentsClient) doCtx(ctx context.Context, method, path string, body, out any) error {
 	var rd io.Reader
 	if body != nil {
 		b, err := json.Marshal(body)
@@ -65,7 +71,7 @@ func (c *agentsClient) do(method, path string, body, out any) error {
 		}
 		rd = bytes.NewReader(b)
 	}
-	req, err := http.NewRequest(method, c.base+path, rd)
+	req, err := http.NewRequestWithContext(ctx, method, c.base+path, rd)
 	if err != nil {
 		return err
 	}
@@ -115,7 +121,8 @@ type agentsAgent struct {
 		Plan      string     `json:"plan"`
 		ExpiresAt *time.Time `json:"expires_at"`
 		Problem   *struct {
-			Kind string `json:"kind"`
+			Kind       string    `json:"kind"`
+			ObservedAt time.Time `json:"observed_at"`
 		} `json:"problem"`
 		RateLimit *struct {
 			Resets string `json:"resets"`
@@ -384,20 +391,42 @@ func agentsSignIn(c *agentsClient, target, agent string, restart, closeIt bool, 
 		fmt.Fprintf(stdout, "Then check: loomuxd agents status -target %s -refresh\n", t.Name)
 		return nil
 	}
-	return waitForSignIn(c, t, agent, session, wait, stdout)
+	return waitForSignIn(c, t, agent, resp.Agent, session, wait, stdout)
 }
 
 // waitForSignIn re-probes agent on t until the sign-in shows or wait runs
 // out, and reports what happened (LOOM-317): the state change the person
 // otherwise never sees after pasting the hidden code. "Still waiting" is
-// not an error; a sign-in the agent reports as failed is.
-func waitForSignIn(c *agentsClient, t agentsTarget, agent string, before *agentsSignInSession, wait time.Duration, stdout io.Writer) error {
+// not an error; a sign-in the agent reports as failed is. initial is the
+// agent as the sign-in call answered: only a change from it counts, so a
+// problem or an expiry that was the reason for signing in isn't taken for
+// a new failure, and an agent signed in already (a -restart to switch
+// accounts) isn't reported signed in before the new login finishes.
+// Every sleep and request is bounded by the wait.
+func waitForSignIn(c *agentsClient, t agentsTarget, agent string, initial agentsAgent, before *agentsSignInSession, wait time.Duration, stdout io.Writer) error {
+	if initial.Auth != nil && initial.Auth.Problem == nil &&
+		(initial.Auth.State == "logged_in" || initial.AuthStatus == "logged_in") {
+		fmt.Fprintf(stdout, "\n%s on %s was already signed in when this sign-in opened, so Loomux can't tell when the new login finishes. "+
+			"When it has, check with `loomuxd agents status -target %s -refresh`.\n", agent, t.Name, t.Name)
+		return nil
+	}
+	var initialProblemKind string
+	var initialProblemAt time.Time
+	if initial.Auth != nil && initial.Auth.Problem != nil {
+		initialProblemKind, initialProblemAt = initial.Auth.Problem.Kind, initial.Auth.Problem.ObservedAt
+	}
+	initialExpired := initial.Auth != nil && initial.Auth.State == "expired"
+
 	fmt.Fprintf(stdout, "\nWaiting up to %s for the sign-in to finish; attach in another terminal (Ctrl-C to stop waiting).\n", wait)
 	deadline := time.Now().Add(wait)
-	state := "-"
+	state := initial.state()
 	var lastErr error
 	for {
-		time.Sleep(agentsSignInPoll)
+		left := time.Until(deadline)
+		if left <= 0 {
+			break
+		}
+		time.Sleep(min(agentsSignInPoll, left))
 		if !time.Now().Before(deadline) {
 			break
 		}
@@ -405,7 +434,10 @@ func waitForSignIn(c *agentsClient, t agentsTarget, agent string, before *agents
 			Agents []agentsAgent `json:"agents"`
 		}
 		path := "/api/v1/targets/" + url.PathEscape(t.ID) + "/probe"
-		if err := c.do(http.MethodPost, path, nil, &resp); err != nil {
+		ctx, cancel := context.WithDeadline(context.Background(), deadline)
+		err := c.doCtx(ctx, http.MethodPost, path, nil, &resp)
+		cancel()
+		if err != nil {
 			lastErr = err
 			continue
 		}
@@ -426,11 +458,14 @@ func waitForSignIn(c *agentsClient, t agentsTarget, agent string, before *agents
 			fmt.Fprintf(stdout, "\nSigned in: %s on %s is %s now.\n", agent, t.Name, state)
 			return nil
 		}
-		if a.Auth != nil && a.Auth.Problem != nil {
+		// A problem counts only if it's new: another kind, or seen again
+		// after the one the sign-in started with.
+		if p := a.Auth; p != nil && p.Problem != nil &&
+			(p.Problem.Kind != initialProblemKind || p.Problem.ObservedAt.After(initialProblemAt)) {
 			return fmt.Errorf("the sign-in for %s on %s failed: the agent reports %q; run `loomuxd agents sign-in -restart -wait 0 -target %s -agent %s` and try again",
 				agent, t.Name, a.Auth.Problem.Kind, t.Name, agent)
 		}
-		if a.Auth != nil && a.Auth.State == "expired" {
+		if a.Auth != nil && a.Auth.State == "expired" && !initialExpired {
 			return fmt.Errorf("the sign-in for %s on %s failed: the agent reports the sign-in expired; run `loomuxd agents sign-in -restart -wait 0 -target %s -agent %s` and try again",
 				agent, t.Name, t.Name, agent)
 		}

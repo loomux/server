@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -201,7 +203,7 @@ func (r *Router) openSignIn(ctx context.Context, target *registry.Target, agentT
 		time.Since(*rec.SignInStartedAt) < signInReuseFor {
 		url := ""
 		if captureURL {
-			url = signInLoginURL(ctx, exec, name, 0)
+			url = signInLoginURL(ctx, exec, name, entry.SignIn.LoginURLHosts, 0)
 		}
 		return &SignInResult{Agent: rec, Reused: true, LoginURL: url}, nil
 	}
@@ -223,7 +225,7 @@ func (r *Router) openSignIn(ctx context.Context, target *registry.Target, agentT
 	r.logger.Info("agent sign-in opened", "target_id", target.ID, "agent_type", agentType, "session", name)
 	url := ""
 	if captureURL {
-		url = signInLoginURL(ctx, exec, name, r.signInURLWait)
+		url = signInLoginURL(ctx, exec, name, entry.SignIn.LoginURLHosts, r.signInURLWait)
 	}
 	return &SignInResult{Agent: rec, Opened: true, LoginURL: url}, nil
 }
@@ -233,44 +235,65 @@ func (r *Router) openSignIn(ctx context.Context, target *registry.Target, agentT
 // one long token, so it stays whole in one match.
 var signInURLPattern = regexp.MustCompile(`https?://[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%]+`)
 
-// signInURLFrom is the login URL in pane, the longest http(s) URL there:
-// the OAuth URL runs to hundreds of characters, far longer than any
-// documentation link the login screen also prints. Trailing sentence
-// punctuation a screen puts after a link is dropped; empty when the pane
-// holds no URL.
-func signInURLFrom(pane string) string {
-	longest := ""
+// maxLoginURL bounds a login URL: Claude Code's OAuth URL is about 465
+// characters; anything far longer isn't one.
+const maxLoginURL = 4096
+
+// signInURLFrom is the login URL in pane: the longest https URL there
+// whose host is exactly one of hosts, the agent's login hosts (the OAuth
+// URL also dwarfs any documentation link on those hosts). A URL on any
+// other host, over maxLoginURL, or not https is never returned, however
+// long; with no hosts nothing is. Trailing sentence punctuation a screen
+// puts after a link is dropped. The result is a copy, so nothing else of
+// the pane (a device code beside the URL) stays reachable through it.
+func signInURLFrom(pane string, hosts []string) string {
+	best := ""
 	for _, m := range signInURLPattern.FindAllString(pane, -1) {
 		m = strings.TrimRight(m, ".,;:!?")
-		if len(m) > len(longest) {
-			longest = m
+		if len(m) <= len(best) || len(m) > maxLoginURL || !loginURLOn(m, hosts) {
+			continue
 		}
+		best = m
 	}
-	return longest
+	return strings.Clone(best)
+}
+
+// loginURLOn says whether raw is an https URL on exactly one of hosts.
+func loginURLOn(raw string, hosts []string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.User != nil || u.Port() != "" {
+		return false
+	}
+	return slices.Contains(hosts, strings.ToLower(u.Hostname()))
 }
 
 // signInLoginURL reads the sign-in CLI's URL from session's visible pane.
-// With wait > 0 it polls until a URL appears or wait runs out, since the
-// CLI needs a moment to print it; with wait 0 it looks once. Any capture
-// or target error is taken as "not there yet": a URL is a convenience,
-// never a reason to fail the sign-in (LOOM-317).
-func signInLoginURL(ctx context.Context, exec targets.TargetExecutor, session string, wait time.Duration) string {
+// With wait > 0 it polls until the same URL shows in two captures in a
+// row (so one the CLI was still printing isn't taken) or wait runs out,
+// returning no URL rather than an uncertain one; with wait 0 (a session
+// opened earlier, its URL long printed) it looks once. Any capture or
+// target error is taken as "not there yet" and is never logged: a URL is
+// a convenience, never a reason to fail the sign-in (LOOM-317).
+func signInLoginURL(ctx context.Context, exec targets.TargetExecutor, session string, hosts []string, wait time.Duration) string {
 	capture := func() string {
 		pane, err := exec.CapturePane(ctx, session)
 		if err != nil {
 			return ""
 		}
-		return signInURLFrom(pane)
+		return signInURLFrom(pane, hosts)
 	}
 	if wait <= 0 {
 		return capture()
 	}
 	ctx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
+	last := ""
 	for {
-		if url := capture(); url != "" {
+		url := capture()
+		if url != "" && url == last {
 			return url
 		}
+		last = url
 		select {
 		case <-ctx.Done():
 			return ""

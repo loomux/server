@@ -79,6 +79,11 @@ func ClaudeCode() router.AgentType {
 		SignIn: &router.SignIn{
 			Args:          []string{"auth", "login"},
 			CredentialEnv: []string{"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"},
+			// Claude Code 2.1.332's OAuth authorize URLs are on claude.com
+			// (/cai/oauth/authorize, the Claude subscription) and
+			// platform.claude.com (/oauth/authorize, the Console); earlier
+			// releases used claude.ai and console.anthropic.com.
+			LoginURLHosts: []string{"claude.com", "platform.claude.com", "claude.ai", "console.anthropic.com"},
 		},
 		LastMessageKey: "last_assistant_message",
 		InterruptKeys:  []string{"Escape"},
@@ -182,6 +187,8 @@ func Codex() router.AgentType {
 		// to `codex login --with-api-key`.
 		SignIn: &router.SignIn{
 			Args: []string{"login", "--device-auth"},
+			// The device page is the issuer's /codex/device (Codex 0.163.0).
+			LoginURLHosts: []string{"auth.openai.com"},
 		},
 		LastMessageKey: "last-assistant-message",
 		InterruptKeys:  []string{"Escape"},

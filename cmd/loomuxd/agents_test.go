@@ -23,6 +23,12 @@ type fakeAgentAPI struct {
 	// agent signed in (LOOM-317's wait). Read per request, so a test can
 	// set it before or during the run.
 	jetProbe string
+	// jetSignIn, when set, is the agent the claude-code sign-in call on
+	// jet01 answers with (its state when the sign-in opened).
+	jetSignIn string
+	// probeDelay holds each jet01 probe this long (or until the client
+	// gives up): a stalled target.
+	probeDelay time.Duration
 }
 
 const (
@@ -83,8 +89,15 @@ func (f *fakeAgentAPI) handler(t *testing.T) http.Handler {
 	mux.HandleFunc("POST /api/v1/targets/t-jet/probe", func(w http.ResponseWriter, r *http.Request) {
 		record(r)
 		f.mu.Lock()
-		body := f.jetProbe
+		body, delay := f.jetProbe, f.probeDelay
 		f.mu.Unlock()
+		if delay > 0 {
+			select {
+			case <-time.After(delay):
+			case <-r.Context().Done():
+				return
+			}
+		}
 		if body == "" {
 			body = `{"health":{"reachable":true},"agents":[{"agent_type":"claude-code","available":true,"auth_status":"logged_in",` +
 				`"checked_at":"2026-11-20T11:00:00Z","auth":{"state":"logged_in","method":"claude.ai"}}]}`
@@ -93,7 +106,13 @@ func (f *fakeAgentAPI) handler(t *testing.T) http.Handler {
 	})
 	mux.HandleFunc("POST /api/v1/targets/t-jet/agents/claude-code/sign-in", func(w http.ResponseWriter, r *http.Request) {
 		record(r)
-		reply(w, 200, `{"agent":`+jet01ClaudeOpened+`,"opened":true,"reused":false}`)
+		f.mu.Lock()
+		agent := f.jetSignIn
+		f.mu.Unlock()
+		if agent == "" {
+			agent = jet01ClaudeOpened
+		}
+		reply(w, 200, `{"agent":`+agent+`,"opened":true,"reused":false}`)
 	})
 	mux.HandleFunc("POST /api/v1/targets/t-sc1/agents/codex/sign-in", func(w http.ResponseWriter, r *http.Request) {
 		record(r)
@@ -240,6 +259,105 @@ func TestAgentsSignIn_Failed(t *testing.T) {
 	_, errOut, code, _ := runAgentsWith(t, api, "sign-in", "-target", "jet01", "-agent", "claude-code", "-wait", "100ms")
 	if code == 0 || !strings.Contains(errOut, "failed") || !strings.Contains(errOut, "invalid_credentials") {
 		t.Errorf("exit %d, stderr %q; want a failed sign-in report", code, errOut)
+	}
+}
+
+// fastPoll makes the wait loop poll every millisecond for one test.
+func fastPoll(t *testing.T) {
+	old := agentsSignInPoll
+	agentsSignInPoll = time.Millisecond
+	t.Cleanup(func() { agentsSignInPoll = old })
+}
+
+// claudeWith is jet01's claude-code entry with the given auth state and
+// optional problem JSON, its sign-in session open.
+func claudeWith(state, problem string) string {
+	p := ""
+	if problem != "" {
+		p = `"problem":` + problem + `,`
+	}
+	return `{"agent_type":"claude-code","available":true,"auth_status":"logged_out","checked_at":"2026-11-20T10:00:00Z",` +
+		`"auth":{"state":"` + state + `","method":"none",` + p + jet01SignIn + `}}`
+}
+
+// LOOM-317 review: the problem that was the reason for signing in (seen
+// before the sign-in opened) isn't a new failure; the wait goes on.
+func TestAgentsSignIn_TheProblemItOpenedForIsNotAFailure(t *testing.T) {
+	fastPoll(t)
+	old := `{"kind":"expired","observed_at":"2026-11-20T09:00:00Z"}`
+	api := &fakeAgentAPI{jetSignIn: claudeWith("expired", old),
+		jetProbe: `{"health":{"reachable":true},"agents":[` + claudeWith("expired", old) + `]}`}
+	out, errOut, code, _ := runAgentsWith(t, api, "sign-in", "-target", "jet01", "-agent", "claude-code", "-wait", "30ms")
+	if code != 0 || !strings.Contains(out, "Still waiting") {
+		t.Errorf("exit %d, stdout %q, stderr %q; want still waiting, not a failure", code, out, errOut)
+	}
+}
+
+// The same kind seen again after the sign-in opened is a new failure.
+func TestAgentsSignIn_TheProblemSeenAgainIsAFailure(t *testing.T) {
+	fastPoll(t)
+	api := &fakeAgentAPI{jetSignIn: claudeWith("expired", `{"kind":"expired","observed_at":"2026-11-20T09:00:00Z"}`),
+		jetProbe: `{"health":{"reachable":true},"agents":[` +
+			claudeWith("expired", `{"kind":"expired","observed_at":"2026-11-20T10:05:00Z"}`) + `]}`}
+	_, errOut, code, _ := runAgentsWith(t, api, "sign-in", "-target", "jet01", "-agent", "claude-code", "-wait", "100ms")
+	if code == 0 || !strings.Contains(errOut, "failed") {
+		t.Errorf("exit %d, stderr %q; want a failed sign-in", code, errOut)
+	}
+}
+
+// An agent already expired when the sign-in opened isn't a failure for
+// still being expired.
+func TestAgentsSignIn_AlreadyExpiredIsNotAFailure(t *testing.T) {
+	fastPoll(t)
+	api := &fakeAgentAPI{jetSignIn: claudeWith("expired", ""),
+		jetProbe: `{"health":{"reachable":true},"agents":[` + claudeWith("expired", "") + `]}`}
+	out, errOut, code, _ := runAgentsWith(t, api, "sign-in", "-target", "jet01", "-agent", "claude-code", "-wait", "30ms")
+	if code != 0 || !strings.Contains(out, "Still waiting") {
+		t.Errorf("exit %d, stdout %q, stderr %q; want still waiting", code, out, errOut)
+	}
+}
+
+// -restart while signed in (another account): the old login still says
+// logged_in, so the CLI doesn't claim the new one finished.
+func TestAgentsSignIn_RestartWhileSignedInDoesNotClaimSuccess(t *testing.T) {
+	fastPoll(t)
+	api := &fakeAgentAPI{jetSignIn: `{"agent_type":"claude-code","available":true,"auth_status":"logged_in",` +
+		`"checked_at":"2026-11-20T10:00:00Z","auth":{"state":"logged_in","method":"claude.ai",` + jet01SignIn + `}}`}
+	out, errOut, code, got := runAgentsWith(t, api, "sign-in", "-target", "jet01", "-agent", "claude-code", "-restart", "-wait", "100ms")
+	if code != 0 {
+		t.Fatalf("exit %d, stderr %s", code, errOut)
+	}
+	if strings.Contains(out, "Signed in:") || !strings.Contains(out, "was already signed in") {
+		t.Errorf("output = %q, want no success claim and the already-signed-in note", out)
+	}
+	for _, r := range got.requests {
+		if r == "POST /api/v1/targets/t-jet/probe" {
+			t.Errorf("probed while there's nothing it could tell: %q", got.requests)
+		}
+	}
+}
+
+// The wait is a deadline: a short one doesn't sleep a whole poll, and a
+// stalled probe is cut off at it rather than at the client's 2 minutes.
+func TestAgentsSignIn_WaitIsADeadline(t *testing.T) {
+	start := time.Now()
+	api := &fakeAgentAPI{jetProbe: `{"health":{"reachable":true},"agents":[` + jet01ClaudeOpen + `]}`}
+	if _, errOut, code, _ := runAgentsWith(t, api, "sign-in", "-target", "jet01", "-agent", "claude-code", "-wait", "50ms"); code != 0 {
+		t.Fatalf("exit %d, stderr %s", code, errOut)
+	}
+	if took := time.Since(start); took > 2*time.Second {
+		t.Errorf("a 50ms wait took %s (the 5s poll wasn't bounded)", took)
+	}
+
+	fastPoll(t)
+	start = time.Now()
+	stalled := &fakeAgentAPI{probeDelay: time.Minute}
+	out, errOut, code, _ := runAgentsWith(t, stalled, "sign-in", "-target", "jet01", "-agent", "claude-code", "-wait", "200ms")
+	if code != 0 || !strings.Contains(out, "Still waiting") {
+		t.Errorf("exit %d, stdout %q, stderr %q; want still waiting", code, out, errOut)
+	}
+	if took := time.Since(start); took > 5*time.Second {
+		t.Errorf("a 200ms wait with a stalled probe took %s", took)
 	}
 }
 

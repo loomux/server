@@ -1,10 +1,17 @@
 package router_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"io/fs"
+	"log/slog"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -49,7 +56,8 @@ func withSignIn(types router.AgentTypeRegistry) {
 	check := *at.AuthCheck
 	check.Details = fakeAuthDetails
 	at.AuthCheck = &check
-	at.SignIn = &router.SignIn{Args: []string{"auth", "login"}, CredentialEnv: []string{"ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"}}
+	at.SignIn = &router.SignIn{Args: []string{"auth", "login"}, CredentialEnv: []string{"ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"},
+		LoginURLHosts: []string{"claude.ai", "claude.com"}}
 	types["claude-code"] = at
 }
 
@@ -173,6 +181,100 @@ func TestPrepareSignIn_ReturnsTheLoginURL(t *testing.T) {
 	// Handed back, the open session's URL is read again.
 	if reused := h.prepare(t, false); !reused.Reused || reused.LoginURL != loginURL {
 		t.Errorf("reused result = %+v, want the same URL", reused)
+	}
+}
+
+// A URL the CLI is still printing isn't taken: the capture waits until
+// two in a row read the same URL (LOOM-317 review).
+func TestPrepareSignIn_WaitsForTheURLToStopChanging(t *testing.T) {
+	const full = "https://claude.ai/oauth/authorize?code=true&client_id=abc&state=xyz&code_challenge=S256"
+	h := signInHarness(t, router.WithSignInURLWait(3*time.Second))
+	var mu sync.Mutex
+	calls := 0
+	h.exec.captureFunc = func() string {
+		mu.Lock()
+		defer mu.Unlock()
+		calls++
+		if calls == 1 {
+			return "Open this URL:\n" + full[:40] + "\n" // half printed
+		}
+		return "Open this URL:\n" + full + "\n"
+	}
+	res := h.prepare(t, false)
+	if res.LoginURL != full {
+		t.Errorf("login URL = %q, want the whole URL %q", res.LoginURL, full)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if calls < 3 {
+		t.Errorf("%d captures, want the URL confirmed by a second identical one", calls)
+	}
+}
+
+// The owner's rule for the capture (2026-11-29): the login URL is only
+// returned, never stored or logged, and nothing else from the pane is
+// kept. A device code and the URL sit in the pane as sentinels; after a
+// sign-in, neither is in the logs (at any level), the agent's row, or any
+// byte of the database files — nor when the capture fails with an error
+// that carries pane text.
+func TestPrepareSignIn_URLAndPaneNeverLoggedOrStored(t *testing.T) {
+	const deviceCode = "SENTINEL-DEVICE-CODE-7Q4K"
+	const loginURL = "https://claude.ai/oauth/authorize?code=true&state=SENTINEL-STATE-9X2Z"
+	for _, tc := range []struct {
+		name string
+		fail bool
+	}{{"captured", false}, {"capture fails", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			logger := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+			h := signInHarness(t, router.WithSignInURLWait(500*time.Millisecond), router.WithLogger(logger))
+			pane := "Use code " + deviceCode + " at\n" + loginURL + "\nPaste code here if prompted > "
+			if tc.fail {
+				h.exec.captureErr = errors.New("capture failed near: " + pane)
+			} else {
+				h.exec.capture = pane
+			}
+			res := h.prepare(t, false)
+			if tc.fail && res.LoginURL != "" {
+				t.Errorf("login URL = %q from a failed capture, want none", res.LoginURL)
+			}
+			if !tc.fail && res.LoginURL != loginURL {
+				t.Errorf("login URL = %q, want %q", res.LoginURL, loginURL)
+			}
+			for _, s := range []string{deviceCode, "SENTINEL-STATE-9X2Z"} {
+				if strings.Contains(logs.String(), s) {
+					t.Errorf("logs carry %q:\n%s", s, logs.String())
+				}
+				if strings.Contains(res.LoginURL, deviceCode) {
+					t.Errorf("login URL carries the device code")
+				}
+				row, err := h.store.GetTargetAgent(context.Background(), h.target.ID, "claude-code")
+				if err != nil {
+					t.Fatalf("GetTargetAgent: %v", err)
+				}
+				if dump := fmt.Sprintf("%+v", *row); strings.Contains(dump, s) {
+					t.Errorf("the agent row stores %q: %s", s, dump)
+				}
+			}
+			// Every file the test's store wrote (db, WAL, SHM) shares the
+			// parent of this test's temp directories.
+			root := filepath.Dir(t.TempDir())
+			_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+				if err != nil || d.IsDir() {
+					return nil
+				}
+				b, rerr := os.ReadFile(p)
+				if rerr != nil {
+					return nil
+				}
+				for _, s := range []string{deviceCode, "SENTINEL-STATE-9X2Z"} {
+					if bytes.Contains(b, []byte(s)) {
+						t.Errorf("%s holds %q", p, s)
+					}
+				}
+				return nil
+			})
+		})
 	}
 }
 

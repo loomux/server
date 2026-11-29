@@ -3,8 +3,10 @@
 - Agent sign-in works from any terminal width (LOOM-317): the `loomux-signin-<agent type>` tmux
   session is created 80x24 instead of 220x50, so attaching from a narrower terminal can't scroll
   its login URL off the top. `POST /api/v1/targets/{id}/agents/{agent_type}/sign-in` now returns
-  the URL the CLI printed (`sign_in.login_url`) and a `capture_command` that prints the whole pane
-  again; `loomuxd agents sign-in` and `status` print them next to the attach command, along with
+  the URL the CLI printed (`sign_in.login_url`: only an https URL on the agent's own login hosts,
+  never stored or logged) and a `capture_command` that prints the whole pane again; `loomuxd agents sign-in` and `status` print them next to the attach command, along with
   "the code won't echo as you type it: paste it once, then press Enter".
 - `loomuxd agents sign-in` waits after opening the sign-in (default 3m, `-wait 0` doesn't) and
   reports the state change instead of silence: signed in, still waiting, or failed (LOOM-317).
+  A problem already recorded when it opened isn't taken for a new failure, and an agent already
+  signed in (`-restart`) isn't reported signed in early.

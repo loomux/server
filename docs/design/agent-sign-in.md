@@ -63,8 +63,14 @@ prepares it for login, we can have methods and functions for agent auth status."
      it wrapped;
    - reads the login URL back from the session's visible pane (`capture-pane -p -J`, polled for a
      few seconds while the CLI prints it) and returns it as `login_url`, so it can be opened or
-     copied without attaching at all (LOOM-317). Only the longest http(s) URL is taken: never the
-     rest of the pane, and never stored or logged;
+     copied without attaching at all (LOOM-317). Only an https URL on one of the agent type's
+     `LoginURLHosts` (fixed adapter configuration: Claude Code's `claude.com`,
+     `platform.claude.com`, `claude.ai`, `console.anthropic.com`; Codex's `auth.openai.com`),
+     at most 4096 characters, is taken: the longest such one, and only once two captures in a row
+     show the same URL, so one still being printed isn't returned. Any other link the pane shows,
+     however long, is ignored, and when unsure no URL is returned (the capture command is the
+     fallback). Never the rest of the pane, and never stored or logged; the returned URL is a copy,
+     so the rest of the capture isn't kept alive through it;
    - records the session and its start time on the `target_agents` row and returns the attach
      command (`tmux -L <socket> attach -t <session>`) plus the same `attach_commands` list
      attach-info gives (ssh form for SSH targets, plugin forms for machines), and the
@@ -182,6 +188,11 @@ echo as you type it: paste it once, then press Enter"; `status` prints the same 
 sign-in. Then it waits (default 3m, `-wait 0` doesn't) by re-probing the agent, and reports the
 change the hidden code input otherwise hides: signed in, still waiting, or failed (a problem the
 agent reports, an expired sign-in, or the session closing while still signed out) (LOOM-317).
+Only a change from the state the sign-in call answered with counts: a problem or an expiry that was
+already recorded when the sign-in opened (often the reason for it) isn't a failure until it is seen
+again later, and an agent already signed in (a `-restart` to switch accounts) is not reported
+signed in, since Loomux can't tell when the new login finishes; it says so instead. The wait is a
+deadline: no sleep or probe outlasts it.
 
 The TUI client (`loomux`, its own repo) and the web client can show the same `login_url`,
 `capture_command` and hint from these fields; nothing else about the client changes.
@@ -196,7 +207,8 @@ The TUI client (`loomux`, its own repo) and the web client can show the same `lo
   credential. Never: the auth check's raw output, email, organisation, account IDs, key fragments,
   the rest of the sign-in pane, device codes. The URL is not logged.
 - **Loomux never signs in.** No `send-keys`, no paste. Its only pane read is the login-URL capture
-  on the sign-in call (LOOM-317), which keeps the longest URL and discards everything else. The
+  on the sign-in call (LOOM-317), which keeps one URL on the agent's login hosts and discards
+  everything else. The
   command it runs is fixed adapter configuration; neither the routing model nor an API caller
   supplies or alters it (the agent type is looked up, never interpolated: the session name is the
   agent type reduced to `[a-z0-9-]`).
