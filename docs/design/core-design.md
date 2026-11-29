@@ -321,7 +321,13 @@ the row it read before `NewSession`, and a task's end (complete, finish, fail)
 sets `idle` only a workspace still `active` on the current row, so neither
 undoes an archive. (Should a workspace be archived behind the orchestrator's
 back during a launch, the launch stops its session; if the session can't be
-stopped, the task stays running and visible rather than failed.) Only tmux's own answer
+stopped, the task stays running and visible rather than failed.) The
+provisioning outcome (`idle` with its path, or `failed`) and the reaper's
+stale-provisioning `failed` are written the same way, only on a workspace still
+`provisioning`, so neither undoes an archive or a finished provisioning. A
+session tmux couldn't be asked about is never treated as gone: a resumed
+dispatch fails its turn but leaves the task running, and startup
+reconciliation logs it and leaves it. Only tmux's own answer
 ("can't find session", "no server running") counts as a session gone; a
 `has-session` that couldn't run (tmux missing, a permission error) is an
 error, never "gone".

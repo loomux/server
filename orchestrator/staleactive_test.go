@@ -339,6 +339,18 @@ func TestReaper_Sweep_UnreachableTargetKeepsActive(t *testing.T) {
 type hookStore struct {
 	registry.Store
 	inApply func()
+	// afterGet runs once, after a GetWorkspace of afterGetID returns.
+	afterGet   func()
+	afterGetID string
+}
+
+func (h *hookStore) GetWorkspace(ctx context.Context, id string) (*registry.Workspace, error) {
+	w, err := h.Store.GetWorkspace(ctx, id)
+	if hook := h.afterGet; hook != nil && id == h.afterGetID {
+		h.afterGet = nil
+		hook()
+	}
+	return w, err
 }
 
 func (h *hookStore) UpdateWorkspaceIf(ctx context.Context, id string, apply func(*registry.Workspace) error) error {
@@ -556,5 +568,41 @@ func TestLaunch_IntoAnArchivedWorkspaceIsRefused(t *testing.T) {
 	tasks, _ := store.ListTasksByWorkspace(ctx, ws.ID)
 	if n != 0 || len(tasks) != 0 {
 		t.Errorf("sessions %d, tasks %d; want none", n, len(tasks))
+	}
+}
+
+// The stale-provisioning sweep marks a workspace failed only if it is
+// still the provisioning it judged stale, on the row as it is now: a
+// provisioning that finished (or an archive) after the sweep's read stands.
+func TestReaper_Sweep_StaleProvisioningDoesNotOverwriteANewerStatus(t *testing.T) {
+	base, ws, exec, _, _ := setup(t)
+	store := &hookStore{Store: base}
+	o := orchestrator.New(store, exec.factory(), detectortest.NewManualDetector())
+	ctx := context.Background()
+	stale := newProvisioningWorkspace(t, base, ws.TargetID, "stale")
+	store.afterGetID = stale.ID
+	store.afterGet = func() {
+		cur, err := base.GetWorkspace(ctx, stale.ID)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		cur.Status = registry.WorkspaceStatusIdle // the recipe finished just now
+		cur.Path = "/srv/stale"
+		if err := base.UpdateWorkspace(ctx, cur); err != nil {
+			t.Error(err)
+		}
+	}
+	now := stale.CreatedAt.Add(2 * time.Hour)
+	reaper := orchestrator.NewReaper(o, time.Hour,
+		orchestrator.WithReaperLogger(func(string, ...any) {}),
+		orchestrator.WithStaleProvisioningAfter(time.Hour),
+		orchestrator.WithReaperClock(func() time.Time { return now }))
+	reaper.Sweep(ctx)
+	if store.afterGet != nil {
+		t.Fatal("the sweep never read the stale workspace")
+	}
+	if got := workspaceStatus(t, base, stale.ID); got != registry.WorkspaceStatusIdle {
+		t.Errorf("status %q, want idle (the provisioning that finished stands)", got)
 	}
 }

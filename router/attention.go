@@ -254,7 +254,8 @@ func (r *Router) failTurnOnError(ctx context.Context, log *slog.Logger, taskID s
 		return
 	}
 	log.Error("agent dispatch failed", "task_id", taskID, "error", err)
-	if taskID == "" || errors.Is(err, orchestrator.ErrHumanTakeover) || errors.Is(err, orchestrator.ErrStatusChanged) {
+	if taskID == "" || errors.Is(err, orchestrator.ErrHumanTakeover) || errors.Is(err, orchestrator.ErrStatusChanged) ||
+		errors.Is(err, errSessionUnknown) {
 		return
 	}
 	if ClassifyError(err) == registry.ErrorClassMessageTooLarge {

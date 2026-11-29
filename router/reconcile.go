@@ -22,6 +22,10 @@ var (
 // was down is failed (LOOM-82).
 const restartLostReason = "its session was gone after loomuxd restarted"
 
+// errSessionUnknown marks a turn that failed because its session couldn't
+// be checked (not "gone"): its task is left as it is (LOOM-318).
+var errSessionUnknown = errors.New("its session couldn't be checked; the task is left as it is")
+
 // ResumeDispatch is how a dispatch job a previous loomuxd left running
 // carries on (LOOM-82): when its conversation has an agent task still
 // running, the returned func waits on that agent's turn — waiting is
@@ -54,7 +58,10 @@ func (r *Router) ResumeDispatch(ctx context.Context, d *registry.Dispatch) (task
 
 		live, err := r.sessionIsLiveAtBoot(ctx, task)
 		if err != nil {
-			return "", fmt.Errorf("router: resume: %w", err)
+			// Unknown is not gone (LOOM-318): the turn fails, the task is
+			// left as it is (failTurnOnError skips errSessionUnknown), so a
+			// session that may still run isn't hidden as failed.
+			return "", fmt.Errorf("router: resume: %w: %w", errSessionUnknown, err)
 		}
 		if !live {
 			if err := r.orch.Fail(ctx, task.ID, task.Status, registry.TaskFailure{
@@ -126,8 +133,14 @@ func (r *Router) ReconcileTasks(ctx context.Context, left []*registry.Task, skip
 	for len(pending) > 0 {
 		var retry []*registry.Task
 		for _, t := range pending {
-			if errors.Is(r.reconcileTask(ctx, t), targets.ErrUnreachable) {
+			switch err := r.reconcileTask(ctx, t); {
+			case errors.Is(err, targets.ErrUnreachable):
 				retry = append(retry, t)
+			case err != nil:
+				// tmux couldn't answer (LOOM-318): not "gone", so the task is
+				// left as it is; the next message to it, or the sweep, looks again.
+				r.logger.Warn("task not reconciled: its session couldn't be checked", "task_id", t.ID,
+					"workspace_id", t.WorkspaceID, "error", err)
 			}
 		}
 		if len(retry) == 0 || time.Now().After(deadline) {
@@ -146,7 +159,7 @@ func (r *Router) ReconcileTasks(ctx context.Context, left []*registry.Task, skip
 }
 
 // reconcileTask settles one task for ReconcileTasks. It returns an
-// error only when the target couldn't be reached.
+// error when the target couldn't be reached, or tmux couldn't be asked.
 func (r *Router) reconcileTask(ctx context.Context, t *registry.Task) error {
 	log := r.logger.With("task_id", t.ID, "workspace_id", t.WorkspaceID, "task_kind", string(t.Kind))
 	exec, err := r.executorFor(ctx, t)

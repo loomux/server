@@ -314,10 +314,22 @@ func (r *Reaper) failStaleProvisioning(ctx context.Context, workspaces []*regist
 			since, from = *cur.LastUsedAt, "its recipe started"
 		}
 		age := now.Sub(since).Round(time.Second)
-		cur.Status = registry.WorkspaceStatusFailed
-		cur.StatusReason = fmt.Sprintf("provisioning did not finish: still provisioning %s after %s, "+
+		reason := fmt.Sprintf("provisioning did not finish: still provisioning %s after %s, "+
 			"with nothing left running it (Loomux restarted mid-provisioning, or the row predates bounded provisioning)", age, from)
-		if err := r.orch.store.UpdateWorkspace(ctx, cur); err != nil {
+		// On the row as it is now, in one transaction (LOOM-318): a
+		// provisioning that finished, or a status set, since the read stands.
+		err = r.orch.store.UpdateWorkspaceIf(ctx, ws.ID, func(c *registry.Workspace) error {
+			if c.Status != registry.WorkspaceStatusProvisioning || !sameTime(c.LastUsedAt, cur.LastUsedAt) {
+				return errNoChange
+			}
+			c.Status = registry.WorkspaceStatusFailed
+			c.StatusReason = reason
+			return nil
+		})
+		if errors.Is(err, errNoChange) {
+			continue
+		}
+		if err != nil {
 			r.logf("orchestrator: reaper: stale provisioning: mark workspace %s failed: %v", ws.ID, err)
 			continue
 		}
