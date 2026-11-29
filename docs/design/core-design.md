@@ -294,6 +294,24 @@ confirmed to exist on the target; `archived` takes an idle or failed one out
 of the router's view while keeping its tasks and history. Nothing else is
 settable there.
 
+**`active` is checked against the target** (LOOM-318). A launch makes a
+workspace `active`; a task's end (complete, finish, fail) makes it `idle`.
+A session that ends any other way — idle-reaped, killed by hand, its
+target's tmux server gone, the target rebooted — used to leave it `active`
+for good, and archiving it answered 409 with nothing running. So archiving
+an `active` workspace first asks its target about the sessions of its open
+tasks (running, awaiting input, needs attention, taken over): if one still
+runs, it is refused (409, naming the task and session); if none does, it is
+archived, its tasks left as they are. A reaped task, or a workspace with no
+open task, needs no look at the target. A target that can't be reached to
+check is refused (409, saying so), not archived unverified: an agent that
+may still run there would be hidden from the router, and the retry is cheap
+once the target is back. The idle reaper's sweep does the same check on
+every `active` workspace, after its reaping, and sets idle each one with no
+session left (whatever the idle threshold; an unreachable target's
+workspaces stay `active` until a sweep can ask). Neither path writes over a
+launch made during the check (its `last_used_at` stamp is compared).
+
 ### 3. Pane kinds and agent lifecycle
 
 Every tmux pane Loomux manages is one of two kinds:

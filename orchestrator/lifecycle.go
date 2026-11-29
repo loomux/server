@@ -402,7 +402,9 @@ func failureFor(class registry.ErrorClass, op string, err error) registry.TaskFa
 // message routed to this task discovers the session missing (a live
 // HasSession check) and the router falls back to a fresh task,
 // transitioning this one to Failed at that point — see
-// router.dispatchToAgent.
+// router.dispatchToAgent. Its workspace's status is the Reaper sweep's
+// to settle (LOOM-318): once none of its open tasks' sessions runs, the
+// workspace is idle.
 func (o *Orchestrator) Reap(ctx context.Context, taskID string) error {
 	task, err := o.store.GetTask(ctx, taskID)
 	if err != nil {

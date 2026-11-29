@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/Loomux/server/registry"
+	"github.com/Loomux/server/targets"
 )
 
 // DeleteWorkspace deletes a workspace and every task in it (LOOM-70),
@@ -135,8 +137,18 @@ func (o *Orchestrator) ReopenWorkspace(ctx context.Context, id string) error {
 
 // ArchiveWorkspace takes an idle or failed workspace out of service
 // (LOOM-70): the router no longer offers it, but its tasks and history
-// stay. One with a running task (active) or still provisioning is a
-// *registry.ConflictError; one already archived is left as it is.
+// stay. One still provisioning is a *registry.ConflictError; one already
+// archived is left as it is.
+//
+// An active one is checked against its target first (LOOM-318): "active"
+// is only written by a launch and cleared by a task's end, so a session
+// that ended some other way (reaped, killed, its tmux server gone, the
+// target rebooted) leaves it active with nothing running. If none of its
+// open tasks' sessions still runs, it is archived; if one does, that is
+// a *registry.ConflictError naming the task. A target that can't be
+// reached to check is a *registry.ConflictError too: whether an agent
+// still runs there is unknown, and archiving would hide one that does
+// from the router while it keeps running.
 func (o *Orchestrator) ArchiveWorkspace(ctx context.Context, id string) error {
 	ws, err := o.store.GetWorkspace(ctx, id)
 	if err != nil {
@@ -145,10 +157,141 @@ func (o *Orchestrator) ArchiveWorkspace(ctx context.Context, id string) error {
 	switch ws.Status {
 	case registry.WorkspaceStatusArchived:
 		return nil
-	case registry.WorkspaceStatusActive, registry.WorkspaceStatusProvisioning:
+	case registry.WorkspaceStatusProvisioning:
 		return &registry.ConflictError{Reason: fmt.Sprintf("the workspace is %s", ws.Status)}
+	case registry.WorkspaceStatusActive:
+		live, err := o.liveOpenTask(ctx, ws)
+		if errors.Is(err, errSessionsUnchecked) {
+			o.logger.Warn("workspace not archived: its sessions couldn't be checked", "workspace_id", ws.ID, "error", err)
+			reason := "the workspace is active and its target can't be reached to check whether its session still runs"
+			if !errors.Is(err, targets.ErrUnreachable) {
+				reason = "the workspace is active and its sessions couldn't be checked on its target"
+			}
+			return &registry.ConflictError{Reason: reason + "; archive it once the target answers again"}
+		}
+		if err != nil {
+			return fmt.Errorf("orchestrator: archive workspace: %w", err)
+		}
+		if live != nil {
+			return &registry.ConflictError{Reason: fmt.Sprintf("the workspace is active: task %s (%s) still has its session %s running",
+				live.ID, live.Status, live.TmuxSession)}
+		}
+		return o.setUnusedWorkspaceStatus(ctx, ws, registry.WorkspaceStatusArchived)
 	}
 	return o.setWorkspaceStatus(ctx, id, ws.Status, registry.WorkspaceStatusArchived)
+}
+
+// errSessionsUnchecked is liveOpenTask's error when the target couldn't
+// be asked about a session: unreachable (targets.ErrUnreachable, also
+// wrapped), or no executor for it.
+var errSessionsUnchecked = errors.New("orchestrator: sessions not checked")
+
+// openTask reports whether t is a task the router may still send to
+// (router.findActiveTask): one whose session, if it runs, keeps its
+// workspace active.
+func openTask(t *registry.Task) bool {
+	switch t.Status {
+	case registry.TaskStatusRunning, registry.TaskStatusAwaitingInput, registry.TaskStatusHumanTakeover,
+		registry.TaskStatusNeedsAttention:
+		return true
+	}
+	return false
+}
+
+// liveOpenTask is one of ws's open tasks whose session still runs on
+// its target, or nil when none does (LOOM-318). A reaped task needs no
+// look at the target: Reap stamps ReapedAt only once its session is
+// gone, and each task's session name is its own. So a workspace whose
+// open tasks are all reaped, or that has none, is settled without the
+// target. Otherwise a target that can't be asked is errSessionsUnchecked.
+func (o *Orchestrator) liveOpenTask(ctx context.Context, ws *registry.Workspace) (*registry.Task, error) {
+	tasks, err := o.store.ListTasksByWorkspace(ctx, ws.ID)
+	if err != nil {
+		return nil, err
+	}
+	var check []*registry.Task
+	for _, t := range tasks {
+		if openTask(t) && t.ReapedAt == nil && t.TmuxSession != "" {
+			check = append(check, t)
+		}
+	}
+	if len(check) == 0 {
+		return nil, nil
+	}
+	target, err := o.store.GetTarget(ctx, ws.TargetID)
+	if err != nil {
+		return nil, err
+	}
+	exec, err := o.newExecutor(target)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", errSessionsUnchecked, err)
+	}
+	for _, t := range check {
+		live, err := exec.HasSession(ctx, t.TmuxSession)
+		if err != nil {
+			return nil, fmt.Errorf("%w: session %s: %w", errSessionsUnchecked, t.TmuxSession, err)
+		}
+		if live {
+			return t, nil
+		}
+	}
+	return nil, nil
+}
+
+// reconcileActiveWorkspace sets ws idle when it is active but none of
+// its open tasks' sessions still runs (LOOM-318), and reports whether it
+// did. The tasks are left as they are: one left open for a follow-up is
+// still the conversation's, and the next message to it finds its
+// session gone and starts a fresh one (router.dispatchToAgent). A
+// target that can't be asked is errSessionsUnchecked, and the workspace
+// is left active.
+func (o *Orchestrator) reconcileActiveWorkspace(ctx context.Context, ws *registry.Workspace) (bool, error) {
+	if ws.Status != registry.WorkspaceStatusActive {
+		return false, nil
+	}
+	live, err := o.liveOpenTask(ctx, ws)
+	if err != nil || live != nil {
+		return false, err
+	}
+	if err := o.setUnusedWorkspaceStatus(ctx, ws, registry.WorkspaceStatusIdle); err != nil {
+		if errors.Is(err, registry.ErrConflict) {
+			return false, nil // a launch or a status change since: theirs stands
+		}
+		return false, err
+	}
+	return true, nil
+}
+
+// setUnusedWorkspaceStatus moves ws, as read before its sessions were
+// checked, from active to to, clearing its status reason — unless it
+// changed status or a task was launched in it since (Launch stamps
+// LastUsedAt): then it is a *registry.ConflictError and nothing is
+// written, so a session started during the check isn't hidden.
+func (o *Orchestrator) setUnusedWorkspaceStatus(ctx context.Context, ws *registry.Workspace, to registry.WorkspaceStatus) error {
+	cur, err := o.store.GetWorkspace(ctx, ws.ID)
+	if err != nil {
+		return fmt.Errorf("orchestrator: set workspace status: %w", err)
+	}
+	if cur.Status != ws.Status {
+		return &registry.ConflictError{Reason: fmt.Sprintf("the workspace just became %s", cur.Status)}
+	}
+	if !sameTime(cur.LastUsedAt, ws.LastUsedAt) {
+		return &registry.ConflictError{Reason: "a task was just started in the workspace"}
+	}
+	cur.Status = to
+	cur.StatusReason = ""
+	if err := o.store.UpdateWorkspace(ctx, cur); err != nil {
+		return fmt.Errorf("orchestrator: set workspace status: %w", err)
+	}
+	return nil
+}
+
+// sameTime reports whether a and b are both nil or the same instant.
+func sameTime(a, b *time.Time) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.Equal(*b)
 }
 
 // setWorkspaceStatus moves workspace id from status from to to, clearing

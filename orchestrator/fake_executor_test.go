@@ -52,6 +52,10 @@ type fakeExecutor struct {
 	// onDetach, if set, runs as DetachClients starts (outside e.mu): a
 	// test's hook for something happening during a detach.
 	onDetach func()
+	// onHasSession, if set, runs as HasSession starts (outside e.mu): a
+	// test's hook for something happening during a liveness check
+	// (LOOM-318).
+	onHasSession func()
 }
 
 func newFakeExecutor() *fakeExecutor {
@@ -89,6 +93,9 @@ func (e *fakeExecutor) NewSession(ctx context.Context, session, dir, command str
 func (e *fakeExecutor) HasSession(ctx context.Context, session string) (bool, error) {
 	if e.unreachable {
 		return false, targets.ErrUnreachable
+	}
+	if e.onHasSession != nil {
+		e.onHasSession()
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
