@@ -180,8 +180,26 @@ func (r *Router) PrepareSignIn(ctx context.Context, targetID, agentType string, 
 	if res.Reused && res.Agent.SignInStartedAt != nil && time.Since(*res.Agent.SignInStartedAt) > wait {
 		wait = min(wait, 3*signInURLPoll)
 	}
-	res.LoginURL = signInLoginURL(ctx, exec, res.Agent.SignInSession, entry.SignIn.LoginURLs, wait)
+	url := signInLoginURL(ctx, exec, res.Agent.SignInSession, entry.SignIn.LoginURLs, wait)
+	if url != "" && r.signInStillOpen(ctx, target.ID, agentType, res.Agent) {
+		res.LoginURL = url
+	}
 	return res, nil
+}
+
+// signInStillOpen says, under the sign-in lock, that agentType's recorded
+// sign-in on targetID is still the session rec describes (same name and
+// start). A restart or close between the open and the capture made the
+// URL belong to another attempt, or to none, so it isn't returned with
+// this one's metadata.
+func (r *Router) signInStillOpen(ctx context.Context, targetID, agentType string, rec *registry.TargetAgent) bool {
+	unlock := r.lockSignIn(targetID, agentType)
+	defer unlock()
+	now, err := r.store.GetTargetAgent(ctx, targetID, agentType)
+	if err != nil || now.SignInSession != rec.SignInSession || now.SignInStartedAt == nil || rec.SignInStartedAt == nil {
+		return false
+	}
+	return now.SignInStartedAt.Equal(*rec.SignInStartedAt)
 }
 
 // prepareSignInLocked is PrepareSignIn's probe and open, under the

@@ -333,6 +333,32 @@ func TestAgentsSignIn_LoggedInButExpiredIsNotSignedIn(t *testing.T) {
 	}
 }
 
+// A usage limit recorded before the sign-in outranks logged_in in the
+// derived state, but a CLI saying logged_in then is signed in: that's a
+// success, not "closed while still rate_limited".
+func TestAgentsSignIn_RateLimitedButLoggedInIsSignedIn(t *testing.T) {
+	fastPoll(t)
+	api := &fakeAgentAPI{jetProbe: `{"health":{"reachable":true},"agents":[{"agent_type":"claude-code","available":true,` +
+		`"auth_status":"logged_in","checked_at":"2026-11-20T10:05:00Z","auth":{"state":"rate_limited","method":"claude.ai",` +
+		`"rate_limit":{"observed_at":"2026-11-20T09:00:00Z","resets":"in 2 hours"}}}]}`}
+	out, errOut, code, _ := runAgentsWith(t, api, "sign-in", "-target", "jet01", "-agent", "claude-code", "-wait", "100ms")
+	if code != 0 || !strings.Contains(out, "Signed in:") {
+		t.Errorf("exit %d, stdout %q, stderr %q; want signed in", code, out, errOut)
+	}
+}
+
+// -restart of an agent signed in but rate limited is "already signed in".
+func TestAgentsSignIn_RestartWhileRateLimitedIsAlreadySignedIn(t *testing.T) {
+	fastPoll(t)
+	api := &fakeAgentAPI{jetSignIn: `{"agent_type":"claude-code","available":true,"auth_status":"logged_in",` +
+		`"checked_at":"2026-11-20T10:00:00Z","auth":{"state":"rate_limited","method":"claude.ai",` +
+		`"rate_limit":{"observed_at":"2026-11-20T09:00:00Z","resets":"in 2 hours"},` + jet01SignIn + `}}`}
+	out, errOut, code, _ := runAgentsWith(t, api, "sign-in", "-target", "jet01", "-agent", "claude-code", "-restart", "-wait", "100ms")
+	if code != 0 || !strings.Contains(out, "was already signed in") {
+		t.Errorf("exit %d, stdout %q, stderr %q; want the already-signed-in note", code, out, errOut)
+	}
+}
+
 // -restart while signed in (another account): the old login still says
 // logged_in, so the CLI doesn't claim the new one finished.
 func TestAgentsSignIn_RestartWhileSignedInDoesNotClaimSuccess(t *testing.T) {

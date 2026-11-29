@@ -145,13 +145,18 @@ type agentsSignInSession struct {
 
 // signedIn says the agent is signed in as the API derives it: auth.state
 // logged_in with no sign-in problem (an expiry or a problem wins over the
-// CLI's own word). Only a server too old to send auth falls back to the
-// CLI's auth_status.
+// CLI's own word), or rate_limited while the CLI itself says logged_in —
+// a recorded usage limit outranks logged_in in the derived state but is
+// still a signed-in agent. Only a server too old to send auth falls back
+// to the CLI's auth_status.
 func (a agentsAgent) signedIn() bool {
 	if a.Auth == nil {
 		return a.AuthStatus == "logged_in"
 	}
-	return a.Auth.State == "logged_in" && a.Auth.Problem == nil
+	if a.Auth.Problem != nil {
+		return false
+	}
+	return a.Auth.State == "logged_in" || (a.Auth.State == "rate_limited" && a.AuthStatus == "logged_in")
 }
 
 // signIn is the agent's open sign-in session, if any.

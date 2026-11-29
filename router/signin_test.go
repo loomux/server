@@ -238,6 +238,39 @@ func TestPrepareSignIn_ReusedYoungSessionWaitsForTheURL(t *testing.T) {
 	}
 }
 
+// The capture runs outside the lock, so the attempt can change under it:
+// a restart records a new start, a close clears the session. The URL is
+// then not returned with this attempt's metadata (LOOM-317 review).
+func TestPrepareSignIn_URLDroppedWhenTheAttemptChangedDuringCapture(t *testing.T) {
+	const full = "https://claude.ai/oauth/authorize?code=true&client_id=abc&response_type=code&state=xyz&code_challenge=S256"
+	for _, tc := range []struct {
+		name    string
+		session string // what the other caller records meanwhile
+	}{{"restarted", signInSession}, {"closed", ""}} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := signInHarness(t, router.WithSignInURLWait(3*time.Second))
+			var once sync.Once
+			h.exec.captureFunc = func() string {
+				once.Do(func() {
+					// Another caller's restart or close, recorded mid-capture.
+					if err := h.store.SetAgentSignInSession(context.Background(), h.target.ID, "claude-code",
+						tc.session, time.Now().UTC().Add(time.Minute)); err != nil {
+						t.Errorf("SetAgentSignInSession: %v", err)
+					}
+				})
+				return full
+			}
+			res := h.prepare(t, false)
+			if !res.Opened {
+				t.Fatalf("result = %+v, want opened", res)
+			}
+			if res.LoginURL != "" {
+				t.Errorf("login URL = %q, want none: it belongs to another attempt", res.LoginURL)
+			}
+		})
+	}
+}
+
 // The capture's wait runs outside the sign-in lock: a close queued on the
 // same agent isn't held up behind it (LOOM-317 review).
 func TestPrepareSignIn_CaptureDoesNotHoldTheLock(t *testing.T) {

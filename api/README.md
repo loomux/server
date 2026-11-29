@@ -859,7 +859,9 @@ or gave one the server refused.
     opens nothing unless `restart`. Its `sign_in` also carries
     `login_url`, the URL the CLI printed, read from the visible pane
     (LOOM-317) so it can be opened or copied without attaching; the
-    session is created 80x24 so a narrower attach can't scroll it off.
+    session is created 80x24, so attaching from a terminal at least 80
+    columns wide can't scroll it off (a narrower one still can: then this
+    URL, or `capture_command`, is the way to read it).
     The URL is returned only in that answer, never stored or logged.
     `404` no such target or agent type,
     `409 agent_unavailable` not installed, `422 no_sign_in`, `502

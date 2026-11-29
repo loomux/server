@@ -59,8 +59,9 @@ prepares it for login, we can have methods and functions for agent auth status."
    - creates that session **80x24**, not the 220x50 agents get (LOOM-317). Attaching from a
      narrower terminal shrinks a pane and tmux pushes the lines that no longer fit off the top —
      which is where Claude Code's ~465-character OAuth URL is. A pane at least as wide as the
-     client only grows on attach, so the URL stays on screen at any normal width; 80x24 still fits
-     it wrapped;
+     client only grows on attach, so the URL stays on screen from any terminal at least 80 columns
+     wide; 80x24 still fits it wrapped. A terminal narrower than 80 columns still shrinks the pane
+     and can push the URL into scrollback: `login_url` and the capture command cover that case;
    - reads the login URL back from the session's visible pane (`capture-pane -p -J`, polled for a
      few seconds while the CLI prints it) and returns it as `login_url`, so it can be opened or
      copied without attaching at all (LOOM-317). Only an https URL matching one of the agent
