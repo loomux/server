@@ -253,6 +253,18 @@ func TestAgentSignIn_Opens(t *testing.T) {
 	if want := target.ID + "/claude-code restart=true"; len(signIns.prepares) != 1 || signIns.prepares[0] != want {
 		t.Errorf("prepares = %q, want [%q]", signIns.prepares, want)
 	}
+	// LOOM-317: the answer to the call that opened it carries the login URL
+	// and the capture command.
+	if s := out.Agent.Auth.SignIn; s == nil || s.LoginURL != signIns.loginURL ||
+		s.CaptureCommand != targets.CapturePaneCommand(targets.DefaultTmuxSocket, "loomux-signin-claude-code") {
+		t.Errorf("sign_in = %+v, want the login URL %q and the capture command", s, signIns.loginURL)
+	}
+	// The list after it is stored state, which never holds the URL.
+	for _, a := range getAgents(t, url, token, target.ID) {
+		if a.Auth != nil && a.Auth.SignIn != nil && a.Auth.SignIn.LoginURL != "" {
+			t.Errorf("login_url = %q in the agent list after the sign-in, want it only in the sign-in answer", a.Auth.SignIn.LoginURL)
+		}
+	}
 
 	// No body is restart false.
 	resp2 := signInRequest(t, http.MethodPost, url, token, target.ID, "claude-code", "")

@@ -198,8 +198,10 @@ Only a change from the state the sign-in call answered with counts: a problem or
 already recorded when the sign-in opened (often the reason for it) isn't a failure until it is seen
 again later, and an agent already signed in (a `-restart` to switch accounts) is not reported
 signed in, since Loomux can't tell when the new login finishes; it says so instead. "Signed in"
-needs the API's derived `auth.state` `logged_in` with no problem, checked after expiry and problems,
-so a CLI that still says logged in on an expired sign-in isn't reported signed in. The wait is a
+needs no problem and the API's derived `auth.state` `logged_in`, or `rate_limited` with the CLI's
+own `auth_status` `logged_in` (a usage limit recorded earlier outranks logged_in in the derived
+state but is still a signed-in agent), checked after expiry and problems, so a CLI that still says
+logged in on an expired sign-in isn't reported signed in. The wait is a
 deadline: no sleep or probe outlasts it.
 
 The TUI client (`loomux`, its own repo) and the web client can show the same `login_url`,
