@@ -129,7 +129,10 @@ func newAvailabilityHarnessOpts(t *testing.T, adjust func(router.AgentTypeRegist
 			return router.RelayResult{Reply: "relayed", Done: false}, nil
 		},
 	}
-	r := router.New(store, orch, exec.factory(), credentials.NewResolver(store), agentTypes, model, markerDir, opts...)
+	r := router.New(store, orch, exec.factory(), credentials.NewResolver(store), agentTypes, model, markerDir,
+		// Sign-in tests never have a real CLI printing a URL: no wait unless
+		// a test asks for one (LOOM-317).
+		append([]router.Option{router.WithSignInURLWait(0)}, opts...)...)
 	target := &registry.Target{ID: uuid.NewString(), Name: "jet01", Kind: registry.TargetKindLocal}
 	if err := store.CreateTarget(context.Background(), target); err != nil {
 		t.Fatalf("CreateTarget: %v", err)

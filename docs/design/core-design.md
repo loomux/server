@@ -645,11 +645,14 @@ sign-in: `POST /api/v1/targets/{id}/agents/{agent_type}/sign-in` (and the
 dispatch paths below) opens the CLI's own login (`claude auth login`,
 `codex login --device-auth`) in a `loomux-signin-<agent type>` tmux session
 on the target and returns the attach command; the person attaches and
-finishes it there. A fresh launch whose probe says the CLI is signed out,
-with no API key for it in the vault, isn't launched: the dispatch fails at
-once with `login_required` naming that session. The session closes when a
-probe sees the CLI signed in, when a turn finishes normally after it, on
-`DELETE`, or by the orphan sweep after 24 h. Design:
+finishes it there. The session is created narrow (80x24, LOOM-317) so a
+narrower attach can't scroll its login URL off, and the URL itself is read
+from the pane and returned with the answer (`login_url`) so it can be
+opened or copied without attaching at all. A fresh launch whose probe says
+the CLI is signed out, with no API key for it in the vault, isn't launched:
+the dispatch fails at once with `login_required` naming that session. The
+session closes when a probe sees the CLI signed in, when a turn finishes
+normally after it, on `DELETE`, or by the orphan sweep after 24 h. Design:
 `agent-sign-in.md`.
 
 If the turn would also have provisioned a workspace, the offer shows that

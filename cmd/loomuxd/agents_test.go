@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // fakeAgentAPI answers the routes `loomuxd agents` uses (LOOM-316) with
@@ -18,13 +19,30 @@ type fakeAgentAPI struct {
 	mu       sync.Mutex
 	requests []string
 	bodies   []string
+	// jetProbe is what POST /targets/t-jet/probe answers; empty is the
+	// agent signed in (LOOM-317's wait). Read per request, so a test can
+	// set it before or during the run.
+	jetProbe string
 }
 
-const jet01ClaudeOpen = `{"agent_type":"claude-code","available":true,"version":"2.1.329","auth_status":"logged_out",` +
-	`"checked_at":"2026-11-20T10:00:00Z","auth":{"state":"logged_out","method":"none","sign_in":{` +
-	`"tmux_session":"loomux-signin-claude-code","started_at":"2026-11-20T10:00:00Z",` +
-	`"attach_command":"tmux -L loomux attach -t loomux-signin-claude-code",` +
-	`"attach_commands":[{"via":"ssh","command":"ssh dev@jet01 -t 'tmux -L loomux attach -t loomux-signin-claude-code'"}]}}}`
+const (
+	jet01SignIn = `"sign_in":{` +
+		`"tmux_session":"loomux-signin-claude-code","started_at":"2026-11-20T10:00:00Z",` +
+		`"attach_command":"tmux -L loomux attach -t loomux-signin-claude-code",` +
+		`"capture_command":"tmux -L loomux capture-pane -p -J -S - -t loomux-signin-claude-code",` +
+		`"attach_commands":[{"via":"ssh","command":"ssh dev@jet01 -t 'tmux -L loomux attach -t loomux-signin-claude-code'"}]}`
+	jet01ClaudeOpen = `{"agent_type":"claude-code","available":true,"version":"2.1.329","auth_status":"logged_out",` +
+		`"checked_at":"2026-11-20T10:00:00Z","auth":{"state":"logged_out","method":"none",` + jet01SignIn + `}}`
+	// The call that opened it also carries the login URL (LOOM-317).
+	jet01ClaudeOpened = `{"agent_type":"claude-code","available":true,"version":"2.1.329","auth_status":"logged_out",` +
+		`"checked_at":"2026-11-20T10:00:00Z","auth":{"state":"logged_out","method":"none",` +
+		`"sign_in":{` +
+		`"tmux_session":"loomux-signin-claude-code","started_at":"2026-11-20T10:00:00Z",` +
+		`"attach_command":"tmux -L loomux attach -t loomux-signin-claude-code",` +
+		`"capture_command":"tmux -L loomux capture-pane -p -J -S - -t loomux-signin-claude-code",` +
+		`"login_url":"https://claude.ai/oauth/authorize?code=true&state=abc",` +
+		`"attach_commands":[{"via":"ssh","command":"ssh dev@jet01 -t 'tmux -L loomux attach -t loomux-signin-claude-code'"}]}}}`
+)
 
 func (f *fakeAgentAPI) handler(t *testing.T) http.Handler {
 	mux := http.NewServeMux()
@@ -62,9 +80,20 @@ func (f *fakeAgentAPI) handler(t *testing.T) http.Handler {
 			`"checked_at":"2026-11-20T11:00:00Z","auth":{"state":"rate_limited","method":"chatgpt","rate_limit":`+
 			`{"observed_at":"2026-11-20T10:30:00Z","resets":"in 2 hours"}}}]}`)
 	})
+	mux.HandleFunc("POST /api/v1/targets/t-jet/probe", func(w http.ResponseWriter, r *http.Request) {
+		record(r)
+		f.mu.Lock()
+		body := f.jetProbe
+		f.mu.Unlock()
+		if body == "" {
+			body = `{"health":{"reachable":true},"agents":[{"agent_type":"claude-code","available":true,"auth_status":"logged_in",` +
+				`"checked_at":"2026-11-20T11:00:00Z","auth":{"state":"logged_in","method":"claude.ai"}}]}`
+		}
+		reply(w, 200, body)
+	})
 	mux.HandleFunc("POST /api/v1/targets/t-jet/agents/claude-code/sign-in", func(w http.ResponseWriter, r *http.Request) {
 		record(r)
-		reply(w, 200, `{"agent":`+jet01ClaudeOpen+`,"opened":true,"reused":false}`)
+		reply(w, 200, `{"agent":`+jet01ClaudeOpened+`,"opened":true,"reused":false}`)
 	})
 	mux.HandleFunc("POST /api/v1/targets/t-sc1/agents/codex/sign-in", func(w http.ResponseWriter, r *http.Request) {
 		record(r)
@@ -84,7 +113,11 @@ func (f *fakeAgentAPI) handler(t *testing.T) http.Handler {
 
 func runAgentsAgainst(t *testing.T, args ...string) (stdout, stderr string, code int, api *fakeAgentAPI) {
 	t.Helper()
-	api = &fakeAgentAPI{}
+	return runAgentsWith(t, &fakeAgentAPI{}, args...)
+}
+
+func runAgentsWith(t *testing.T, api *fakeAgentAPI, args ...string) (stdout, stderr string, code int, got *fakeAgentAPI) {
+	t.Helper()
 	srv := httptest.NewServer(api.handler(t))
 	t.Cleanup(srv.Close)
 	env := map[string]string{"LOOMUX_URL": srv.URL + "/", "LOOMUX_TOKEN": "tok"}
@@ -104,6 +137,9 @@ func TestAgentsStatus(t *testing.T) {
 		"not installed",
 		"sc1", "codex", "logged_in", "chatgpt",
 		"ssh dev@jet01 -t 'tmux -L loomux attach -t loomux-signin-claude-code'",
+		// LOOM-317: how to read the pane again, and the hidden paste.
+		"tmux -L loomux capture-pane -p -J -S - -t loomux-signin-claude-code",
+		"The code won't echo as you type it: paste it once, then press Enter.",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("status output missing %q:\n%s", want, out)
@@ -131,12 +167,16 @@ func TestAgentsStatus_OneTargetRefreshed(t *testing.T) {
 }
 
 func TestAgentsSignIn_Opened(t *testing.T) {
-	out, errOut, code, api := runAgentsAgainst(t, "sign-in", "-target", "jet01", "-agent", "claude-code", "-restart")
+	out, errOut, code, api := runAgentsAgainst(t, "sign-in", "-target", "jet01", "-agent", "claude-code", "-restart", "-wait", "0")
 	if code != 0 {
 		t.Fatalf("exit %d, stderr %s", code, errOut)
 	}
 	for _, want := range []string{"claude-code", "jet01", "ssh dev@jet01 -t 'tmux -L loomux attach -t loomux-signin-claude-code'",
-		"tmux -L loomux attach -t loomux-signin-claude-code"} {
+		"tmux -L loomux attach -t loomux-signin-claude-code",
+		// LOOM-317: the URL outside tmux, the capture hint, the paste note.
+		"https://claude.ai/oauth/authorize?code=true&state=abc",
+		"tmux -L loomux capture-pane -p -J -S - -t loomux-signin-claude-code",
+		"The code won't echo as you type it: paste it once, then press Enter."} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output missing %q:\n%s", want, out)
 		}
@@ -146,6 +186,60 @@ func TestAgentsSignIn_Opened(t *testing.T) {
 	}
 	if err := json.Unmarshal([]byte(api.bodies[len(api.bodies)-1]), &body); err != nil || !body.Restart {
 		t.Errorf("request body = %q, want restart true", api.bodies[len(api.bodies)-1])
+	}
+}
+
+// LOOM-317: after opening the sign-in, `sign-in -wait` re-probes and
+// reports the state change the person can't see in the hidden code
+// input.
+func TestAgentsSignIn_WaitsForSignedIn(t *testing.T) {
+	old := agentsSignInPoll
+	agentsSignInPoll = time.Millisecond
+	t.Cleanup(func() { agentsSignInPoll = old })
+	out, errOut, code, api := runAgentsAgainst(t, "sign-in", "-target", "jet01", "-agent", "claude-code", "-wait", "100ms")
+	if code != 0 {
+		t.Fatalf("exit %d, stderr %s", code, errOut)
+	}
+	if !strings.Contains(out, "Signed in") || !strings.Contains(out, "logged_in") {
+		t.Errorf("output = %q, want it to report the agent signed in", out)
+	}
+	probes := 0
+	for _, r := range api.requests {
+		if r == "POST /api/v1/targets/t-jet/probe" {
+			probes++
+		}
+	}
+	if probes == 0 {
+		t.Errorf("requests = %q, want a probe while waiting", api.requests)
+	}
+}
+
+// Still signed out when the wait runs out: a report, not an error.
+func TestAgentsSignIn_StillWaiting(t *testing.T) {
+	old := agentsSignInPoll
+	agentsSignInPoll = time.Millisecond
+	t.Cleanup(func() { agentsSignInPoll = old })
+	api := &fakeAgentAPI{jetProbe: `{"health":{"reachable":true},"agents":[` + jet01ClaudeOpen + `]}`}
+	out, errOut, code, _ := runAgentsWith(t, api, "sign-in", "-target", "jet01", "-agent", "claude-code", "-wait", "20ms")
+	if code != 0 {
+		t.Fatalf("exit %d, stderr %s", code, errOut)
+	}
+	if !strings.Contains(out, "Still waiting") || !strings.Contains(out, "logged_out") {
+		t.Errorf("output = %q, want it to report the state still waiting", out)
+	}
+}
+
+// A problem the agent reports after the paste is a failure, said so.
+func TestAgentsSignIn_Failed(t *testing.T) {
+	old := agentsSignInPoll
+	agentsSignInPoll = time.Millisecond
+	t.Cleanup(func() { agentsSignInPoll = old })
+	api := &fakeAgentAPI{jetProbe: `{"health":{"reachable":true},"agents":[{"agent_type":"claude-code","available":true,` +
+		`"auth_status":"logged_out","auth":{"state":"logged_out","problem":{"kind":"invalid_credentials",` +
+		`"observed_at":"2026-11-20T11:00:00Z"},` + jet01SignIn + `}}]}`}
+	_, errOut, code, _ := runAgentsWith(t, api, "sign-in", "-target", "jet01", "-agent", "claude-code", "-wait", "100ms")
+	if code == 0 || !strings.Contains(errOut, "failed") || !strings.Contains(errOut, "invalid_credentials") {
+		t.Errorf("exit %d, stderr %q; want a failed sign-in report", code, errOut)
 	}
 }
 

@@ -27,6 +27,27 @@ var (
 // the orphan sweep (hourly) kills it, with room for two sweeps.
 const signInReuseFor = registry.SignInSessionTTL - 2*time.Hour
 
+// The size a sign-in session's pane is created at (LOOM-317). Deliberately
+// narrow: attaching from a terminal narrower than the pane shrinks it, and
+// tmux pushes the lines that no longer fit off the top — where the login
+// screen's ~465-character OAuth URL was, at the 220x50 other sessions use.
+// A pane at least as wide as any client only grows on attach, which keeps
+// the first screen whole; 80x24 still fits the URL wrapped, and the URL is
+// also returned out of band (LoginURL).
+const (
+	signInWidth  = 80
+	signInHeight = 24
+)
+
+// defaultSignInURLWait bounds how long PrepareSignIn lets the CLI print
+// its login URL before answering without one: the CLI prints it within a
+// second or two of starting, and the wait keeps the API call short.
+// signInURLPoll is the gap between captures while waiting.
+const (
+	defaultSignInURLWait = 8 * time.Second
+	signInURLPoll        = 200 * time.Millisecond
+)
+
 // SignInResult is what PrepareSignIn did (LOOM-316).
 type SignInResult struct {
 	// Agent is the agent's record after the probe, its sign-in session
@@ -36,6 +57,11 @@ type SignInResult struct {
 	// already open was handed back. Neither: the agent is signed in.
 	Opened bool
 	Reused bool
+	// LoginURL is the URL the sign-in CLI printed, captured from the
+	// pane's visible screen (LOOM-317): where the person opens or copies
+	// it without attaching. Empty when nothing that looked like a URL was
+	// on screen; the pane is never returned, logged or stored.
+	LoginURL string
 }
 
 // SignInSessionName is the tmux session agentType's sign-in runs in on a
@@ -144,15 +170,17 @@ func (r *Router) PrepareSignIn(ctx context.Context, targetID, agentType string, 
 	if !restart && rec.AuthStatus == registry.AgentAuthLoggedIn && rec.SignInProblem == "" {
 		return &SignInResult{Agent: rec}, nil
 	}
-	return r.openSignIn(ctx, target, agentType, entry, rec, restart)
+	return r.openSignIn(ctx, target, agentType, entry, rec, restart, true)
 }
 
 // openSignIn opens agentType's sign-in session on target, rec being its
 // probed record; the caller holds the sign-in lock. A session already
 // there is reused unless restart, or unless it isn't recorded or is older
-// than signInReuseFor, when it is replaced.
+// than signInReuseFor, when it is replaced. With captureURL — the API's
+// prepare, not a dispatch's own cleanup — the login URL is read back from
+// the pane (LOOM-317).
 func (r *Router) openSignIn(ctx context.Context, target *registry.Target, agentType string, entry AgentType,
-	rec *registry.TargetAgent, restart bool) (*SignInResult, error) {
+	rec *registry.TargetAgent, restart, captureURL bool) (*SignInResult, error) {
 	if rec.Path == "" {
 		return nil, &AgentUnavailableError{AgentType: agentType, TargetID: target.ID, TargetName: target.Name}
 	}
@@ -171,14 +199,18 @@ func (r *Router) openSignIn(ctx context.Context, target *registry.Target, agentT
 	// no longer reports (codex review).
 	if alive && !restart && rec.SignInSession == name && rec.SignInStartedAt != nil &&
 		time.Since(*rec.SignInStartedAt) < signInReuseFor {
-		return &SignInResult{Agent: rec, Reused: true}, nil
+		url := ""
+		if captureURL {
+			url = signInLoginURL(ctx, exec, name, 0)
+		}
+		return &SignInResult{Agent: rec, Reused: true, LoginURL: url}, nil
 	}
 	if alive {
 		if err := exec.KillSession(ctx, name); err != nil {
 			return nil, fmt.Errorf("router: open sign-in: replace the open session: %w", err)
 		}
 	}
-	if err := exec.NewSession(ctx, name, "", signInCommand(rec.Path, entry.SignIn.Args)); err != nil {
+	if err := exec.NewSessionSize(ctx, name, "", signInCommand(rec.Path, entry.SignIn.Args), signInWidth, signInHeight); err != nil {
 		return nil, fmt.Errorf("router: open sign-in: %w", err)
 	}
 	now := time.Now().UTC()
@@ -189,7 +221,62 @@ func (r *Router) openSignIn(ctx context.Context, target *registry.Target, agentT
 	}
 	rec.SignInSession, rec.SignInStartedAt = name, &now
 	r.logger.Info("agent sign-in opened", "target_id", target.ID, "agent_type", agentType, "session", name)
-	return &SignInResult{Agent: rec, Opened: true}, nil
+	url := ""
+	if captureURL {
+		url = signInLoginURL(ctx, exec, name, r.signInURLWait)
+	}
+	return &SignInResult{Agent: rec, Opened: true, LoginURL: url}, nil
+}
+
+// signInURLPattern is what a login URL looks like in captured pane text:
+// http(s) up to the first character a URL can't hold. The OAuth URL is
+// one long token, so it stays whole in one match.
+var signInURLPattern = regexp.MustCompile(`https?://[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%]+`)
+
+// signInURLFrom is the login URL in pane, the longest http(s) URL there:
+// the OAuth URL runs to hundreds of characters, far longer than any
+// documentation link the login screen also prints. Trailing sentence
+// punctuation a screen puts after a link is dropped; empty when the pane
+// holds no URL.
+func signInURLFrom(pane string) string {
+	longest := ""
+	for _, m := range signInURLPattern.FindAllString(pane, -1) {
+		m = strings.TrimRight(m, ".,;:!?")
+		if len(m) > len(longest) {
+			longest = m
+		}
+	}
+	return longest
+}
+
+// signInLoginURL reads the sign-in CLI's URL from session's visible pane.
+// With wait > 0 it polls until a URL appears or wait runs out, since the
+// CLI needs a moment to print it; with wait 0 it looks once. Any capture
+// or target error is taken as "not there yet": a URL is a convenience,
+// never a reason to fail the sign-in (LOOM-317).
+func signInLoginURL(ctx context.Context, exec targets.TargetExecutor, session string, wait time.Duration) string {
+	capture := func() string {
+		pane, err := exec.CapturePane(ctx, session)
+		if err != nil {
+			return ""
+		}
+		return signInURLFrom(pane)
+	}
+	if wait <= 0 {
+		return capture()
+	}
+	ctx, cancel := context.WithTimeout(ctx, wait)
+	defer cancel()
+	for {
+		if url := capture(); url != "" {
+			return url
+		}
+		select {
+		case <-ctx.Done():
+			return ""
+		case <-time.After(signInURLPoll):
+		}
+	}
 }
 
 // CloseSignIn closes agentType's sign-in session on targetID, if one is
@@ -282,7 +369,7 @@ func (r *Router) signInRequired(ctx context.Context, target *registry.Target, ag
 	unlock := r.lockSignIn(target.ID, agentType)
 	defer unlock()
 	reason := fmt.Sprintf("agent %q on %s isn't signed in", agentType, target.Name)
-	res, err := r.openSignIn(ctx, target, agentType, entry, rec, false)
+	res, err := r.openSignIn(ctx, target, agentType, entry, rec, false, false)
 	if err != nil {
 		r.logger.Warn("agent sign-in not opened", "target_id", target.ID, "agent_type", agentType, "error", err)
 		return &classedError{class: registry.ErrorClassLoginRequired, msg: fmt.Sprintf(
@@ -342,7 +429,7 @@ func (r *Router) signInAfterScreen(ctx context.Context, task *registry.Task, a *
 		log.Warn("agent sign-in not opened", "error", err)
 		return "", alternative
 	}
-	res, err := r.openSignIn(ctx, target, task.AgentType, entry, rec, false)
+	res, err := r.openSignIn(ctx, target, task.AgentType, entry, rec, false, false)
 	if err != nil {
 		log.Warn("agent sign-in not opened", "error", err)
 		return "", alternative

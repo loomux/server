@@ -84,6 +84,12 @@ func TestPrepareSignIn_OpensTheCLIsLogin(t *testing.T) {
 	if s == nil || !s.alive {
 		t.Fatalf("no live %s session", signInSession)
 	}
+	// Narrow on purpose (LOOM-317): a pane the client can only grow keeps
+	// the login URL's first screen whole, where the 220x50 agents use
+	// would lose its top lines on a narrower attach.
+	if s.cols != 80 || s.rows != 24 {
+		t.Errorf("sign-in session size = %dx%d, want 80x24", s.cols, s.rows)
+	}
 	for _, want := range []string{"'" + fakeBinDir + "claude' 'auth' 'login'", `exec "${SHELL:-/bin/sh}"`} {
 		if !strings.Contains(s.command, want) {
 			t.Errorf("session command missing %q:\n%s", want, s.command)
@@ -141,6 +147,46 @@ func TestPrepareSignIn_ReusesTheOpenSessionUnlessRestarted(t *testing.T) {
 	}
 	if again := h.exec.sessionFor(signInSession); again == first || !again.alive {
 		t.Error("restart didn't open a fresh session")
+	}
+}
+
+// The login URL the CLI prints is read back from the pane and returned
+// with the prepared session (LOOM-317), so it can be opened or copied
+// without attaching; a session handed back has it too.
+func TestPrepareSignIn_ReturnsTheLoginURL(t *testing.T) {
+	const loginURL = "https://claude.ai/oauth/authorize?code=true&client_id=9d1c250a-e61b-44d9-88ed-5944d1962f5e" +
+		"&response_type=code&scope=org%3Acreate_api_key+user%3Aprofile&redirect_uri=https%3A%2F%2Fconsole.anthropic.com%2Foauth%2Fcode%2Fcallback" +
+		"&state=5f2c9b7e1d4a&code_challenge=Zx81kQm2vT0pR7sYw3nB6cF9hJ4dL5gA8eK1iM0oP&code_challenge_method=S256"
+	h := signInHarness(t, router.WithSignInURLWait(2*time.Second))
+	h.exec.capture = "Welcome to Claude Code\n\nOpen this URL in your browser: https://docs.claude.com/en/docs/claude-code\n" +
+		loginURL + "\n\nPaste code here if prompted > "
+
+	res := h.prepare(t, false)
+	if !res.Opened {
+		t.Fatalf("result = %+v, want a session opened", res)
+	}
+	// The OAuth URL, not the shorter documentation link above it.
+	if res.LoginURL != loginURL {
+		t.Errorf("login URL = %q, want the OAuth URL %q", res.LoginURL, loginURL)
+	}
+
+	// Handed back, the open session's URL is read again.
+	if reused := h.prepare(t, false); !reused.Reused || reused.LoginURL != loginURL {
+		t.Errorf("reused result = %+v, want the same URL", reused)
+	}
+}
+
+// A pane with no URL (the CLI hasn't printed it, or has already moved on)
+// leaves the URL empty; the sign-in itself still opens.
+func TestPrepareSignIn_NoURLLeavesItEmpty(t *testing.T) {
+	h := signInHarness(t, router.WithSignInURLWait(30*time.Millisecond))
+	h.exec.capture = "Welcome to Claude Code\n\nPaste code here if prompted > "
+	res := h.prepare(t, false)
+	if !res.Opened {
+		t.Fatalf("result = %+v, want a session opened", res)
+	}
+	if res.LoginURL != "" {
+		t.Errorf("login URL = %q, want none", res.LoginURL)
 	}
 }
 

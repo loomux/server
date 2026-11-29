@@ -38,6 +38,7 @@ func Run(t *testing.T, newExecutor func(t *testing.T) targets.TargetExecutor) {
 	t.Run("PaneSurvivesCommandExit", func(t *testing.T) { testPaneSurvivesCommandExit(t, newExecutor(t)) })
 	t.Run("NoReparseByOtherShells", func(t *testing.T) { testNoReparseByOtherShells(t, newExecutor(t)) })
 	t.Run("SessionIsSized", func(t *testing.T) { testSessionIsSized(t, newExecutor(t)) })
+	t.Run("SessionIsSizedToRequest", func(t *testing.T) { testSessionIsSizedToRequest(t, newExecutor(t)) })
 	t.Run("CaptureJoinsWrappedLines", func(t *testing.T) { testCaptureJoinsWrappedLines(t, newExecutor(t)) })
 	t.Run("PasteText", func(t *testing.T) { testPasteText(t, newExecutor(t)) })
 	t.Run("PasteStaysBracketed", func(t *testing.T) { testPasteStaysBracketed(t, newExecutor(t)) })
@@ -241,6 +242,26 @@ func testSessionIsSized(t *testing.T, exec targets.TargetExecutor) {
 	}
 	if got := strings.TrimSpace(out); got != "220x50" {
 		t.Errorf("session size = %q, want 220x50", got)
+	}
+}
+
+// testSessionIsSizedToRequest covers NewSessionSize (LOOM-317): the
+// size a caller pins is the pane's, and only that session's — the agent
+// sign-in session is created 80x24 so it only ever grows on attach.
+func testSessionIsSizedToRequest(t *testing.T, exec targets.TargetExecutor) {
+	ctx := context.Background()
+	session := uniqueSessionName(t)
+	if err := exec.NewSessionSize(ctx, session, "", "sleep 30", 80, 24); err != nil {
+		t.Fatalf("NewSessionSize: %v", err)
+	}
+	t.Cleanup(func() { _ = exec.KillSession(context.Background(), session) })
+	out, err := exec.RunOnce(ctx, "tmux -L "+exec.TmuxSocket()+" display-message -p -t "+posixQuote(session)+
+		" '#{window_width}x#{window_height}'")
+	if err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+	if got := strings.TrimSpace(out); got != "80x24" {
+		t.Errorf("session size = %q, want the 80x24 asked for", got)
 	}
 }
 

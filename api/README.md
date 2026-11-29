@@ -850,14 +850,22 @@ or gave one the server refused.
     (`logged_in`, `logged_out`, `expired`, `rate_limited`, `unknown`),
     `method`, `plan`, `expires_at`, the sign-in `problem` or `rate_limit`
     a turn last saw, and the open `sign_in` session with
-    `attach_command`/`attach_commands` (attach-info's shape). The `POST`
+    `attach_command`/`attach_commands` (attach-info's shape) and a
+    `capture_command` that prints the whole pane again on the target.
+    The `POST`
     (`{restart?}`) opens the agent CLI's own login (`claude auth login`,
     `codex login --device-auth`) in a tmux session on the target for a
     person to attach to, or hands back the one open; a signed-in agent
-    opens nothing unless `restart`. `404` no such target or agent type,
+    opens nothing unless `restart`. Its `sign_in` also carries
+    `login_url`, the URL the CLI printed, read from the visible pane
+    (LOOM-317) so it can be opened or copied without attaching; the
+    session is created 80x24 so a narrower attach can't scroll it off.
+    The URL is returned only in that answer, never stored or logged.
+    `404` no such target or agent type,
     `409 agent_unavailable` not installed, `422 no_sign_in`, `502
-    target_unreachable`, `501` without a router. Loomux never types into,
-    captures or completes the sign-in; nothing in these responses comes
+    target_unreachable`, `501` without a router. Loomux never types into
+    or completes the sign-in, and reads the pane only for that URL;
+    nothing in these responses comes
     from the auth check's raw output (no email, no key fragments).
   - `POST /api/v1/targets`, `GET /api/v1/targets`,
     `PUT /api/v1/targets/{id}`, `DELETE /api/v1/targets/{id}` —

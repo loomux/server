@@ -789,6 +789,8 @@ GET /api/v1/targets/{id}/agents response .agents[].auth.sign_in.attach_commands 
 GET /api/v1/targets/{id}/agents response .agents[].auth.sign_in.attach_commands[].argv []string omitempty
 GET /api/v1/targets/{id}/agents response .agents[].auth.sign_in.attach_commands[].command string
 GET /api/v1/targets/{id}/agents response .agents[].auth.sign_in.attach_commands[].via string
+GET /api/v1/targets/{id}/agents response .agents[].auth.sign_in.capture_command string
+GET /api/v1/targets/{id}/agents response .agents[].auth.sign_in.login_url string omitempty
 GET /api/v1/targets/{id}/agents response .agents[].auth.sign_in.started_at time
 GET /api/v1/targets/{id}/agents response .agents[].auth.sign_in.tmux_session string
 GET /api/v1/targets/{id}/agents response .agents[].auth.state string
@@ -1465,6 +1467,8 @@ POST /api/v1/targets/{id}/agents/{agent_type}/sign-in response .agent.auth.sign_
 POST /api/v1/targets/{id}/agents/{agent_type}/sign-in response .agent.auth.sign_in.attach_commands[].argv []string omitempty
 POST /api/v1/targets/{id}/agents/{agent_type}/sign-in response .agent.auth.sign_in.attach_commands[].command string
 POST /api/v1/targets/{id}/agents/{agent_type}/sign-in response .agent.auth.sign_in.attach_commands[].via string
+POST /api/v1/targets/{id}/agents/{agent_type}/sign-in response .agent.auth.sign_in.capture_command string
+POST /api/v1/targets/{id}/agents/{agent_type}/sign-in response .agent.auth.sign_in.login_url string omitempty
 POST /api/v1/targets/{id}/agents/{agent_type}/sign-in response .agent.auth.sign_in.started_at time
 POST /api/v1/targets/{id}/agents/{agent_type}/sign-in response .agent.auth.sign_in.tmux_session string
 POST /api/v1/targets/{id}/agents/{agent_type}/sign-in response .agent.auth.state string
@@ -1691,6 +1695,8 @@ POST /api/v1/targets/{id}/probe response .agents[].auth.sign_in.attach_commands 
 POST /api/v1/targets/{id}/probe response .agents[].auth.sign_in.attach_commands[].argv []string omitempty
 POST /api/v1/targets/{id}/probe response .agents[].auth.sign_in.attach_commands[].command string
 POST /api/v1/targets/{id}/probe response .agents[].auth.sign_in.attach_commands[].via string
+POST /api/v1/targets/{id}/probe response .agents[].auth.sign_in.capture_command string
+POST /api/v1/targets/{id}/probe response .agents[].auth.sign_in.login_url string omitempty
 POST /api/v1/targets/{id}/probe response .agents[].auth.sign_in.started_at time
 POST /api/v1/targets/{id}/probe response .agents[].auth.sign_in.tmux_session string
 POST /api/v1/targets/{id}/probe response .agents[].auth.state string

@@ -86,6 +86,10 @@ func (e *fakeExecutor) NewSession(ctx context.Context, session, dir, command str
 	return nil
 }
 
+func (e *fakeExecutor) NewSessionSize(ctx context.Context, session, dir, command string, cols, rows int) error {
+	return e.NewSession(ctx, session, dir, command)
+}
+
 func (e *fakeExecutor) HasSession(ctx context.Context, session string) (bool, error) {
 	if e.unreachable {
 		return false, targets.ErrUnreachable

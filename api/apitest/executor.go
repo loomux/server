@@ -24,6 +24,9 @@ type Session struct {
 	Name    string
 	Dir     string
 	Command string
+	// Cols and Rows are the pane size the session was created at.
+	Cols int
+	Rows int
 	// Input is everything typed, pasted or sent as a named key into the
 	// session, in order.
 	Input []string
@@ -75,13 +78,18 @@ func (e *Executor) Commands() []string {
 func (e *Executor) TmuxSocket() string { return TmuxSocket }
 
 // NewSession implements targets.TargetExecutor.
-func (e *Executor) NewSession(_ context.Context, session, dir, command string) error {
+func (e *Executor) NewSession(ctx context.Context, session, dir, command string) error {
+	return e.NewSessionSize(ctx, session, dir, command, 220, 50)
+}
+
+// NewSessionSize implements targets.TargetExecutor.
+func (e *Executor) NewSessionSize(_ context.Context, session, dir, command string, cols, rows int) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if _, ok := e.sessions[session]; ok {
 		return fmt.Errorf("apitest: duplicate session: %s", session)
 	}
-	e.sessions[session] = &Session{Name: session, Dir: dir, Command: command}
+	e.sessions[session] = &Session{Name: session, Dir: dir, Command: command, Cols: cols, Rows: rows}
 	return nil
 }
 

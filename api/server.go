@@ -2525,6 +2525,16 @@ type agentSignInSessionResponse struct {
 	// AttachCommands the ways to get there and run it, as attach-info's.
 	AttachCommand  string                  `json:"attach_command"`
 	AttachCommands []attachCommandResponse `json:"attach_commands"`
+	// CaptureCommand prints the whole pane, scrollback included, on the
+	// target: where a person reads the login URL back when their terminal
+	// is too narrow for it (LOOM-317).
+	CaptureCommand string `json:"capture_command"`
+	// LoginURL is the URL the sign-in CLI printed, read from the visible
+	// pane when this call opened or handed back the session (LOOM-317).
+	// Empty otherwise: it is not stored, and is never logged. It starts
+	// the CLI's OAuth flow; its state and PKCE challenge are not a
+	// credential.
+	LoginURL string `json:"login_url,omitempty"`
 }
 
 type listTargetAgentsResponse struct {
@@ -2554,6 +2564,7 @@ func (s *Server) targetAgentView(ctx context.Context, target *registry.Target, a
 			TmuxSession: session, StartedAt: *a.SignInStartedAt,
 			AttachCommand:  targets.AttachCommand(s.tmuxSocketName(), session),
 			AttachCommands: s.attachCommandsFor(ctx, target, session),
+			CaptureCommand: targets.CapturePaneCommand(s.tmuxSocketName(), session),
 		}
 	}
 	resp.Auth = auth
