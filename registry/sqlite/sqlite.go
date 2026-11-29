@@ -572,6 +572,11 @@ func (s *Store) ListWorkspaces(ctx context.Context) ([]*registry.Workspace, erro
 }
 
 func (s *Store) UpdateWorkspace(ctx context.Context, w *registry.Workspace) error {
+	return updateWorkspace(ctx, s.db, w)
+}
+
+// updateWorkspace writes w on q: the pool, or UpdateWorkspaceIf's transaction.
+func updateWorkspace(ctx context.Context, q querier, w *registry.Workspace) error {
 	w.UpdatedAt = time.Now().UTC()
 	tags, err := json.Marshal(w.Tags)
 	if err != nil {
@@ -581,7 +586,7 @@ func (s *Store) UpdateWorkspace(ctx context.Context, w *registry.Workspace) erro
 	if err != nil {
 		return fmt.Errorf("sqlite: marshal capabilities: %w", err)
 	}
-	res, err := s.db.ExecContext(ctx, `
+	res, err := q.ExecContext(ctx, `
 		UPDATE workspaces SET
 			name = ?, path = ?, target_id = ?, git_remote = ?, tags = ?, description = ?,
 			capabilities = ?, status = ?, is_dynamic = ?, last_used_at = ?, status_reason = ?, updated_at = ?
@@ -599,6 +604,37 @@ func (s *Store) UpdateWorkspace(ctx context.Context, w *registry.Workspace) erro
 		return fmt.Errorf("sqlite: update workspace: %w", err)
 	}
 	return requireRowAffected(res, "workspace", w.ID)
+}
+
+// UpdateWorkspaceIf reads workspace id, lets apply check and change it,
+// and writes it back, all in one transaction (LOOM-318). The pool opens
+// transactions with _txlock=immediate, so no other write lands between
+// the read and the write: a check in apply (its status, its LastUsedAt)
+// holds for the write. An error from apply aborts with nothing written
+// and is returned as it is.
+func (s *Store) UpdateWorkspaceIf(ctx context.Context, id string, apply func(*registry.Workspace) error) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("sqlite: update workspace: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	w, err := scanWorkspace(tx.QueryRowContext(ctx, `SELECT `+workspaceColumns+` FROM workspaces WHERE id = ?`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("%w: workspace %q", registry.ErrNotFound, id)
+	}
+	if err != nil {
+		return fmt.Errorf("sqlite: get workspace: %w", err)
+	}
+	if err := apply(w); err != nil {
+		return err
+	}
+	if err := updateWorkspace(ctx, tx, w); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("sqlite: update workspace: %w", err)
+	}
+	return nil
 }
 
 // SetWorkspaceRollingSummary is the only way to change rolling_summary: a

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/Loomux/server/internal/metrics"
@@ -173,6 +174,10 @@ type Orchestrator struct {
 	now func() time.Time
 	// holds serializes the changes to each task's holds (LOOM-265).
 	holds holdLocks
+	// launching are the tasks a LaunchWithID has created but not yet
+	// finished (session started, workspace written): live for an archive
+	// or a sweep, whose session check can't see them yet (LOOM-318).
+	launching sync.Map
 	// turns are the waits on running turns, which a takeover ends
 	// (LOOM-266).
 	turns turnWaits

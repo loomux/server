@@ -309,8 +309,18 @@ may still run there would be hidden from the router, and the retry is cheap
 once the target is back. The idle reaper's sweep does the same check on
 every `active` workspace, after its reaping, and sets idle each one with no
 session left (whatever the idle threshold; an unreachable target's
-workspaces stay `active` until a sweep can ask). Neither path writes over a
-launch made during the check (its `last_used_at` stamp is compared).
+workspaces stay `active` until a sweep can ask; its other workspaces that
+need no look at it are still settled). Neither path writes over a launch made
+during the check: the status write is one store transaction
+(`UpdateWorkspaceIf`) that compares the status and `last_used_at` the check
+started from, and a task the orchestrator is still launching (created, its
+session not yet started) counts as live. A launch's own final write goes onto
+the workspace as it is then, not the row it read before `NewSession`: if an
+archive won the race, the launch stops the session it started and fails the
+task, so no session runs in an archived workspace. Only tmux's own answer
+("can't find session", "no server running") counts as a session gone; a
+`has-session` that couldn't run (tmux missing, a permission error) is an
+error, never "gone".
 
 ### 3. Pane kinds and agent lifecycle
 

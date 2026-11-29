@@ -83,6 +83,8 @@ func (o *Orchestrator) LaunchWithID(ctx context.Context, workspaceID, conversati
 	if err := o.store.CreateTask(ctx, task); err != nil {
 		return nil, fmt.Errorf("orchestrator: launch: %w", err)
 	}
+	o.launching.Store(task.ID, struct{}{})
+	defer o.launching.Delete(task.ID)
 	o.recordTaskTransition("", string(task.Status), kind)
 
 	// Every pane with a command reports its own exit status (LOOM-136):
@@ -101,11 +103,27 @@ func (o *Orchestrator) LaunchWithID(ctx context.Context, workspaceID, conversati
 	// A provisioning workspace stays provisioning while its setup runs:
 	// the router owns that status (→ idle on success, → failed
 	// otherwise, LOOM-77) — "active" would claim it's ready and busy.
-	if ws.Status != registry.WorkspaceStatusProvisioning {
-		ws.Status = registry.WorkspaceStatusActive
+	// Written onto the workspace as it is now, in one transaction, not
+	// the row read before NewSession: a status set meanwhile isn't lost
+	// to a stale copy, and an archive that won the race isn't undone
+	// (LOOM-318). Then the session just started has no workspace to run
+	// in: it is stopped and the task failed.
+	err = o.store.UpdateWorkspaceIf(ctx, ws.ID, func(cur *registry.Workspace) error {
+		if cur.Status == registry.WorkspaceStatusArchived {
+			return &registry.ConflictError{Reason: "the workspace was archived while the task started"}
+		}
+		if cur.Status != registry.WorkspaceStatusProvisioning {
+			cur.Status = registry.WorkspaceStatusActive
+		}
+		cur.LastUsedAt = &now
+		return nil
+	})
+	if errors.Is(err, registry.ErrConflict) {
+		_ = exec.KillSession(context.WithoutCancel(ctx), task.TmuxSession)
+		_ = o.failTask(ctx, task, task.Status, failureFor(registry.ErrorClassLaunchFailed, "workspace archived", err))
+		return task, fmt.Errorf("orchestrator: launch: %w", err)
 	}
-	ws.LastUsedAt = &now
-	if err := o.store.UpdateWorkspace(ctx, ws); err != nil {
+	if err != nil {
 		return task, fmt.Errorf("orchestrator: launch: %w", err)
 	}
 

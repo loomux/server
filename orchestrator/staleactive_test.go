@@ -331,3 +331,134 @@ func TestReaper_Sweep_UnreachableTargetKeepsActive(t *testing.T) {
 		t.Errorf("logs = %q, want none: an unreachable target is the health probe's to report", logs)
 	}
 }
+
+// ---- PR #574 review round 1 ----
+
+// hookStore runs inApply inside UpdateWorkspaceIf's transaction, between
+// its read and its write: a deterministic point for a concurrent writer.
+type hookStore struct {
+	registry.Store
+	inApply func()
+}
+
+func (h *hookStore) UpdateWorkspaceIf(ctx context.Context, id string, apply func(*registry.Workspace) error) error {
+	return h.Store.UpdateWorkspaceIf(ctx, id, func(w *registry.Workspace) error {
+		if hook := h.inApply; hook != nil {
+			h.inApply = nil
+			hook()
+		}
+		return apply(w)
+	})
+}
+
+// A launch whose final write lands while an archive holds its read-check-
+// write transaction can't be overwritten by it, nor undo it: the archive
+// commits first, and the launch then finds the workspace archived, stops
+// the session it started and fails its task. No session is left running
+// in an archived workspace.
+func TestArchiveWorkspace_LaunchWriteDuringArchiveTransaction(t *testing.T) {
+	base, ws, exec, _, _ := setup(t)
+	store := &hookStore{Store: base}
+	o := orchestrator.New(store, exec.factory(), detectortest.NewManualDetector())
+	ctx := context.Background()
+	stale := awaitingTask(t, store, o, ws, "conv-1")
+	if err := exec.KillSession(ctx, stale.TmuxSession); err != nil {
+		t.Fatalf("KillSession: %v", err)
+	}
+	done := make(chan error, 1)
+	var launched *registry.Task
+	started := false
+	store.inApply = func() {
+		started = true
+		go func() {
+			task, err := o.Launch(ctx, ws.ID, "conv-2", registry.TaskKindAgent, "claude-code", "claude")
+			launched = task
+			done <- err
+		}()
+		time.Sleep(300 * time.Millisecond) // the launch reaches its workspace write and waits on the lock
+	}
+	if err := o.ArchiveWorkspace(ctx, ws.ID); err != nil {
+		t.Fatalf("ArchiveWorkspace: %v", err)
+	}
+	if !started {
+		t.Fatal("the archive didn't write through UpdateWorkspaceIf: its check and write aren't one transaction")
+	}
+	var launchErr error
+	select {
+	case launchErr = <-done:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the launch never finished")
+	}
+	if got := workspaceStatus(t, store, ws.ID); got != registry.WorkspaceStatusArchived {
+		t.Fatalf("status %q, want archived (the archive committed first)", got)
+	}
+	if launchErr == nil {
+		t.Fatal("the launch succeeded into an archived workspace")
+	}
+	if launched != nil {
+		if alive, _ := exec.HasSession(ctx, launched.TmuxSession); alive {
+			t.Error("the launch's session still runs in an archived workspace")
+		}
+		if got := taskStatus(t, store, launched.ID); got != registry.TaskStatusFailed {
+			t.Errorf("launched task %q, want failed", got)
+		}
+	}
+}
+
+// A launch between creating its task and starting its session counts as
+// live: an archive in that gap answers 409 instead of archiving under it.
+func TestArchiveWorkspace_LaunchBeforeItsSessionStarts(t *testing.T) {
+	store, ws, exec, _, o := setup(t)
+	ctx := context.Background()
+	stale := awaitingTask(t, store, o, ws, "conv-1") // makes the workspace active
+	if err := exec.KillSession(ctx, stale.TmuxSession); err != nil {
+		t.Fatalf("KillSession: %v", err)
+	}
+	var archiveErr error
+	exec.onNewSession = func() { archiveErr = o.ArchiveWorkspace(ctx, ws.ID) }
+	if _, err := o.Launch(ctx, ws.ID, "conv-2", registry.TaskKindAgent, "claude-code", "claude"); err != nil {
+		t.Fatalf("Launch: %v", err)
+	}
+	if reason := conflictReason(t, archiveErr); !strings.Contains(reason, "starting") {
+		t.Errorf("archive refused with %q, want the starting task named", reason)
+	}
+	if got := workspaceStatus(t, store, ws.ID); got != registry.WorkspaceStatusActive {
+		t.Errorf("status %q, want active", got)
+	}
+}
+
+// A session check tmux couldn't answer (not "unreachable", e.g. tmux
+// missing) is not "the session is gone": archive refuses and the sweep
+// leaves the workspace active.
+func TestStaleActive_SessionCheckErrorIsNotGone(t *testing.T) {
+	store, ws, exec, _, o := setup(t)
+	ctx := context.Background()
+	awaitingTask(t, store, o, ws, "conv-1")
+	exec.hasSessionErr = errors.New("targets: remote tmux has-session: sh: tmux: not found")
+	conflictReason(t, o.ArchiveWorkspace(ctx, ws.ID))
+	orchestrator.NewReaper(o, 0, orchestrator.WithReaperLogger(func(string, ...any) {})).Sweep(ctx)
+	if got := workspaceStatus(t, store, ws.ID); got != registry.WorkspaceStatusActive {
+		t.Errorf("status %q, want active: the session wasn't seen gone", got)
+	}
+}
+
+// After a target is found unreachable, its other workspaces that need no
+// look at it (no open task) are still settled in the same sweep.
+func TestReaper_Sweep_UnreachableTargetStillSettlesTargetFreeWorkspaces(t *testing.T) {
+	store, ws, exec, _, o := setup(t)
+	ctx := context.Background()
+	awaitingTask(t, store, o, ws, "conv-1")
+	free := &registry.Workspace{ID: uuid.NewString(), Name: "zzz-free-" + t.Name(), Path: "/fixture/free",
+		TargetID: ws.TargetID, Status: registry.WorkspaceStatusActive}
+	if err := store.CreateWorkspace(ctx, free); err != nil {
+		t.Fatalf("CreateWorkspace: %v", err)
+	}
+	exec.unreachable = true
+	orchestrator.NewReaper(o, 0, orchestrator.WithReaperLogger(func(string, ...any) {})).Sweep(ctx)
+	if got := workspaceStatus(t, store, ws.ID); got != registry.WorkspaceStatusActive {
+		t.Errorf("workspace with an open task: %q, want active (target down)", got)
+	}
+	if got := workspaceStatus(t, store, free.ID); got != registry.WorkspaceStatusIdle {
+		t.Errorf("workspace with no open task: %q, want idle (no target look needed)", got)
+	}
+}

@@ -8,4 +8,7 @@
   its target: it archives when none of its open tasks' sessions runs, and
   is refused (409, naming the task) while one does, or (409, saying so)
   while the target can't be reached to check. The idle reaper's sweep
-  sets such workspaces `idle` too.
+  sets such workspaces `idle` too. The status writes are atomic, a launch
+  in progress counts as live, an archive that wins a race with a launch
+  stops that launch's session, and a session check that couldn't run
+  (tmux missing, a permission error) is never taken for a session gone.

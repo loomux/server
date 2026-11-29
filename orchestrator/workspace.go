@@ -160,7 +160,7 @@ func (o *Orchestrator) ArchiveWorkspace(ctx context.Context, id string) error {
 	case registry.WorkspaceStatusProvisioning:
 		return &registry.ConflictError{Reason: fmt.Sprintf("the workspace is %s", ws.Status)}
 	case registry.WorkspaceStatusActive:
-		live, err := o.liveOpenTask(ctx, ws)
+		live, err := o.liveOpenTask(ctx, ws, true)
 		if errors.Is(err, errSessionsUnchecked) {
 			o.logger.Warn("workspace not archived: its sessions couldn't be checked", "workspace_id", ws.ID, "error", err)
 			reason := "the workspace is active and its target can't be reached to check whether its session still runs"
@@ -173,7 +173,7 @@ func (o *Orchestrator) ArchiveWorkspace(ctx context.Context, id string) error {
 			return fmt.Errorf("orchestrator: archive workspace: %w", err)
 		}
 		if live != nil {
-			return &registry.ConflictError{Reason: fmt.Sprintf("the workspace is active: task %s (%s) still has its session %s running",
+			return &registry.ConflictError{Reason: fmt.Sprintf("the workspace is active: task %s (%s) is starting or still has its session %s running",
 				live.ID, live.Status, live.TmuxSession)}
 		}
 		return o.setUnusedWorkspaceStatus(ctx, ws, registry.WorkspaceStatusArchived)
@@ -203,20 +203,31 @@ func openTask(t *registry.Task) bool {
 // look at the target: Reap stamps ReapedAt only once its session is
 // gone, and each task's session name is its own. So a workspace whose
 // open tasks are all reaped, or that has none, is settled without the
-// target. Otherwise a target that can't be asked is errSessionsUnchecked.
-func (o *Orchestrator) liveOpenTask(ctx context.Context, ws *registry.Workspace) (*registry.Task, error) {
+// target. Otherwise a target that can't be asked is errSessionsUnchecked,
+// and so is any check when askTarget is false (a sweep that already
+// found the target down). A task this orchestrator is still launching
+// counts as live: between creating its task and starting its session the
+// check can't see it, and the workspace must not be archived or idled
+// under it.
+func (o *Orchestrator) liveOpenTask(ctx context.Context, ws *registry.Workspace, askTarget bool) (*registry.Task, error) {
 	tasks, err := o.store.ListTasksByWorkspace(ctx, ws.ID)
 	if err != nil {
 		return nil, err
 	}
 	var check []*registry.Task
 	for _, t := range tasks {
+		if _, ok := o.launching.Load(t.ID); ok {
+			return t, nil
+		}
 		if openTask(t) && t.ReapedAt == nil && t.TmuxSession != "" {
 			check = append(check, t)
 		}
 	}
 	if len(check) == 0 {
 		return nil, nil
+	}
+	if !askTarget {
+		return nil, fmt.Errorf("%w: the target was found unreachable earlier in this sweep", errSessionsUnchecked)
 	}
 	target, err := o.store.GetTarget(ctx, ws.TargetID)
 	if err != nil {
@@ -245,11 +256,11 @@ func (o *Orchestrator) liveOpenTask(ctx context.Context, ws *registry.Workspace)
 // session gone and starts a fresh one (router.dispatchToAgent). A
 // target that can't be asked is errSessionsUnchecked, and the workspace
 // is left active.
-func (o *Orchestrator) reconcileActiveWorkspace(ctx context.Context, ws *registry.Workspace) (bool, error) {
+func (o *Orchestrator) reconcileActiveWorkspace(ctx context.Context, ws *registry.Workspace, askTarget bool) (bool, error) {
 	if ws.Status != registry.WorkspaceStatusActive {
 		return false, nil
 	}
-	live, err := o.liveOpenTask(ctx, ws)
+	live, err := o.liveOpenTask(ctx, ws, askTarget)
 	if err != nil || live != nil {
 		return false, err
 	}
@@ -268,22 +279,23 @@ func (o *Orchestrator) reconcileActiveWorkspace(ctx context.Context, ws *registr
 // LastUsedAt): then it is a *registry.ConflictError and nothing is
 // written, so a session started during the check isn't hidden.
 func (o *Orchestrator) setUnusedWorkspaceStatus(ctx context.Context, ws *registry.Workspace, to registry.WorkspaceStatus) error {
-	cur, err := o.store.GetWorkspace(ctx, ws.ID)
-	if err != nil {
+	// One transaction (UpdateWorkspaceIf): no launch's write can land
+	// between the check and this write.
+	err := o.store.UpdateWorkspaceIf(ctx, ws.ID, func(cur *registry.Workspace) error {
+		if cur.Status != ws.Status {
+			return &registry.ConflictError{Reason: fmt.Sprintf("the workspace just became %s", cur.Status)}
+		}
+		if !sameTime(cur.LastUsedAt, ws.LastUsedAt) {
+			return &registry.ConflictError{Reason: "a task was just started in the workspace"}
+		}
+		cur.Status = to
+		cur.StatusReason = ""
+		return nil
+	})
+	if err != nil && !errors.Is(err, registry.ErrConflict) {
 		return fmt.Errorf("orchestrator: set workspace status: %w", err)
 	}
-	if cur.Status != ws.Status {
-		return &registry.ConflictError{Reason: fmt.Sprintf("the workspace just became %s", cur.Status)}
-	}
-	if !sameTime(cur.LastUsedAt, ws.LastUsedAt) {
-		return &registry.ConflictError{Reason: "a task was just started in the workspace"}
-	}
-	cur.Status = to
-	cur.StatusReason = ""
-	if err := o.store.UpdateWorkspace(ctx, cur); err != nil {
-		return fmt.Errorf("orchestrator: set workspace status: %w", err)
-	}
-	return nil
+	return err
 }
 
 // sameTime reports whether a and b are both nil or the same instant.
@@ -299,19 +311,18 @@ func sameTime(a, b *time.Time) bool {
 // that changed status meanwhile is a *registry.ConflictError, not
 // overwritten.
 func (o *Orchestrator) setWorkspaceStatus(ctx context.Context, id string, from, to registry.WorkspaceStatus) error {
-	cur, err := o.store.GetWorkspace(ctx, id)
-	if err != nil {
+	err := o.store.UpdateWorkspaceIf(ctx, id, func(cur *registry.Workspace) error {
+		if cur.Status != from {
+			return &registry.ConflictError{Reason: fmt.Sprintf("the workspace just became %s", cur.Status)}
+		}
+		cur.Status = to
+		cur.StatusReason = ""
+		return nil
+	})
+	if err != nil && !errors.Is(err, registry.ErrConflict) {
 		return fmt.Errorf("orchestrator: set workspace status: %w", err)
 	}
-	if cur.Status != from {
-		return &registry.ConflictError{Reason: fmt.Sprintf("the workspace just became %s", cur.Status)}
-	}
-	cur.Status = to
-	cur.StatusReason = ""
-	if err := o.store.UpdateWorkspace(ctx, cur); err != nil {
-		return fmt.Errorf("orchestrator: set workspace status: %w", err)
-	}
-	return nil
+	return err
 }
 
 // shellQuote quotes s as one POSIX shell word.

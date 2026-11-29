@@ -54,13 +54,18 @@ func (e *LocalExecutor) PaneExited(ctx context.Context, target string) (*PaneExi
 func (e *LocalExecutor) HasSession(ctx context.Context, session string) (bool, error) {
 	cmd := exec.CommandContext(ctx, "tmux", "-L", e.TmuxSocket(), "has-session", "-t", session)
 	cmd.Env = localEnv()
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
 	err := cmd.Run()
 	if err == nil {
 		return true, nil
 	}
 	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) && SessionAbsent(exitErr.ExitCode(), stderr.String()) {
+		return false, nil // tmux said it isn't there (LOOM-318)
+	}
 	if errors.As(err, &exitErr) {
-		return false, nil
+		return false, fmt.Errorf("targets: tmux has-session: %s", firstNonEmpty(strings.TrimSpace(stderr.String()), err.Error()))
 	}
 	return false, err
 }

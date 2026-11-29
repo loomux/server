@@ -255,18 +255,22 @@ func (r *Reaper) reapIdle(ctx context.Context, workspaces []*registry.Workspace,
 // server gone, its target rebooted. It runs after reapIdle, so a
 // workspace whose last session was just reaped is idle at once, and
 // whatever the threshold. A target that can't be asked keeps its
-// workspaces active and isn't asked again this sweep.
+// workspaces active and isn't asked again this sweep; its workspaces
+// that need no look at it are still settled.
 func (r *Reaper) reconcileActive(ctx context.Context, workspaces []*registry.Workspace) {
 	unchecked := map[string]bool{} // by target id
 	for _, ws := range workspaces {
-		if ws.Status != registry.WorkspaceStatusActive || unchecked[ws.TargetID] {
+		if ws.Status != registry.WorkspaceStatusActive {
 			continue
 		}
 		cur, err := r.orch.store.GetWorkspace(ctx, ws.ID) // reapIdle may have taken a while
 		if err != nil {
 			continue
 		}
-		idle, err := r.orch.reconcileActiveWorkspace(ctx, cur)
+		// A target found down isn't asked again, but its other workspaces
+		// are still settled when they need no look at it (no open task,
+		// or only reaped ones).
+		idle, err := r.orch.reconcileActiveWorkspace(ctx, cur, !unchecked[ws.TargetID])
 		switch {
 		case errors.Is(err, errSessionsUnchecked):
 			unchecked[ws.TargetID] = true

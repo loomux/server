@@ -56,6 +56,13 @@ type fakeExecutor struct {
 	// test's hook for something happening during a liveness check
 	// (LOOM-318).
 	onHasSession func()
+	// hasSessionErr, if set, is HasSession's error: tmux couldn't be asked
+	// (LOOM-318 review: missing ssh/tmux, a permission error).
+	hasSessionErr error
+	// onNewSession, if set, runs as NewSession starts (outside e.mu): a
+	// test's hook for something happening while a launch is between
+	// creating its task and starting its session.
+	onNewSession func()
 }
 
 func newFakeExecutor() *fakeExecutor {
@@ -84,6 +91,10 @@ func (e *fakeExecutor) NewSession(ctx context.Context, session, dir, command str
 	if e.unreachable {
 		return targets.ErrUnreachable
 	}
+	if hook := e.onNewSession; hook != nil {
+		e.onNewSession = nil // once
+		hook()
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.sessions[session] = &fakeSession{dir: dir, command: command, alive: true}
@@ -96,6 +107,9 @@ func (e *fakeExecutor) HasSession(ctx context.Context, session string) (bool, er
 	}
 	if e.onHasSession != nil {
 		e.onHasSession()
+	}
+	if e.hasSessionErr != nil {
+		return false, e.hasSessionErr
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
