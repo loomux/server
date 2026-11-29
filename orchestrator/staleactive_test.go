@@ -377,9 +377,7 @@ func TestArchiveWorkspace_LaunchWriteDuringArchiveTransaction(t *testing.T) {
 		}()
 		time.Sleep(300 * time.Millisecond) // the launch reaches its workspace write and waits on the lock
 	}
-	if err := o.ArchiveWorkspace(ctx, ws.ID); err != nil {
-		t.Fatalf("ArchiveWorkspace: %v", err)
-	}
+	archiveErr := o.ArchiveWorkspace(ctx, ws.ID)
 	if !started {
 		t.Fatal("the archive didn't write through UpdateWorkspaceIf: its check and write aren't one transaction")
 	}
@@ -389,10 +387,20 @@ func TestArchiveWorkspace_LaunchWriteDuringArchiveTransaction(t *testing.T) {
 	case <-time.After(30 * time.Second):
 		t.Fatal("the launch never finished")
 	}
-	if got := workspaceStatus(t, store, ws.ID); got != registry.WorkspaceStatusArchived {
-		t.Fatalf("status %q, want archived (the archive committed first)", got)
-	}
-	if launchErr == nil {
+	// Either the archive saw the launch registered and refused (the launch
+	// then runs in an active workspace), or it committed first and the
+	// launch refused. Never an archived workspace with a session running.
+	status := workspaceStatus(t, store, ws.ID)
+	switch {
+	case archiveErr != nil:
+		conflictReason(t, archiveErr)
+		if launchErr != nil || status != registry.WorkspaceStatusActive {
+			t.Fatalf("archive refused, but launch err %v and status %q", launchErr, status)
+		}
+		return
+	case status != registry.WorkspaceStatusArchived:
+		t.Fatalf("archive succeeded but status %q", status)
+	case launchErr == nil:
 		t.Fatal("the launch succeeded into an archived workspace")
 	}
 	if launched != nil {
@@ -460,5 +468,93 @@ func TestReaper_Sweep_UnreachableTargetStillSettlesTargetFreeWorkspaces(t *testi
 	}
 	if got := workspaceStatus(t, store, free.ID); got != registry.WorkspaceStatusIdle {
 		t.Errorf("workspace with no open task: %q, want idle (no target look needed)", got)
+	}
+}
+
+// ---- PR #574 review round 2 ----
+
+// A task's end never writes back a row read earlier: an archive that won
+// the race stands (Complete, FinishCommand and failTask set idle only an
+// active workspace, on the row as it is).
+func TestTaskEnd_DoesNotUndoAnArchive(t *testing.T) {
+	for _, end := range []string{"complete", "fail"} {
+		t.Run(end, func(t *testing.T) {
+			store, ws, _, _, o := setup(t)
+			ctx := context.Background()
+			task, err := o.Launch(ctx, ws.ID, "conv-1", registry.TaskKindAgent, "claude-code", "claude")
+			if err != nil {
+				t.Fatalf("Launch: %v", err)
+			}
+			cur, err := store.GetWorkspace(ctx, ws.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cur.Status = registry.WorkspaceStatusArchived // the archive won
+			if err := store.UpdateWorkspace(ctx, cur); err != nil {
+				t.Fatal(err)
+			}
+			switch end {
+			case "complete":
+				err = o.Complete(ctx, task.ID, registry.TaskStatusRunning, "done")
+			case "fail":
+				err = o.Fail(ctx, task.ID, registry.TaskStatusRunning, registry.TaskFailure{Reason: "x"})
+			}
+			if err != nil {
+				t.Fatalf("%s: %v", end, err)
+			}
+			if got := workspaceStatus(t, store, ws.ID); got != registry.WorkspaceStatusArchived {
+				t.Errorf("after %s: status %q, want archived", end, got)
+			}
+		})
+	}
+}
+
+// The launch's backstop: a workspace found archived at the final write
+// whose new session can't be stopped keeps its task running and visible,
+// not failed and hidden.
+func TestLaunch_ArchivedAtTheEndAndKillFails_TaskStaysVisible(t *testing.T) {
+	store, ws, exec, _, o := setup(t)
+	ctx := context.Background()
+	exec.onNewSession = func() {
+		cur, err := store.GetWorkspace(ctx, ws.ID)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		cur.Status = registry.WorkspaceStatusArchived // bypassing the orchestrator
+		if err := store.UpdateWorkspace(ctx, cur); err != nil {
+			t.Error(err)
+		}
+		exec.killErr = errors.New("targets: unreachable")
+	}
+	task, err := o.Launch(ctx, ws.ID, "conv-1", registry.TaskKindAgent, "claude-code", "claude")
+	if err == nil {
+		t.Fatal("Launch succeeded into a workspace archived meanwhile")
+	}
+	if task == nil {
+		t.Fatal("no task returned")
+	}
+	if got := taskStatus(t, store, task.ID); got == registry.TaskStatusFailed {
+		t.Errorf("task %q: an unstopped session's task was hidden as failed", got)
+	}
+}
+
+// A launch into an already archived workspace is refused before anything
+// is created.
+func TestLaunch_IntoAnArchivedWorkspaceIsRefused(t *testing.T) {
+	store, ws, exec, _, o := setup(t)
+	ctx := context.Background()
+	if err := o.ArchiveWorkspace(ctx, ws.ID); err != nil {
+		t.Fatalf("ArchiveWorkspace: %v", err)
+	}
+	if _, err := o.Launch(ctx, ws.ID, "conv-1", registry.TaskKindAgent, "claude-code", "claude"); err == nil {
+		t.Fatal("Launch into an archived workspace succeeded")
+	}
+	exec.mu.Lock()
+	n := len(exec.sessions)
+	exec.mu.Unlock()
+	tasks, _ := store.ListTasksByWorkspace(ctx, ws.ID)
+	if n != 0 || len(tasks) != 0 {
+		t.Errorf("sessions %d, tasks %d; want none", n, len(tasks))
 	}
 }

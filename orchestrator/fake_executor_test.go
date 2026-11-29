@@ -63,6 +63,9 @@ type fakeExecutor struct {
 	// test's hook for something happening while a launch is between
 	// creating its task and starting its session.
 	onNewSession func()
+	// killErr, if set, is KillSession's error: a session that couldn't be
+	// stopped (LOOM-318 review).
+	killErr error
 }
 
 func newFakeExecutor() *fakeExecutor {
@@ -182,6 +185,9 @@ func (e *fakeExecutor) DetachClients(ctx context.Context, session string) error 
 func (e *fakeExecutor) KillSession(ctx context.Context, session string) error {
 	if e.unreachable {
 		return targets.ErrUnreachable
+	}
+	if e.killErr != nil {
+		return e.killErr
 	}
 	if e.onKill != nil {
 		defer e.onKill()

@@ -205,10 +205,9 @@ func openTask(t *registry.Task) bool {
 // open tasks are all reaped, or that has none, is settled without the
 // target. Otherwise a target that can't be asked is errSessionsUnchecked,
 // and so is any check when askTarget is false (a sweep that already
-// found the target down). A task this orchestrator is still launching
-// counts as live: between creating its task and starting its session the
-// check can't see it, and the workspace must not be archived or idled
-// under it.
+// found the target down). A launch still under way isn't seen here (its
+// session may not exist yet): the status writes refuse while one runs
+// (launches), inside their transaction.
 func (o *Orchestrator) liveOpenTask(ctx context.Context, ws *registry.Workspace, askTarget bool) (*registry.Task, error) {
 	tasks, err := o.store.ListTasksByWorkspace(ctx, ws.ID)
 	if err != nil {
@@ -216,9 +215,6 @@ func (o *Orchestrator) liveOpenTask(ctx context.Context, ws *registry.Workspace,
 	}
 	var check []*registry.Task
 	for _, t := range tasks {
-		if _, ok := o.launching.Load(t.ID); ok {
-			return t, nil
-		}
 		if openTask(t) && t.ReapedAt == nil && t.TmuxSession != "" {
 			check = append(check, t)
 		}
@@ -285,6 +281,9 @@ func (o *Orchestrator) setUnusedWorkspaceStatus(ctx context.Context, ws *registr
 		if cur.Status != ws.Status {
 			return &registry.ConflictError{Reason: fmt.Sprintf("the workspace just became %s", cur.Status)}
 		}
+		if o.launches.running(ws.ID) {
+			return &registry.ConflictError{Reason: "a task is starting in the workspace"}
+		}
 		if !sameTime(cur.LastUsedAt, ws.LastUsedAt) {
 			return &registry.ConflictError{Reason: "a task was just started in the workspace"}
 		}
@@ -314,6 +313,9 @@ func (o *Orchestrator) setWorkspaceStatus(ctx context.Context, id string, from, 
 	err := o.store.UpdateWorkspaceIf(ctx, id, func(cur *registry.Workspace) error {
 		if cur.Status != from {
 			return &registry.ConflictError{Reason: fmt.Sprintf("the workspace just became %s", cur.Status)}
+		}
+		if to == registry.WorkspaceStatusArchived && o.launches.running(id) {
+			return &registry.ConflictError{Reason: "a task is starting in the workspace"}
 		}
 		cur.Status = to
 		cur.StatusReason = ""

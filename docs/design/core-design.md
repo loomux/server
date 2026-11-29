@@ -313,11 +313,15 @@ workspaces stay `active` until a sweep can ask; its other workspaces that
 need no look at it are still settled). Neither path writes over a launch made
 during the check: the status write is one store transaction
 (`UpdateWorkspaceIf`) that compares the status and `last_used_at` the check
-started from, and a task the orchestrator is still launching (created, its
-session not yet started) counts as live. A launch's own final write goes onto
-the workspace as it is then, not the row it read before `NewSession`: if an
-archive won the race, the launch stops the session it started and fails the
-task, so no session runs in an archived workspace. Only tmux's own answer
+started from, and refuses while a launch is under way in the workspace. A
+launch registers itself before it checks, under the same write lock, that the
+workspace isn't archived, so an archive and a launch can't both go ahead: one
+refuses. A launch's own final write goes onto the workspace as it is then, not
+the row it read before `NewSession`, and a task's end (complete, finish, fail)
+sets `idle` only a workspace still `active` on the current row, so neither
+undoes an archive. (Should a workspace be archived behind the orchestrator's
+back during a launch, the launch stops its session; if the session can't be
+stopped, the task stays running and visible rather than failed.) Only tmux's own answer
 ("can't find session", "no server running") counts as a session gone; a
 `has-session` that couldn't run (tmux missing, a permission error) is an
 error, never "gone".

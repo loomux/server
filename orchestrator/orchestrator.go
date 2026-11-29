@@ -174,10 +174,12 @@ type Orchestrator struct {
 	now func() time.Time
 	// holds serializes the changes to each task's holds (LOOM-265).
 	holds holdLocks
-	// launching are the tasks a LaunchWithID has created but not yet
-	// finished (session started, workspace written): live for an archive
-	// or a sweep, whose session check can't see them yet (LOOM-318).
-	launching sync.Map
+	// launches counts, per workspace, the LaunchWithID calls under way
+	// (LOOM-318). An archive or a sweep's idle checks it inside its
+	// workspace transaction and refuses while one runs; a launch registers
+	// before it checks the workspace isn't archived, so the two can't both
+	// go ahead.
+	launches launchCounter
 	// turns are the waits on running turns, which a takeover ends
 	// (LOOM-266).
 	turns turnWaits
@@ -228,4 +230,33 @@ func (o *Orchestrator) recordTaskTransition(from, to string, kind registry.TaskK
 		return
 	}
 	o.metrics.RecordTaskTransition(from, to, string(kind))
+}
+
+// launchCounter counts the launches under way per workspace id.
+type launchCounter struct {
+	mu sync.Mutex
+	n  map[string]int
+}
+
+func (c *launchCounter) begin(workspaceID string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.n == nil {
+		c.n = map[string]int{}
+	}
+	c.n[workspaceID]++
+}
+
+func (c *launchCounter) end(workspaceID string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.n[workspaceID]--; c.n[workspaceID] <= 0 {
+		delete(c.n, workspaceID)
+	}
+}
+
+func (c *launchCounter) running(workspaceID string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.n[workspaceID] > 0
 }
