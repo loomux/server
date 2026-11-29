@@ -274,6 +274,71 @@ func TestAgentSignIn_Opens(t *testing.T) {
 	}
 }
 
+// LOOM-317: a probe right after a sign-in that returned the URL answers
+// from stored state, which never holds it.
+func TestAgentSignIn_ProbeAfterSignInHasNoLoginURL(t *testing.T) {
+	signIns := &fakeSignIns{}
+	prober := &fakeTargetProber{health: &registry.TargetHealth{Reachable: true}}
+	srv, _, store := newTestServerWith(t, func(s registry.Store) []api.Option {
+		signIns.store = s
+		return []api.Option{api.WithAgentSignIns(signIns), api.WithTargetProber(prober)}
+	})
+	token, _ := login(t, srv.URL, testPassword)
+	target := &registry.Target{ID: uuid.NewString(), Name: "jet01", Kind: registry.TargetKindRemote, Host: "jet01.example", User: "dev"}
+	if err := store.CreateTarget(context.Background(), target); err != nil {
+		t.Fatal(err)
+	}
+	row := &registry.TargetAgent{TargetID: target.ID, AgentType: "claude-code", Available: true, Path: "/usr/bin/claude",
+		AuthStatus: registry.AgentAuthLoggedOut}
+	if err := store.SetTargetAgent(context.Background(), row); err != nil {
+		t.Fatal(err)
+	}
+	signIns.opened = true
+	signIns.loginURL = "https://claude.ai/oauth/authorize?code=true&state=abc"
+	resp := signInRequest(t, http.MethodPost, srv.URL, token, target.ID, "claude-code", "")
+	var opened struct {
+		Agent agentWithAuthJSON `json:"agent"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&opened)
+	resp.Body.Close()
+	if opened.Agent.Auth == nil || opened.Agent.Auth.SignIn == nil || opened.Agent.Auth.SignIn.LoginURL != signIns.loginURL {
+		t.Fatalf("sign-in answer = %+v, want the login URL", opened.Agent)
+	}
+
+	stored, err := store.ListTargetAgents(context.Background(), target.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prober.agents = stored
+	presp := authedRequest(t, http.MethodPost, srv.URL+"/api/v1/targets/"+target.ID+"/probe", token, nil)
+	defer presp.Body.Close()
+	if presp.StatusCode != http.StatusOK {
+		t.Fatalf("probe status = %d, want 200", presp.StatusCode)
+	}
+	var probed struct {
+		Agents []agentWithAuthJSON `json:"agents"`
+	}
+	if err := json.NewDecoder(presp.Body).Decode(&probed); err != nil {
+		t.Fatal(err)
+	}
+	if len(probed.Agents) == 0 {
+		t.Fatal("probe answered no agents")
+	}
+	withSignIn := 0
+	for _, a := range probed.Agents {
+		if a.Auth == nil || a.Auth.SignIn == nil {
+			continue
+		}
+		withSignIn++
+		if a.Auth.SignIn.LoginURL != "" {
+			t.Errorf("login_url = %q in the probe answer, want it only in the sign-in answer", a.Auth.SignIn.LoginURL)
+		}
+	}
+	if withSignIn == 0 {
+		t.Error("the probe answer shows no open sign-in, so this test checked nothing")
+	}
+}
+
 func TestAgentSignIn_Errors(t *testing.T) {
 	url, token, _, signIns, target := signInServer(t)
 	cases := []struct {
