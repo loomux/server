@@ -790,12 +790,17 @@ Four independent axes:
   image pulled, LOOM-222, and the probe), the limit is 45 minutes from
   the workspace's creation (LOOM-242).
 - **A routing failure is its own dispatch error** (LOOM-319): when the
-  routing model's decision call fails — both the primary model and the
-  escalation model failed or timed out — the dispatch fails with
-  `error_class` `routing_failed`, before a task exists. The API body also
-  carries `agent_turn_started: false`: nothing was launched, so there is
-  no session to inspect, and a client points at the router's model
-  provider instead.
+  routing model's decision call fails — the primary model failed or
+  timed out and, if one is configured, the escalation model too — while
+  the dispatch's own context is still live, the dispatch fails with
+  `error_class` `routing_failed` before it starts or resumes any agent
+  turn. The API body also carries `agent_turn_started: false`: this
+  dispatch launched nothing (an earlier turn's session may exist), and a
+  client points at the router's model provider instead. A cancel, time
+  limit or shutdown that ends the dispatch mid-routing keeps its own
+  class. No other class sets `agent_turn_started`: `held` and
+  `message_too_large` can also follow an attention prompt's answered
+  turn, so they don't prove that no turn ran.
 - **Every dispatch error after a task exists fails that task** with a
   reason and error class (LOOM-77) — a failed send, an abandoned or broken
   wait, a capture/relay failure —

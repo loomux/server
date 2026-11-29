@@ -61,11 +61,11 @@ type dispatchResponse struct {
 	Reply          string `json:"reply,omitempty"`
 	Error          string `json:"error,omitempty"`
 	ErrorClass     string `json:"error_class,omitempty"`
-	// AgentTurnStarted is false when the dispatch ended before any agent
-	// turn started — a routing failure (LOOM-319), or a message refused
-	// before sending — so a client doesn't send anyone looking for a
-	// session that never existed. It is absent when the server can't
-	// tell.
+	// AgentTurnStarted is false when this dispatch ended before it
+	// started or resumed any agent turn: today only a routing failure
+	// (LOOM-319). It is absent whenever the server can't prove that from
+	// the outcome alone, so a client must treat absent as "unknown", not
+	// as true.
 	AgentTurnStarted *bool `json:"agent_turn_started,omitempty"`
 	// ConfirmationID is the offer this message answered (LOOM-123), so a
 	// client retrying a failed answer can send it again with the same id
@@ -77,12 +77,14 @@ type dispatchResponse struct {
 	FinishedAt     *time.Time `json:"finished_at,omitempty"`
 }
 
-// agentTurnStarted says, for a dispatch that ended early, that no agent
-// turn ran. Nil means the server can't tell (for example a dispatch that
-// succeeded, or one from a server before this field).
+// agentTurnStarted says, for a dispatch that failed in routing, that it
+// started no agent turn: routing runs before this dispatch sends anything
+// to an agent, so the class alone proves it. Every other class is nil
+// ("can't tell"): held and message_too_large also come from sending an
+// attention prompt's follow-up after the resumed agent's turn ran
+// (router/attention.go), so they prove nothing on their own.
 func agentTurnStarted(d *registry.Dispatch) *bool {
-	switch d.ErrorClass {
-	case registry.ErrorClassRoutingFailed, registry.ErrorClassHeld, registry.ErrorClassMessageTooLarge:
+	if d.ErrorClass == registry.ErrorClassRoutingFailed {
 		no := false
 		return &no
 	}

@@ -584,11 +584,12 @@ const (
 	// The dispatch's error names the holder. A dispatch's class, never
 	// a task's.
 	ErrorClassHeld ErrorClass = "held"
-	// ErrorClassRoutingFailed: the dispatch failed before any agent turn
-	// started because the routing model couldn't decide where the
-	// message goes — both the primary and the escalation model failed or
-	// timed out (LOOM-319). Nothing was launched, so there is no session
-	// to inspect. A dispatch's class, never a task's.
+	// ErrorClassRoutingFailed: the dispatch failed before it started or
+	// resumed any agent turn, because the routing model couldn't decide
+	// where the message goes — its primary model failed or timed out and,
+	// when one is configured, the escalation model too (LOOM-319). This
+	// dispatch launched nothing (the conversation may still have a session
+	// from an earlier turn). A dispatch's class, never a task's.
 	ErrorClassRoutingFailed ErrorClass = "routing_failed"
 	// ErrorClassInternal: anything else.
 	ErrorClassInternal ErrorClass = "internal"

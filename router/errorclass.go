@@ -81,10 +81,12 @@ func classifyDispatchError(err error) string {
 	return string(registry.ErrorClassInternal)
 }
 
-// RoutingError is a dispatch that failed before any agent turn started:
-// the routing model couldn't decide where the message goes because both
-// its primary and escalation model failed or timed out (LOOM-319). It
-// keeps the underlying error reachable for logging and classification.
+// RoutingError is a dispatch that failed before it started or resumed any
+// agent turn: the routing model couldn't decide where the message goes —
+// its primary model failed or timed out and, when an escalation model is
+// configured, that one too (LOOM-319). The dispatch's own context was
+// still live: a cancel or time limit that ends it is not a RoutingError.
+// It keeps the underlying error reachable for logging and classification.
 type RoutingError struct {
 	Err error
 }

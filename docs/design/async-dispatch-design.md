@@ -138,8 +138,8 @@ response waits for it:
 - **blocking**, asked for with `?wait=true`, or the default (see Rollout) → blocks until the job is
   terminal: `200 {reply, dispatch_id, conversation_id}` on success, `500 {error, error_class,
   dispatch_id, conversation_id, agent_turn_started?}` on failure (today's status, `reply`/`error`
-  keys unchanged). `agent_turn_started` is present and `false` when the job failed before any agent
-  turn started (a routing failure, LOOM-319, or a message refused before sending). If the
+  keys unchanged). `agent_turn_started` is present and `false` when the job failed in routing (LOOM-319), so it
+  started no agent turn; it is absent for every other outcome ("not known", not "true"). If the
   client disconnects the job carries on.
 - `?wait=true` together with `Prefer: respond-async` → `400`.
 - `400` malformed / empty message, `409 {error, dispatch_id}` conversation busy,

@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Loomux/server/api"
+	"github.com/Loomux/server/orchestrator"
 	"github.com/Loomux/server/registry"
 	"github.com/Loomux/server/router"
 	"github.com/Loomux/server/targets"
@@ -332,6 +334,79 @@ func TestDispatch_RoutingFailure_BlockingSaysNoAgentTurn(t *testing.T) {
 	}
 	if out.DispatchID == "" {
 		t.Fatal("no dispatch_id on a failed blocking dispatch")
+	}
+
+	// The same field on every other surface that shows the job.
+	if code, got := getDispatch(t, srv.URL, token, out.DispatchID); code != http.StatusOK ||
+		got.ErrorClass != "routing_failed" || got.AgentTurnStarted == nil || *got.AgentTurnStarted {
+		t.Fatalf("GET /dispatches/{id} = %d %+v, want routing_failed and agent_turn_started false", code, got)
+	}
+	resp = authedRequest(t, http.MethodGet, srv.URL+"/api/v1/conversations/c", token, nil)
+	defer resp.Body.Close()
+	var conv struct {
+		Dispatches []dispatchReply `json:"dispatches"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&conv)
+	if len(conv.Dispatches) != 1 || conv.Dispatches[0].AgentTurnStarted == nil || *conv.Dispatches[0].AgentTurnStarted {
+		t.Fatalf("conversation dispatches[] = %+v, want one with agent_turn_started false", conv.Dispatches)
+	}
+}
+
+// LOOM-319: the stream's dispatch_update carries agent_turn_started too.
+func TestStream_RoutingFailure_DispatchUpdateSaysNoAgentTurn(t *testing.T) {
+	srv, dispatcher, _ := newTestServer(t, api.WithStreamPollInterval(10*time.Millisecond))
+	started := make(chan struct{})
+	release := make(chan struct{})
+	dispatcher.DispatchFunc = func(ctx context.Context, c, m, h string) (string, error) {
+		close(started)
+		<-release
+		return "", &router.RoutingError{Err: errors.New("llmrouter: decide: primary model: call failed: boom")}
+	}
+	token, _ := login(t, srv.URL, testPassword)
+	_, d := mustPostDispatch(t, srv.URL+"/api/v1/dispatch", token, map[string]string{"conversation_id": "c-sse-rf", "message": "hi"}, map[string]string{"Prefer": "respond-async"})
+	<-started
+
+	r := openStream(t, srv.URL, token, "c-sse-rf")
+	if first := readDispatchUpdate(t, r); first.Status != "running" || first.AgentTurnStarted != nil {
+		t.Fatalf("first dispatch_update = %+v, want running with no agent_turn_started", first)
+	}
+	close(release)
+	last := readDispatchUpdate(t, r)
+	if last.DispatchID != d.DispatchID || last.Status != "failed" || last.ErrorClass != "routing_failed" ||
+		last.AgentTurnStarted == nil || *last.AgentTurnStarted {
+		t.Fatalf("final dispatch_update = %+v, want failed routing_failed with agent_turn_started false", last)
+	}
+}
+
+// Only a routing failure proves no agent turn ran. held and
+// message_too_large can also come from an attention prompt's follow-up,
+// sent after the resumed agent's turn (router/attention.go), and an
+// internal error proves nothing: the field stays absent for all three.
+func TestDispatch_AgentTurnStarted_AbsentUnlessRoutingFailed(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		err   error
+		class string
+	}{
+		{"held", fmt.Errorf("router: answer prompt: send message: %w", orchestrator.ErrHumanTakeover), "held"},
+		{"message_too_large", fmt.Errorf("router: answer prompt: send message: %w", targets.ErrTextTooLarge), "message_too_large"},
+		{"internal", errors.New("router: dispatch: store: database is locked"), "internal"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, dispatcher, _ := newTestServer(t)
+			dispatcher.DispatchFunc = func(ctx context.Context, c, m, h string) (string, error) { return "", tc.err }
+			token, _ := login(t, srv.URL, testPassword)
+			resp, out := mustPostDispatch(t, srv.URL+"/api/v1/dispatch?wait=true", token, map[string]string{"conversation_id": "c-" + tc.name, "message": "hi"}, nil)
+			if resp.StatusCode != http.StatusInternalServerError || out.ErrorClass != tc.class {
+				t.Fatalf("dispatch = %d %+v, want 500 %s", resp.StatusCode, out, tc.class)
+			}
+			if out.AgentTurnStarted != nil {
+				t.Errorf("agent_turn_started = %v, want absent for %s", *out.AgentTurnStarted, tc.class)
+			}
+			if _, got := getDispatch(t, srv.URL, token, out.DispatchID); got.AgentTurnStarted != nil {
+				t.Errorf("GET /dispatches/{id} agent_turn_started = %v, want absent", *got.AgentTurnStarted)
+			}
+		})
 	}
 }
 
