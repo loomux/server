@@ -831,9 +831,11 @@ Four independent axes:
   reason and error class (LOOM-77) — a failed send, an abandoned or broken
   wait, a capture/relay failure —
   so nothing is left `running` with no explanation. A refusal because a
-  human has taken the task over is not a failure. The one exception is a
-  turn cut off by server shutdown: that leaves the task as it is, for
-  startup reconciliation (LOOM-82) to pick up. At startup a job left
+  human has taken the task over is not a failure. Two exceptions leave the
+  task as it is: a turn cut off by server shutdown, for startup
+  reconciliation (LOOM-82) to pick up; and a resumed turn whose session
+  tmux couldn't be asked about (not "gone", LOOM-318), which fails the turn
+  but keeps the task, since its session may still be running. At startup a job left
   mid-turn re-attaches to its agent if the session is still alive (the
   reply is delivered once the agent finishes), and a task whose session
   vanished during the downtime is failed with a reason.
