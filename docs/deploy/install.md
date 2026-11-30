@@ -203,3 +203,7 @@ volume yourself before an upgrade.
 
 - Set up backups and **try a restore once**: [`backup-restore.md`](backup-restore.md).
 - Day-to-day operation: [`operations.md`](operations.md).
+- From a terminal: [installing the `loomux` client](https://github.com/loomux/tui/blob/main/docs/install.md)
+  covers the signed release (checksum and build-provenance attestation
+  check) and `go install`; `loomux login` then signs it in to this
+  server.
