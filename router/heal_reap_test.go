@@ -57,12 +57,12 @@ type healHarness struct {
 	r     *router.Router
 	model *routertest.StubRoutingModel
 	ws    *registry.Workspace
-	// failLookupOnCall makes the executor factory return an error on
-	// its n-th call from now on, once. The heal asks the factory for
-	// the keep candidate first (its sessionIsLive in the selection),
-	// then for the extra being retired: n=2 fails exactly the extra's
-	// lookup.
-	failLookupOnCall func(n int)
+	// failLookupOnceExtraFailed arms the executor factory to fail its
+	// first lookup made after extra's row reads failed. The heal fails
+	// the extra (a store write) and then resolves its executor, so that
+	// lookup is the extra's own — without depending on how many or in
+	// what order factory calls happen around it.
+	failLookupOnceExtraFailed func(extraID string)
 }
 
 func healSetup(t *testing.T) *healHarness {
@@ -70,13 +70,14 @@ func healSetup(t *testing.T) *healHarness {
 	store := newTestStore(t)
 	inner := newFakeExecutor()
 	wrap := &healExecutor{TargetExecutor: inner}
-	factoryCalls := 0
-	factoryFailOn := 0
+	factoryFailFor := ""
 	factory := func(*registry.Target) (targets.TargetExecutor, error) {
-		factoryCalls++
-		if factoryFailOn != 0 && factoryCalls == factoryFailOn {
-			factoryFailOn = 0
-			return nil, errors.New("targets: test lookup failure")
+		if factoryFailFor != "" {
+			t, err := store.GetTask(context.Background(), factoryFailFor)
+			if err == nil && t.Status == registry.TaskStatusFailed {
+				factoryFailFor = ""
+				return nil, errors.New("targets: test lookup failure")
+			}
 		}
 		return wrap, nil
 	}
@@ -95,7 +96,7 @@ func healSetup(t *testing.T) *healHarness {
 		return router.RelayResult{Reply: "still working", Done: false}, nil
 	}
 	return &healHarness{store: store, exec: inner, wrap: wrap, r: r, model: model, ws: ws,
-		failLookupOnCall: func(n int) { factoryFailOn = factoryCalls + n }}
+		failLookupOnceExtraFailed: func(extraID string) { factoryFailFor = extraID }}
 }
 
 // duplicate dispatches conv-1 once (its task is left awaiting input),
@@ -136,8 +137,8 @@ func (h *healHarness) healDispatch(t *testing.T) {
 	}
 }
 
-// assertExtraRetiredOrNot checks the retired task's state after the
-// heal: reaped only when its pane is gone, still failed in every case.
+// assertExtra checks the retired task's state after the heal: reaped
+// only when its pane is gone, still failed in every case.
 func assertExtra(t *testing.T, store registry.Store, exec *fakeExecutor, extra *registry.Task, wantReaped bool) {
 	t.Helper()
 	ctx := context.Background()
@@ -172,10 +173,7 @@ func assertExtra(t *testing.T, store registry.Store, exec *fakeExecutor, extra *
 func TestHeal_ExecutorLookupError_NotReaped(t *testing.T) {
 	h := healSetup(t)
 	extra := h.duplicate(t)
-	// Factory call 1 is the keep candidate's executor (the heal's
-	// selection loop); call 2 is the extra's, in the retire loop — the
-	// one this test wants to fail.
-	h.failLookupOnCall(2)
+	h.failLookupOnceExtraFailed(extra.ID)
 	h.healDispatch(t)
 	assertExtra(t, h.store, h.exec, extra, false)
 }
@@ -202,12 +200,34 @@ func TestHeal_KillSessionError_NotReaped(t *testing.T) {
 	extra := h.duplicate(t)
 	h.wrap.killErr = func(session string) error {
 		if session == extra.TmuxSession {
-			return errors.New("targets: tmux kill-session: no such session (test)")
+			return errors.New("targets: tmux kill-session: connection lost (test)")
 		}
 		return nil
 	}
 	h.healDispatch(t)
 	assertExtra(t, h.store, h.exec, extra, false)
+}
+
+// LOOM-326: a kill that races the pane's own end — tmux answers
+// "can't find session" — is not a failed kill when tmux, re-asked,
+// confirms the pane gone: the task is reapable like any confirmed-gone
+// one, not left unreaped behind an Error log.
+func TestHeal_KillRace_PaneVanished_Reaped(t *testing.T) {
+	h := healSetup(t)
+	extra := h.duplicate(t)
+	h.wrap.killErr = func(session string) error {
+		if session != extra.TmuxSession {
+			return nil
+		}
+		// The pane ends as the kill is issued: it is gone by the time
+		// the heal re-asks, and tmux's answer to the kill says so.
+		if err := h.exec.KillSession(context.Background(), session); err != nil {
+			t.Errorf("KillSession (the pane ending): %v", err)
+		}
+		return errors.New("targets: tmux kill-session: can't find session")
+	}
+	h.healDispatch(t)
+	assertExtra(t, h.store, h.exec, extra, true)
 }
 
 // LOOM-326: the pane already gone — tmux's own absent answer, a
@@ -231,9 +251,10 @@ func TestHeal_LivePaneKilled_Reaped(t *testing.T) {
 }
 
 // LOOM-326: the retry path. A heal that couldn't kill the pane leaves
-// the task failed but unreaped; the next dispatch to the workspace
-// retires the pane before launching (retireStalePanes, LOOM-117) — it
-// picks up failed, unreaped tasks — and finishes the job.
+// the task failed but unreaped; the next fresh launch in the workspace
+// (any conversation — retireStalePanes, LOOM-117, runs before it and
+// picks up failed, unreaped tasks) finishes the job. A continuation of
+// the kept task doesn't retry: nothing launches.
 func TestHeal_KillError_NextDispatch_RetriesReap(t *testing.T) {
 	h := healSetup(t)
 	extra := h.duplicate(t)
