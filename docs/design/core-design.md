@@ -294,6 +294,44 @@ confirmed to exist on the target; `archived` takes an idle or failed one out
 of the router's view while keeping its tasks and history. Nothing else is
 settable there.
 
+**`active` is checked against the target** (LOOM-318). A launch makes a
+workspace `active`; a task's end (complete, finish, fail) makes it `idle`.
+A session that ends any other way — idle-reaped, killed by hand, its
+target's tmux server gone, the target rebooted — used to leave it `active`
+for good, and archiving it answered 409 with nothing running. So archiving
+an `active` workspace first asks its target about the sessions of its open
+tasks (running, awaiting input, needs attention, taken over): if one still
+runs, it is refused (409, naming the task and session); if none does, it is
+archived, its tasks left as they are. A reaped task, or a workspace with no
+open task, needs no look at the target. A target that can't be reached to
+check is refused (409, saying so), not archived unverified: an agent that
+may still run there would be hidden from the router, and the retry is cheap
+once the target is back. The idle reaper's sweep does the same check on
+every `active` workspace, after its reaping, and sets idle each one with no
+session left (whatever the idle threshold; an unreachable target's
+workspaces stay `active` until a sweep can ask; its other workspaces that
+need no look at it are still settled). Neither path writes over a launch made
+during the check: the status write is one store transaction
+(`UpdateWorkspaceIf`) that compares the status and `last_used_at` the check
+started from, and refuses while a launch is under way in the workspace. A
+launch registers itself before it checks, under the same write lock, that the
+workspace isn't archived, so an archive and a launch can't both go ahead: one
+refuses. A launch's own final write goes onto the workspace as it is then, not
+the row it read before `NewSession`, and a task's end (complete, finish, fail)
+sets `idle` only a workspace still `active` on the current row, so neither
+undoes an archive. (Should a workspace be archived behind the orchestrator's
+back during a launch, the launch stops its session; if the session can't be
+stopped, the task stays running and visible rather than failed.) The
+provisioning outcome (`idle` with its path, or `failed`) and the reaper's
+stale-provisioning `failed` are written the same way, only on a workspace still
+`provisioning`, so neither undoes an archive or a finished provisioning. A
+session tmux couldn't be asked about is never treated as gone: a resumed
+dispatch fails its turn but leaves the task running, and startup
+reconciliation logs it and leaves it. Only tmux's own answer
+("can't find session", "no server running") counts as a session gone; a
+`has-session` that couldn't run (tmux missing, a permission error) is an
+error, never "gone".
+
 ### 3. Pane kinds and agent lifecycle
 
 Every tmux pane Loomux manages is one of two kinds:
@@ -793,9 +831,11 @@ Four independent axes:
   reason and error class (LOOM-77) — a failed send, an abandoned or broken
   wait, a capture/relay failure —
   so nothing is left `running` with no explanation. A refusal because a
-  human has taken the task over is not a failure. The one exception is a
-  turn cut off by server shutdown: that leaves the task as it is, for
-  startup reconciliation (LOOM-82) to pick up. At startup a job left
+  human has taken the task over is not a failure. Two exceptions leave the
+  task as it is: a turn cut off by server shutdown, for startup
+  reconciliation (LOOM-82) to pick up; and a resumed turn whose session
+  tmux couldn't be asked about (not "gone", LOOM-318), which fails the turn
+  but keeps the task, since its session may still be running. At startup a job left
   mid-turn re-attaches to its agent if the session is still alive (the
   reply is delivered once the agent finishes), and a task whose session
   vanished during the downtime is failed with a reason.

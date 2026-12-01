@@ -52,6 +52,9 @@ type fakeExecutor struct {
 	// provisioning *after* the session launched (LOOM-63 review).
 	captureErr error
 	killErr    error
+	// hasSessionErr, when set, is HasSession's error: tmux couldn't be
+	// asked (LOOM-318 review), as opposed to unreachable or "not there".
+	hasSessionErr error
 	// paneExit, when set, is called with a session's launch command and
 	// returns what PaneExited reports for it — simulating that process
 	// (an agent CLI that isn't installed, a provisioning script, a
@@ -133,6 +136,9 @@ func (e *fakeExecutor) HasSession(ctx context.Context, session string) (bool, er
 	if e.unreachableFor > 0 {
 		e.unreachableFor--
 		return false, targets.ErrUnreachable
+	}
+	if e.hasSessionErr != nil {
+		return false, e.hasSessionErr
 	}
 	s, ok := e.sessions[session]
 	return ok && s.alive, nil
