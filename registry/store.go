@@ -56,6 +56,12 @@ type Store interface {
 	GetWorkspaceByName(ctx context.Context, name string) (*Workspace, error)
 	ListWorkspaces(ctx context.Context) ([]*Workspace, error)
 	UpdateWorkspace(ctx context.Context, w *Workspace) error
+	// UpdateWorkspaceIf reads workspace id, lets apply check and change it,
+	// and writes it back atomically: no other write lands in between. An
+	// error from apply (a *ConflictError when the check fails) aborts with
+	// nothing written and is returned as is; a missing workspace is
+	// ErrNotFound (LOOM-318).
+	UpdateWorkspaceIf(ctx context.Context, id string, apply func(*Workspace) error) error
 	// SetWorkspaceRollingSummary replaces (never appends to) a workspace's
 	// rolling summary field.
 	SetWorkspaceRollingSummary(ctx context.Context, id, summary string) error

@@ -330,3 +330,57 @@ func TestProvision_SpoofedPathLineInCloneOutputIgnored(t *testing.T) {
 		}
 	}
 }
+
+// LOOM-318 review: a provisioning outcome, success or failure, is
+// recorded only on a workspace still provisioning. One the stale sweep
+// failed and someone archived while the recipe ran stays archived.
+func TestProvision_OutcomeDoesNotUndoAnArchive(t *testing.T) {
+	for _, outcome := range []string{"succeeds", "fails"} {
+		t.Run(outcome, func(t *testing.T) {
+			store, exec, r, model := setup(t)
+			target := createFixtureTarget(t, store)
+			model.DecideFunc = func(ctx context.Context, message string, workspaces []router.WorkspaceSnapshot) (router.Decision, error) {
+				return router.Decision{Action: router.ActionProvisionWorkspace, AgentType: "claude-code", NewWorkspace: router.ProvisionSpec{
+					Name: "server", TargetID: target.ID, Kind: router.ProvisionGitClone,
+					GitRemote: "https://github.com/loomux/server.git",
+				}}, nil
+			}
+			model.RelayFunc = func(ctx context.Context, captured string) (router.RelayResult, error) {
+				return router.RelayResult{Reply: "ok", Done: true}, nil
+			}
+			archived := false
+			exec.set(func() {
+				exec.paneExit = func(command string) *targets.PaneExit {
+					if !isProvisioning(command) {
+						return nil
+					}
+					if !archived {
+						archived = true
+						list, err := store.ListWorkspaces(context.Background())
+						if err != nil || len(list) != 1 {
+							t.Errorf("ListWorkspaces = %d, %v", len(list), err)
+							return nil
+						}
+						ws := list[0]
+						ws.Status = registry.WorkspaceStatusArchived // swept failed, then archived
+						if err := store.UpdateWorkspace(context.Background(), ws); err != nil {
+							t.Error(err)
+						}
+					}
+					if outcome == "fails" {
+						return &targets.PaneExit{Status: 1, Output: "fatal: clone failed"}
+					}
+					return nil
+				}
+			})
+			_, _ = r.Dispatch(context.Background(), "conv-1", "clone https://github.com/loomux/server.git and look around")
+			if !archived {
+				t.Fatal("the recipe never ran")
+			}
+			list, _ := store.ListWorkspaces(context.Background())
+			if len(list) != 1 || list[0].Status != registry.WorkspaceStatusArchived {
+				t.Fatalf("workspaces = %+v, want the one archived meanwhile still archived", list)
+			}
+		})
+	}
+}

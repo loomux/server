@@ -52,6 +52,20 @@ type fakeExecutor struct {
 	// onDetach, if set, runs as DetachClients starts (outside e.mu): a
 	// test's hook for something happening during a detach.
 	onDetach func()
+	// onHasSession, if set, runs as HasSession starts (outside e.mu): a
+	// test's hook for something happening during a liveness check
+	// (LOOM-318).
+	onHasSession func()
+	// hasSessionErr, if set, is HasSession's error: tmux couldn't be asked
+	// (LOOM-318 review: missing ssh/tmux, a permission error).
+	hasSessionErr error
+	// onNewSession, if set, runs as NewSession starts (outside e.mu): a
+	// test's hook for something happening while a launch is between
+	// creating its task and starting its session.
+	onNewSession func()
+	// killErr, if set, is KillSession's error: a session that couldn't be
+	// stopped (LOOM-318 review).
+	killErr error
 }
 
 func newFakeExecutor() *fakeExecutor {
@@ -80,6 +94,10 @@ func (e *fakeExecutor) NewSession(ctx context.Context, session, dir, command str
 	if e.unreachable {
 		return targets.ErrUnreachable
 	}
+	if hook := e.onNewSession; hook != nil {
+		e.onNewSession = nil // once
+		hook()
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.sessions[session] = &fakeSession{dir: dir, command: command, alive: true}
@@ -89,6 +107,12 @@ func (e *fakeExecutor) NewSession(ctx context.Context, session, dir, command str
 func (e *fakeExecutor) HasSession(ctx context.Context, session string) (bool, error) {
 	if e.unreachable {
 		return false, targets.ErrUnreachable
+	}
+	if e.onHasSession != nil {
+		e.onHasSession()
+	}
+	if e.hasSessionErr != nil {
+		return false, e.hasSessionErr
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -161,6 +185,9 @@ func (e *fakeExecutor) DetachClients(ctx context.Context, session string) error 
 func (e *fakeExecutor) KillSession(ctx context.Context, session string) error {
 	if e.unreachable {
 		return targets.ErrUnreachable
+	}
+	if e.killErr != nil {
+		return e.killErr
 	}
 	if e.onKill != nil {
 		defer e.onKill()

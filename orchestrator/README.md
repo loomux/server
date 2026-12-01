@@ -24,6 +24,8 @@ without colliding with automated dispatch.
   and tears their sessions down via `Reap`. See its own doc comment for
   exactly what counts as "idle" and why `Running`/`HumanTakeover` tasks
   are deliberately never swept regardless of how stale they look.
+  Each sweep also sets idle an `active` workspace none of whose open
+  tasks still has its session (LOOM-318).
 - `detectortest/` — `ManualDetector`, a `CompletionDetector` stand-in
   driven explicitly by test code (`Signal(taskID)`) rather than any real
   detection strategy. The real tiered strategy (native hooks/self-report/

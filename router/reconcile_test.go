@@ -2,6 +2,7 @@ package router_test
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -186,4 +187,35 @@ func TestReconcileTasks_RetriesUnreachableTarget(t *testing.T) {
 	r.ReconcileTasks(context.Background(), leftRunning(t, r), nil)
 
 	assertFailed(t, mustTask(t, store, gone.ID), registry.ErrorClassSessionLost, "restarted")
+}
+
+// LOOM-318 review: a resumed dispatch whose session can't be checked
+// (tmux couldn't be asked, not "gone") fails the turn but leaves the task
+// running: a session that may still run isn't hidden as failed.
+func TestResumeDispatch_SessionUncheckableLeavesTheTask(t *testing.T) {
+	store, exec, r, ws := reconcileHarness(t)
+	task := plantTask(t, store, exec, ws, registry.TaskKindAgent, true)
+	exec.set(func() { exec.hasSessionErr = errors.New("targets: tmux has-session: permission denied") })
+	_, run := r.ResumeDispatch(context.Background(), &registry.Dispatch{ID: "d1", ConversationID: "conv-1"})
+	if run == nil {
+		t.Fatal("ResumeDispatch = nil, want a run")
+	}
+	if _, err := run(context.Background(), &registry.Dispatch{ID: "d1", ConversationID: "conv-1"}); err == nil {
+		t.Fatal("resumed run succeeded with its session uncheckable")
+	}
+	if got := mustTask(t, store, task.ID); got.Status != registry.TaskStatusRunning {
+		t.Errorf("task = %s, want left running", got.Status)
+	}
+}
+
+// Startup reconciliation leaves a task whose session can't be checked as
+// it is (and logs it).
+func TestReconcileTasks_UncheckableIsLeftRunning(t *testing.T) {
+	store, exec, r, ws := reconcileHarness(t)
+	task := plantTask(t, store, exec, ws, registry.TaskKindAgent, true)
+	exec.set(func() { exec.hasSessionErr = errors.New("targets: tmux has-session: permission denied") })
+	r.ReconcileTasks(context.Background(), leftRunning(t, r), nil)
+	if got := mustTask(t, store, task.ID); got.Status != registry.TaskStatusRunning {
+		t.Errorf("task = %s, want left running", got.Status)
+	}
 }

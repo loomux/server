@@ -342,16 +342,22 @@ func (e *RemoteExecutor) PaneExited(ctx context.Context, target string) (*PaneEx
 }
 
 func (e *RemoteExecutor) HasSession(ctx context.Context, session string) (bool, error) {
-	_, err := e.run(ctx, "has-session", "-t", session)
-	if err == nil {
-		return true, nil
-	}
-	if errors.Is(err, ErrUnreachable) {
+	remoteCmd := shellQuoteJoin([]string{"tmux", "-L", e.socket, "has-session", "-t", session})
+	_, stderr, exitCode, err := e.sshExec(ctx, remoteCmd)
+	if err != nil {
 		return false, err
 	}
-	// A non-unreachable failure here means tmux itself ran and reported
-	// "no such session" — a normal negative result, not a Go-level error.
-	return false, nil
+	if exitCode == 0 {
+		return true, nil
+	}
+	// Only tmux's own "it isn't there" is a negative answer (LOOM-318).
+	// Anything else, tmux missing (127), a permission error, a broken
+	// socket, is an error: a caller must not take a session it couldn't
+	// look at for one that's gone.
+	if SessionAbsent(exitCode, stderr) {
+		return false, nil
+	}
+	return false, fmt.Errorf("targets: remote tmux has-session: %s", firstNonEmpty(stderr, fmt.Sprintf("exit status %d", exitCode)))
 }
 
 // SendKey sends one key by its tmux name to target.
