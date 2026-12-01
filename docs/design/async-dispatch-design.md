@@ -137,7 +137,9 @@ response waits for it:
   body `{dispatch_id, conversation_id, status}`.
 - **blocking**, asked for with `?wait=true`, or the default (see Rollout) → blocks until the job is
   terminal: `200 {reply, dispatch_id, conversation_id}` on success, `500 {error, error_class,
-  dispatch_id, conversation_id}` on failure (today's status, `reply`/`error` keys unchanged). If the
+  dispatch_id, conversation_id, agent_turn_started?}` on failure (today's status, `reply`/`error`
+  keys unchanged). `agent_turn_started` is present and `false` when the job failed in routing (LOOM-319), so it
+  started no agent turn; it is absent for every other outcome ("not known", not "true"). If the
   client disconnects the job carries on.
 - `?wait=true` together with `Prefer: respond-async` → `400`.
 - `400` malformed / empty message, `409 {error, dispatch_id}` conversation busy,
@@ -145,7 +147,7 @@ response waits for it:
 
 ### `GET /api/v1/dispatches/{id}`
 
-`{dispatch_id, conversation_id, status, reply?, error?, error_class?, confirmation_id?, created_at, started_at?, finished_at?}`; `404` unknown.
+`{dispatch_id, conversation_id, status, reply?, error?, error_class?, agent_turn_started?, confirmation_id?, created_at, started_at?, finished_at?}`; `404` unknown.
 
 ### Cancelling a turn (LOOM-99)
 
@@ -173,7 +175,7 @@ exists.
 
 ### SSE `GET /api/v1/conversations/{id}/stream`
 
-New `event: dispatch_update`, `data: {dispatch_id, status, reply?, error?, error_class?, updated_at}`,
+New `event: dispatch_update`, `data: {dispatch_id, status, reply?, error?, error_class?, agent_turn_started?, updated_at}`,
 sent whenever a job of this conversation changes, from the same poll loop as `task_update` (which is
 unchanged). On connect the stream sends the current state of any non-terminal job, so a client that
 reconnects mid-turn picks up where it was. Stage events (routing/provisioning/…) stay LOOM-96.

@@ -445,11 +445,22 @@ func (r *Router) dispatch(ctx context.Context, conversationID, message string, o
 	decision, err := r.model.Decide(ctx, routed, offered, targetSnapshots, decideOpts...)
 	routeTook := time.Since(routeStart)
 	r.metrics.RecordDispatchDuration("route", routeTook)
+	if err != nil && ctx.Err() != nil {
+		// The dispatch's own context ended while the routing model was
+		// asked (a cancel, its time limit, a shutdown): the models didn't
+		// fail, the turn was cut off. Keep the context's class (LOOM-319
+		// review), not routing_failed.
+		log.Error("routing cut off", "error", err, "cause", context.Cause(ctx))
+		err = fmt.Errorf("router: dispatch: routing cut off (%w): %w", ctx.Err(), err)
+		m.outcome = metrics.OutcomeFailure
+		m.errClass = classifyDispatchError(err)
+		return "", err
+	}
 	if err != nil {
 		log.Error("routing failed", "error", err)
 		m.outcome = metrics.OutcomeFailure
-		m.errClass = string(registry.ErrorClassInternal)
-		return "", fmt.Errorf("router: dispatch: routing failed: %w", err)
+		m.errClass = string(registry.ErrorClassRoutingFailed)
+		return "", &RoutingError{Err: err}
 	}
 	// No target means nowhere to provision or run anything (LOOM-68). The
 	// routing model isn't offered either action then, but whichever model
@@ -901,12 +912,22 @@ func (r *Router) runProvisioning(ctx context.Context, log *slog.Logger, conversa
 				}
 			}
 		}
-		if cur, gerr := r.store.GetWorkspace(cleanupCtx, ws.ID); gerr == nil {
+		// Only a workspace still provisioning is marked failed, on its row
+		// as it is now (LOOM-318): one the stale sweep already failed and
+		// someone then archived stays archived.
+		uerr := r.store.UpdateWorkspaceIf(cleanupCtx, ws.ID, func(cur *registry.Workspace) error {
+			if cur.Status != registry.WorkspaceStatusProvisioning {
+				return &registry.ConflictError{Reason: "the workspace is " + string(cur.Status) + ", no longer provisioning"}
+			}
 			cur.Status = registry.WorkspaceStatusFailed
 			cur.StatusReason = "provisioning failed at " + stage + ": " + failure.Reason
-			if uerr := r.store.UpdateWorkspace(cleanupCtx, cur); uerr != nil {
-				log.Error("provisioning cleanup failed", "stage", "mark workspace failed", "error", uerr)
-			}
+			return nil
+		})
+		switch {
+		case errors.Is(uerr, registry.ErrConflict):
+			log.Warn("provisioning failed; workspace left as it is", "stage", stage, "reason", uerr)
+		case uerr != nil:
+			log.Error("provisioning cleanup failed", "stage", "mark workspace failed", "error", uerr)
 		}
 		attrs := []any{"stage", stage, "error", err}
 		if cur, gerr := r.store.GetWorkspace(cleanupCtx, ws.ID); gerr == nil {
@@ -963,15 +984,23 @@ func (r *Router) runProvisioning(ctx context.Context, log *slog.Logger, conversa
 		return fmt.Errorf("provision workspace: %w", errNoProvisionedPath)
 	}
 
-	cur, err := r.store.GetWorkspace(ctx, ws.ID)
-	if err != nil {
-		fail("record path", "", taskFailure(registry.ErrorClassInternal, err, ""), err)
+	// Recorded only on a workspace still provisioning, in one transaction
+	// (LOOM-318): a workspace the stale sweep failed and someone archived
+	// meanwhile isn't brought back to idle.
+	err = r.store.UpdateWorkspaceIf(ctx, ws.ID, func(cur *registry.Workspace) error {
+		if cur.Status != registry.WorkspaceStatusProvisioning {
+			return &registry.ConflictError{Reason: "the workspace is " + string(cur.Status) + ", no longer provisioning"}
+		}
+		cur.Path = path
+		cur.Status = registry.WorkspaceStatusIdle
+		cur.StatusReason = ""
+		return nil
+	})
+	if errors.Is(err, registry.ErrConflict) {
+		log.Warn("workspace provisioned, but its status changed meanwhile; left as it is", "task_id", res.taskID, "reason", err)
 		return fmt.Errorf("provision workspace: %w", err)
 	}
-	cur.Path = path
-	cur.Status = registry.WorkspaceStatusIdle
-	cur.StatusReason = ""
-	if err := r.store.UpdateWorkspace(ctx, cur); err != nil {
+	if err != nil {
 		fail("record path", "", taskFailure(registry.ErrorClassInternal, err, ""), err)
 		return fmt.Errorf("provision workspace: %w", err)
 	}

@@ -47,8 +47,20 @@ func (o *Orchestrator) LaunchWithID(ctx context.Context, workspaceID, conversati
 	for _, opt := range opts {
 		opt(&lo)
 	}
-	ws, err := o.store.GetWorkspace(ctx, workspaceID)
-	if err != nil {
+	// Registered before the archived check, both under the workspace's
+	// write lock (LOOM-318): an archive that ran first is seen here, and
+	// one that runs later sees this launch and refuses.
+	o.launches.begin(workspaceID)
+	defer o.launches.end(workspaceID)
+	var ws *registry.Workspace
+	err := o.store.UpdateWorkspaceIf(ctx, workspaceID, func(cur *registry.Workspace) error {
+		if cur.Status == registry.WorkspaceStatusArchived {
+			return &registry.ConflictError{Reason: "the workspace is archived"}
+		}
+		ws = cur
+		return errNoChange
+	})
+	if err != nil && !errors.Is(err, errNoChange) {
 		return nil, fmt.Errorf("orchestrator: launch: %w", err)
 	}
 	target, err := o.store.GetTarget(ctx, ws.TargetID)
@@ -101,11 +113,33 @@ func (o *Orchestrator) LaunchWithID(ctx context.Context, workspaceID, conversati
 	// A provisioning workspace stays provisioning while its setup runs:
 	// the router owns that status (→ idle on success, → failed
 	// otherwise, LOOM-77) — "active" would claim it's ready and busy.
-	if ws.Status != registry.WorkspaceStatusProvisioning {
-		ws.Status = registry.WorkspaceStatusActive
+	// Written onto the workspace as it is now, in one transaction, not
+	// the row read before NewSession: a status set meanwhile isn't lost
+	// to a stale copy, and an archive that won the race isn't undone
+	// (LOOM-318). Then the session just started has no workspace to run
+	// in: it is stopped and the task failed.
+	err = o.store.UpdateWorkspaceIf(ctx, ws.ID, func(cur *registry.Workspace) error {
+		if cur.Status == registry.WorkspaceStatusArchived {
+			return &registry.ConflictError{Reason: "the workspace was archived while the task started"}
+		}
+		if cur.Status != registry.WorkspaceStatusProvisioning {
+			cur.Status = registry.WorkspaceStatusActive
+		}
+		cur.LastUsedAt = &now
+		return nil
+	})
+	if errors.Is(err, registry.ErrConflict) {
+		// Archives refuse while this launch is registered, so this is only
+		// a backstop. The task is failed only once its session is
+		// confirmed stopped: one that couldn't be stopped stays running,
+		// and visible, rather than hidden as failed.
+		if kerr := exec.KillSession(context.WithoutCancel(ctx), task.TmuxSession); kerr != nil {
+			return task, fmt.Errorf("orchestrator: launch: %w (and its session couldn't be stopped: %v)", err, kerr)
+		}
+		_ = o.failTask(ctx, task, task.Status, failureFor(registry.ErrorClassLaunchFailed, "workspace archived", err))
+		return task, fmt.Errorf("orchestrator: launch: %w", err)
 	}
-	ws.LastUsedAt = &now
-	if err := o.store.UpdateWorkspace(ctx, ws); err != nil {
+	if err != nil {
 		return task, fmt.Errorf("orchestrator: launch: %w", err)
 	}
 
@@ -291,12 +325,7 @@ func (o *Orchestrator) Complete(ctx context.Context, taskID string, from registr
 		return fmt.Errorf("orchestrator: complete: %w", err)
 	}
 
-	ws, err := o.store.GetWorkspace(ctx, task.WorkspaceID)
-	if err != nil {
-		return fmt.Errorf("orchestrator: complete: %w", err)
-	}
-	ws.Status = registry.WorkspaceStatusIdle
-	if err := o.store.UpdateWorkspace(ctx, ws); err != nil {
+	if err := o.idleIfActive(ctx, task.WorkspaceID); err != nil {
 		return fmt.Errorf("orchestrator: complete: %w", err)
 	}
 	return nil
@@ -340,18 +369,11 @@ func (o *Orchestrator) FinishCommand(ctx context.Context, taskID string, from re
 		return fmt.Errorf("orchestrator: finish command: %w", err)
 	}
 
-	ws, err := o.store.GetWorkspace(ctx, task.WorkspaceID)
-	if err != nil {
-		return fmt.Errorf("orchestrator: finish command: %w", err)
-	}
 	// A provisioning recipe's workspace stays provisioning: the router
 	// sets it idle with the path the recipe printed, or failed (see
-	// Launch) — idle here would be a workspace without its path.
-	if ws.Status != registry.WorkspaceStatusActive {
-		return nil
-	}
-	ws.Status = registry.WorkspaceStatusIdle
-	if err := o.store.UpdateWorkspace(ctx, ws); err != nil {
+	// Launch) — idle here would be a workspace without its path. Only an
+	// active workspace goes idle (idleIfActive).
+	if err := o.idleIfActive(ctx, task.WorkspaceID); err != nil {
 		return fmt.Errorf("orchestrator: finish command: %w", err)
 	}
 	return nil
@@ -402,7 +424,9 @@ func failureFor(class registry.ErrorClass, op string, err error) registry.TaskFa
 // message routed to this task discovers the session missing (a live
 // HasSession check) and the router falls back to a fresh task,
 // transitioning this one to Failed at that point — see
-// router.dispatchToAgent.
+// router.dispatchToAgent. Its workspace's status is the Reaper sweep's
+// to settle (LOOM-318): once none of its open tasks' sessions runs, the
+// workspace is idle.
 func (o *Orchestrator) Reap(ctx context.Context, taskID string) error {
 	task, err := o.store.GetTask(ctx, taskID)
 	if err != nil {
@@ -464,15 +488,7 @@ func (o *Orchestrator) failTask(ctx context.Context, task *registry.Task, from r
 		return err
 	}
 
-	ws, err := o.store.GetWorkspace(ctx, task.WorkspaceID)
-	if err != nil {
-		return err
-	}
-	if ws.Status != registry.WorkspaceStatusActive {
-		return nil
-	}
-	ws.Status = registry.WorkspaceStatusIdle
-	return o.store.UpdateWorkspace(ctx, ws)
+	return o.idleIfActive(ctx, task.WorkspaceID)
 }
 
 // NeedAttention records that task's agent is stopped at a prompt only a
@@ -551,6 +567,27 @@ func (o *Orchestrator) statusChanged(ctx context.Context, op, taskID string, fro
 	err := fmt.Errorf("%w: task %q is %s, no longer %s", ErrStatusChanged, taskID, now, from)
 	if takenOver {
 		return fmt.Errorf("%w: %w", ErrTakenOver, err)
+	}
+	return err
+}
+
+// errNoChange is an UpdateWorkspaceIf apply's "checked, nothing to write".
+var errNoChange = errors.New("orchestrator: no change")
+
+// idleIfActive sets workspace id idle if it is active, on the row as it
+// is now, in one transaction (LOOM-318): a task's end never writes back
+// a row read earlier, so an archive (or any status set meanwhile) isn't
+// undone. Any other status is left as it is.
+func (o *Orchestrator) idleIfActive(ctx context.Context, id string) error {
+	err := o.store.UpdateWorkspaceIf(ctx, id, func(cur *registry.Workspace) error {
+		if cur.Status != registry.WorkspaceStatusActive {
+			return errNoChange
+		}
+		cur.Status = registry.WorkspaceStatusIdle
+		return nil
+	})
+	if errors.Is(err, errNoChange) {
+		return nil
 	}
 	return err
 }

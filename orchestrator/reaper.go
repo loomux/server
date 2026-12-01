@@ -2,6 +2,7 @@ package orchestrator
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"time"
@@ -58,6 +59,12 @@ import (
 // mid-provisioning, or written before provisioning was bounded — has no
 // provisioner left to finish or fail it, so it is marked failed with a
 // reason (the row is kept for inspection, like any failed workspace).
+//
+// And it settles workspaces left active with nothing running (LOOM-318):
+// a launch makes a workspace active and a task's end makes it idle, but
+// a session that ends otherwise — reaped here, killed, its target's tmux
+// server gone or the target rebooted — leaves it active. Each sweep sets
+// such a workspace idle once none of its open tasks' sessions runs.
 type Reaper struct {
 	orch      *Orchestrator
 	threshold time.Duration
@@ -167,7 +174,8 @@ func (r *Reaper) Run(ctx context.Context, interval time.Duration) {
 }
 
 // Sweep runs one pass immediately, across every workspace: every
-// reapable task idle past threshold gets torn down via Orchestrator.Reap.
+// reapable task idle past threshold gets torn down via Orchestrator.Reap,
+// then every active workspace with no session left running is set idle.
 // Exported so callers (and tests) can trigger a deterministic pass
 // instead of waiting on Run's ticker.
 func (r *Reaper) Sweep(ctx context.Context) {
@@ -193,6 +201,12 @@ func (r *Reaper) Sweep(ctx context.Context) {
 			r.logf("orchestrator: reaper: deleted %d dispatch events older than %s", n, r.eventRetention)
 		}
 	}
+	r.reapIdle(ctx, workspaces, now)
+	r.reconcileActive(ctx, workspaces)
+}
+
+// reapIdle reaps every reapable task of workspaces idle past threshold.
+func (r *Reaper) reapIdle(ctx context.Context, workspaces []*registry.Workspace, now time.Time) {
 	if r.threshold <= 0 {
 		return
 	}
@@ -235,6 +249,39 @@ func (r *Reaper) Sweep(ctx context.Context) {
 	}
 }
 
+// reconcileActive sets idle every active workspace of workspaces none
+// of whose open tasks still has its session (LOOM-318): one reaped in
+// this sweep or before, or ended outside Loomux — killed, its tmux
+// server gone, its target rebooted. It runs after reapIdle, so a
+// workspace whose last session was just reaped is idle at once, and
+// whatever the threshold. A target that can't be asked keeps its
+// workspaces active and isn't asked again this sweep; its workspaces
+// that need no look at it are still settled.
+func (r *Reaper) reconcileActive(ctx context.Context, workspaces []*registry.Workspace) {
+	unchecked := map[string]bool{} // by target id
+	for _, ws := range workspaces {
+		if ws.Status != registry.WorkspaceStatusActive {
+			continue
+		}
+		cur, err := r.orch.store.GetWorkspace(ctx, ws.ID) // reapIdle may have taken a while
+		if err != nil {
+			continue
+		}
+		// A target found down isn't asked again, but its other workspaces
+		// are still settled when they need no look at it (no open task,
+		// or only reaped ones).
+		idle, err := r.orch.reconcileActiveWorkspace(ctx, cur, !unchecked[ws.TargetID])
+		switch {
+		case errors.Is(err, errSessionsUnchecked):
+			unchecked[ws.TargetID] = true
+		case err != nil:
+			r.logf("orchestrator: reaper: reconcile workspace %s: %v", ws.ID, err)
+		case idle:
+			r.logf("orchestrator: reaper: set workspace %s idle: none of its sessions runs any more", ws.ID)
+		}
+	}
+}
+
 // failStaleProvisioning marks failed every workspace in workspaces that
 // has been provisioning too long (LOOM-60): staleProvisioningAfter since
 // its recipe started, or stalePreparingAfter since its creation while
@@ -267,10 +314,22 @@ func (r *Reaper) failStaleProvisioning(ctx context.Context, workspaces []*regist
 			since, from = *cur.LastUsedAt, "its recipe started"
 		}
 		age := now.Sub(since).Round(time.Second)
-		cur.Status = registry.WorkspaceStatusFailed
-		cur.StatusReason = fmt.Sprintf("provisioning did not finish: still provisioning %s after %s, "+
+		reason := fmt.Sprintf("provisioning did not finish: still provisioning %s after %s, "+
 			"with nothing left running it (Loomux restarted mid-provisioning, or the row predates bounded provisioning)", age, from)
-		if err := r.orch.store.UpdateWorkspace(ctx, cur); err != nil {
+		// On the row as it is now, in one transaction (LOOM-318): a
+		// provisioning that finished, or a status set, since the read stands.
+		err = r.orch.store.UpdateWorkspaceIf(ctx, ws.ID, func(c *registry.Workspace) error {
+			if c.Status != registry.WorkspaceStatusProvisioning || !sameTime(c.LastUsedAt, cur.LastUsedAt) {
+				return errNoChange
+			}
+			c.Status = registry.WorkspaceStatusFailed
+			c.StatusReason = reason
+			return nil
+		})
+		if errors.Is(err, errNoChange) {
+			continue
+		}
+		if err != nil {
 			r.logf("orchestrator: reaper: stale provisioning: mark workspace %s failed: %v", ws.ID, err)
 			continue
 		}
