@@ -80,8 +80,12 @@ func testUpdateWorkspaceIfWithTasks(t *testing.T, s registry.Store) {
 
 // testUpdateWorkspaceIfWithTasksConcurrent: tasks ending at once, each
 // then setting the workspace idle only when none of its tasks is still
-// open, leave it idle exactly once: the tasks apply sees and its write
-// are one atomic step, so the last to end can't miss the others' ends.
+// open, leave it idle exactly once, at the last end, and not active.
+// It doesn't pin that the tasks are read in the write's transaction:
+// each end commits before its check, so a read outside it would see the
+// others' ends too. An end against a launch does; the sqlite store's
+// TestUpdateWorkspaceIfWithTasks_LaunchCantLandBetweenReadAndWrite
+// pins that.
 func testUpdateWorkspaceIfWithTasksConcurrent(t *testing.T, s registry.Store) {
 	ctx := context.Background()
 	const n = 8

@@ -184,7 +184,12 @@ func (s *idleWatchStore) after(ctx context.Context, id string, err error, to reg
 
 // Tasks ending at the same time, every way a task ends, leave their
 // workspace idle exactly once, when the last one ends: never while
-// another is still open, and never active with nothing open.
+// another is still open, and never active with nothing open. Before
+// LOOM-325 every round failed: the first end idled the workspace. It
+// doesn't pin that the store reads the tasks in the write's transaction
+// (ends racing ends can't tell); the sqlite store's
+// TestUpdateWorkspaceIfWithTasks_LaunchCantLandBetweenReadAndWrite does,
+// with an end racing a launch.
 func TestTaskEnd_ConcurrentEndsIdleOnceAtTheLast(t *testing.T) {
 	const rounds, perKind = 3, 2
 	for round := range rounds {

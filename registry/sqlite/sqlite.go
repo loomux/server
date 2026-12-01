@@ -36,6 +36,9 @@ type Store struct {
 	// chunk's count through afterRetentionChunk when that is set.
 	retentionBatch      int
 	afterRetentionChunk func(table string, deleted int)
+	// afterTasksRead, when set (by a test), runs right after
+	// UpdateWorkspaceIfWithTasks reads the tasks, inside its transaction.
+	afterTasksRead func()
 }
 
 // Open opens (creating if necessary) a SQLite database at path and applies
@@ -639,6 +642,9 @@ func (s *Store) updateWorkspaceIf(ctx context.Context, id string, withTasks bool
 	if withTasks {
 		if tasks, err = listTasksByWorkspace(ctx, tx, id); err != nil {
 			return err
+		}
+		if s.afterTasksRead != nil {
+			s.afterTasksRead()
 		}
 	}
 	if err := apply(w, tasks); err != nil {
