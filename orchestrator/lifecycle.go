@@ -470,7 +470,8 @@ func (o *Orchestrator) executorFor(ctx context.Context, task *registry.Task) (ta
 }
 
 // failTask transitions task to Failed, recording failure, and an active
-// workspace back to Idle — a workspace in any other status (provisioning,
+// workspace with no other task open back to Idle (idleIfActive) — a
+// workspace in any other status (provisioning,
 // failed, archived) keeps it: its status is about the workspace, not this
 // one task. Shared by the public Fail and by Launch/SendMessage's internal
 // auto-fail-on-executor-error path. The write is a compare-and-set
@@ -574,14 +575,25 @@ func (o *Orchestrator) statusChanged(ctx context.Context, op, taskID string, fro
 // errNoChange is an UpdateWorkspaceIf apply's "checked, nothing to write".
 var errNoChange = errors.New("orchestrator: no change")
 
-// idleIfActive sets workspace id idle if it is active, on the row as it
-// is now, in one transaction (LOOM-318): a task's end never writes back
-// a row read earlier, so an archive (or any status set meanwhile) isn't
-// undone. Any other status is left as it is.
+// idleIfActive sets workspace id idle if it is active and none of its
+// tasks is open (openTask), on the row and the tasks as they are now, in
+// one transaction (LOOM-318, LOOM-325). A task's end never writes back a
+// row read earlier, so an archive (or any status set meanwhile) isn't
+// undone; any other status is left as it is. Another task still open in
+// the workspace keeps it active, and the last one to end sets it idle:
+// each caller has already written its own task's end, and the
+// transactions run one at a time, so whichever runs last sees every end
+// before it. A task launched meanwhile has its row (running) before the
+// launch sets the workspace active, so it is seen too.
 func (o *Orchestrator) idleIfActive(ctx context.Context, id string) error {
-	err := o.store.UpdateWorkspaceIf(ctx, id, func(cur *registry.Workspace) error {
+	err := o.store.UpdateWorkspaceIfWithTasks(ctx, id, func(cur *registry.Workspace, tasks []*registry.Task) error {
 		if cur.Status != registry.WorkspaceStatusActive {
 			return errNoChange
+		}
+		for _, t := range tasks {
+			if openTask(t) {
+				return errNoChange
+			}
 		}
 		cur.Status = registry.WorkspaceStatusIdle
 		return nil

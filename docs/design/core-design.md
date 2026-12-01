@@ -295,7 +295,9 @@ of the router's view while keeping its tasks and history. Nothing else is
 settable there.
 
 **`active` is checked against the target** (LOOM-318). A launch makes a
-workspace `active`; a task's end (complete, finish, fail) makes it `idle`.
+workspace `active`; a task's end (complete, finish, fail) makes it `idle`
+once no other task in it is open (LOOM-325; open: running, awaiting input,
+needs attention or taken over, and not reaped).
 A session that ends any other way — idle-reaped, killed by hand, its
 target's tmux server gone, the target rebooted — used to leave it `active`
 for good, and archiving it answered 409 with nothing running. So archiving
@@ -319,7 +321,10 @@ workspace isn't archived, so an archive and a launch can't both go ahead: one
 refuses. A launch's own final write goes onto the workspace as it is then, not
 the row it read before `NewSession`, and a task's end (complete, finish, fail)
 sets `idle` only a workspace still `active` on the current row, so neither
-undoes an archive. (Should a workspace be archived behind the orchestrator's
+undoes an archive. That write also reads the workspace's tasks in its
+transaction (`UpdateWorkspaceIfWithTasks`) and leaves the workspace `active`
+while another one is open, so tasks ending at once set it `idle` once, at
+the last end (LOOM-325). (Should a workspace be archived behind the orchestrator's
 back during a launch, the launch stops its session; if the session can't be
 stopped, the task stays running and visible rather than failed.) The
 provisioning outcome (`idle` with its path, or `failed`) and the reaper's
@@ -862,7 +867,8 @@ Four independent axes:
   result lands on the job and in the conversation's history. Shutdown
   drains jobs, then marks the rest `interrupted`; startup marks any job a
   previous process left in flight `interrupted`. Failing a task returns
-  an `active` workspace to `idle`; any other workspace status is kept.
+  an `active` workspace to `idle` once no other task in it is open
+  (LOOM-325); any other workspace status is kept.
 - **Agent crash/hang** (bounded waits, LOOM-76): every agent turn is bounded
   per agent-type by `MaxTurnDuration` (default 1 h) and, for marker-tier
   agents, `NoProgressTimeout` (default 10 min of an unchanged pane with no
