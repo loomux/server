@@ -57,6 +57,8 @@ func Run(t *testing.T, newStore func(t *testing.T) registry.Store) {
 	t.Run("WorkspaceRequiresValidTarget", func(t *testing.T) { testWorkspaceRequiresValidTarget(t, newStore(t)) })
 	t.Run("WorkspaceRollingSummaryReplaces", func(t *testing.T) { testWorkspaceRollingSummaryReplaces(t, newStore(t)) })
 	t.Run("WorkspaceTagsAndCapabilitiesRoundTrip", func(t *testing.T) { testWorkspaceTagsAndCapabilitiesRoundTrip(t, newStore(t)) })
+	t.Run("UpdateWorkspaceIfWithTasks", func(t *testing.T) { testUpdateWorkspaceIfWithTasks(t, newStore(t)) })
+	t.Run("UpdateWorkspaceIfWithTasksConcurrent", func(t *testing.T) { testUpdateWorkspaceIfWithTasksConcurrent(t, newStore(t)) })
 
 	t.Run("Task", func(t *testing.T) { testTaskCRUD(t, newStore(t)) })
 	t.Run("TaskAgentArgs", func(t *testing.T) { testTaskAgentArgs(t, newStore(t)) })
