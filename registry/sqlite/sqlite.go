@@ -36,6 +36,9 @@ type Store struct {
 	// chunk's count through afterRetentionChunk when that is set.
 	retentionBatch      int
 	afterRetentionChunk func(table string, deleted int)
+	// afterTasksRead, when set (by a test), runs right after
+	// UpdateWorkspaceIfWithTasks reads the tasks, inside its transaction.
+	afterTasksRead func()
 }
 
 // Open opens (creating if necessary) a SQLite database at path and applies
@@ -613,6 +616,16 @@ func updateWorkspace(ctx context.Context, q querier, w *registry.Workspace) erro
 // holds for the write. An error from apply aborts with nothing written
 // and is returned as it is.
 func (s *Store) UpdateWorkspaceIf(ctx context.Context, id string, apply func(*registry.Workspace) error) error {
+	return s.updateWorkspaceIf(ctx, id, false, func(w *registry.Workspace, _ []*registry.Task) error { return apply(w) })
+}
+
+// UpdateWorkspaceIfWithTasks is UpdateWorkspaceIf with the workspace's
+// tasks, read in its transaction, handed to apply too (LOOM-325).
+func (s *Store) UpdateWorkspaceIfWithTasks(ctx context.Context, id string, apply func(*registry.Workspace, []*registry.Task) error) error {
+	return s.updateWorkspaceIf(ctx, id, true, apply)
+}
+
+func (s *Store) updateWorkspaceIf(ctx context.Context, id string, withTasks bool, apply func(*registry.Workspace, []*registry.Task) error) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("sqlite: update workspace: %w", err)
@@ -625,7 +638,16 @@ func (s *Store) UpdateWorkspaceIf(ctx context.Context, id string, apply func(*re
 	if err != nil {
 		return fmt.Errorf("sqlite: get workspace: %w", err)
 	}
-	if err := apply(w); err != nil {
+	var tasks []*registry.Task
+	if withTasks {
+		if tasks, err = listTasksByWorkspace(ctx, tx, id); err != nil {
+			return err
+		}
+		if s.afterTasksRead != nil {
+			s.afterTasksRead()
+		}
+	}
+	if err := apply(w, tasks); err != nil {
 		return err
 	}
 	if err := updateWorkspace(ctx, tx, w); err != nil {
@@ -747,7 +769,15 @@ func (s *Store) GetTask(ctx context.Context, id string) (*registry.Task, error) 
 }
 
 func (s *Store) ListTasksByWorkspace(ctx context.Context, workspaceID string) ([]*registry.Task, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+taskColumns+` FROM tasks WHERE workspace_id = ? ORDER BY created_at`, workspaceID)
+	return listTasksByWorkspace(ctx, s.db, workspaceID)
+}
+
+// listTasksByWorkspace lists workspaceID's tasks on q: the pool, or
+// UpdateWorkspaceIfWithTasks's transaction.
+func listTasksByWorkspace(ctx context.Context, q interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}, workspaceID string) ([]*registry.Task, error) {
+	rows, err := q.QueryContext(ctx, `SELECT `+taskColumns+` FROM tasks WHERE workspace_id = ? ORDER BY created_at`, workspaceID)
 	if err != nil {
 		return nil, fmt.Errorf("sqlite: list tasks by workspace: %w", err)
 	}

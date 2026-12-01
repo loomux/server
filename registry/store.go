@@ -62,6 +62,12 @@ type Store interface {
 	// nothing written and is returned as is; a missing workspace is
 	// ErrNotFound (LOOM-318).
 	UpdateWorkspaceIf(ctx context.Context, id string, apply func(*Workspace) error) error
+	// UpdateWorkspaceIfWithTasks is UpdateWorkspaceIf whose apply also
+	// sees the workspace's tasks, read in the same transaction (LOOM-325):
+	// a check on them (none still open) holds for the write. A task
+	// created meanwhile, a launch, can't land between the check and the
+	// write, so a workspace isn't set idle with it running.
+	UpdateWorkspaceIfWithTasks(ctx context.Context, id string, apply func(*Workspace, []*Task) error) error
 	// SetWorkspaceRollingSummary replaces (never appends to) a workspace's
 	// rolling summary field.
 	SetWorkspaceRollingSummary(ctx context.Context, id, summary string) error

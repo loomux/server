@@ -186,10 +186,18 @@ func (o *Orchestrator) ArchiveWorkspace(ctx context.Context, id string) error {
 // wrapped), or no executor for it.
 var errSessionsUnchecked = errors.New("orchestrator: sessions not checked")
 
-// openTask reports whether t is a task the router may still send to
-// (router.findActiveTask): one whose session, if it runs, keeps its
-// workspace active.
+// openTask reports whether t is open: the one definition of a task that
+// keeps its workspace active (LOOM-318, LOOM-325). Open is a status the
+// router may still send to (router.findActiveTask: running,
+// awaiting-input, human-takeover, needs-attention) and no ReapedAt. A
+// reaped task's session is gone (Reap stamps ReapedAt only after it),
+// so nothing runs for it in the workspace, even though its status stays
+// for the conversation's next message to find. Completed and failed are
+// never open.
 func openTask(t *registry.Task) bool {
+	if t.ReapedAt != nil {
+		return false
+	}
 	switch t.Status {
 	case registry.TaskStatusRunning, registry.TaskStatusAwaitingInput, registry.TaskStatusHumanTakeover,
 		registry.TaskStatusNeedsAttention:
@@ -215,7 +223,7 @@ func (o *Orchestrator) liveOpenTask(ctx context.Context, ws *registry.Workspace,
 	}
 	var check []*registry.Task
 	for _, t := range tasks {
-		if openTask(t) && t.ReapedAt == nil && t.TmuxSession != "" {
+		if openTask(t) && t.TmuxSession != "" {
 			check = append(check, t)
 		}
 	}
