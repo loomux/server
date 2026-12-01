@@ -1750,9 +1750,29 @@ func (r *Router) healDuplicateTasks(ctx context.Context, tasks []*registry.Task)
 		} else if err != nil {
 			return nil, err
 		}
-		if exec, err := r.executorFor(ctx, t); err == nil {
-			if live, _ := exec.HasSession(ctx, t.TmuxSession); live {
-				_ = exec.KillSession(ctx, t.TmuxSession)
+		// The pane goes only once it is confirmed gone or the kill
+		// succeeded (LOOM-326): reaping while the check or kill failed
+		// would leave an agent running, untracked — reaped tasks are
+		// invisible to the archive check (LOOM-318) and their retirement
+		// (LOOM-117), which a later dispatch would otherwise do. A
+		// (false, nil) HasSession is tmux's own absent answer.
+		exec, err := r.executorFor(ctx, t)
+		if err != nil {
+			r.logger.Error("extra task's executor not resolved; its pane is left as it is, unreaped",
+				"task_id", t.ID, "session", t.TmuxSession, "error", err)
+			continue
+		}
+		live, err := exec.HasSession(ctx, t.TmuxSession)
+		if err != nil {
+			r.logger.Error("extra task's session not checked; its pane is left as it is, unreaped",
+				"task_id", t.ID, "session", t.TmuxSession, "error", err)
+			continue
+		}
+		if live {
+			if err := exec.KillSession(ctx, t.TmuxSession); err != nil {
+				r.logger.Error("extra task's pane not killed; left unreaped",
+					"task_id", t.ID, "session", t.TmuxSession, "error", err)
+				continue
 			}
 		}
 		if err := r.store.SetTaskReapedAt(ctx, t.ID, time.Now().UTC()); err != nil {
