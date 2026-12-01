@@ -1750,9 +1750,45 @@ func (r *Router) healDuplicateTasks(ctx context.Context, tasks []*registry.Task)
 		} else if err != nil {
 			return nil, err
 		}
-		if exec, err := r.executorFor(ctx, t); err == nil {
-			if live, _ := exec.HasSession(ctx, t.TmuxSession); live {
-				_ = exec.KillSession(ctx, t.TmuxSession)
+		// The pane goes only once it is confirmed gone or the kill
+		// succeeded (LOOM-326): reaping while the check or kill failed
+		// would leave an agent running, untracked. reaped_at is what
+		// tells the two paths that clean up a failed task's pane to
+		// stand down: retireStalePanes (LOOM-117) before a fresh launch
+		// in the workspace, and workspace deletion's session cleanup,
+		// which kills every session with ReapedAt nil. A (false, nil)
+		// HasSession is tmux's own absent answer.
+		//
+		// Left unreaped, the pane is retired by the next fresh launch in
+		// the workspace — any conversation's; a continuation of the kept
+		// task never launches — or by deleting the workspace. A kill
+		// that still fails then fails that launch, loud per LOOM-117.
+		exec, err := r.executorFor(ctx, t)
+		if err != nil {
+			r.logger.Error("extra task's executor not resolved; its pane is left as it is, unreaped",
+				"task_id", t.ID, "session", t.TmuxSession, "error", err)
+			continue
+		}
+		live, err := exec.HasSession(ctx, t.TmuxSession)
+		if err != nil {
+			r.logger.Error("extra task's session not checked; its pane is left as it is, unreaped",
+				"task_id", t.ID, "session", t.TmuxSession, "error", err)
+			continue
+		}
+		if live {
+			if kerr := exec.KillSession(ctx, t.TmuxSession); kerr != nil {
+				// The pane can end between the check and the kill; tmux
+				// then answers the kill with "can't find session".
+				// Re-ask it once: its own absent answer now means the
+				// pane is gone all the same, and the task is reapable
+				// like any confirmed-gone one. Anything else — still
+				// running, or tmux couldn't be asked — leaves the task
+				// unreaped for the next fresh launch.
+				if live, err = exec.HasSession(ctx, t.TmuxSession); err != nil || live {
+					r.logger.Error("extra task's pane not killed; left unreaped",
+						"task_id", t.ID, "session", t.TmuxSession, "error", kerr, "recheck_error", err)
+					continue
+				}
 			}
 		}
 		if err := r.store.SetTaskReapedAt(ctx, t.ID, time.Now().UTC()); err != nil {
