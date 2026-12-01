@@ -26,6 +26,9 @@ type fakeExecutor struct {
 func (e *fakeExecutor) NewSession(ctx context.Context, session, dir, command string) error {
 	return nil
 }
+func (e *fakeExecutor) NewSessionSize(ctx context.Context, session, dir, command string, cols, rows int) error {
+	return nil
+}
 func (e *fakeExecutor) HasSession(ctx context.Context, session string) (bool, error) {
 	return false, nil
 }

@@ -70,6 +70,9 @@ type Router struct {
 	// provisionPrepareTimeout bounds an API provisioning's start-and-check
 	// of its target; see WithProvisionPrepareTimeout.
 	provisionPrepareTimeout time.Duration
+	// signInURLWait bounds how long PrepareSignIn waits for the sign-in
+	// CLI to print its login URL; see WithSignInURLWait.
+	signInURLWait time.Duration
 	// metrics records Prometheus observations for dispatches, routing
 	// decisions, and task lifecycle events (LOOM-103). Never nil — New
 	// defaults it to a no-op nil *metrics.Metrics.
@@ -138,6 +141,16 @@ func WithMetrics(m *metrics.Metrics) Option {
 	}
 }
 
+// WithSignInURLWait sets how long PrepareSignIn waits for the sign-in
+// CLI to print its login URL, capturing its pane until one appears
+// (LOOM-317). Zero captures the pane once and takes whatever is there
+// — what the tests use, where nothing real is printing.
+func WithSignInURLWait(d time.Duration) Option {
+	return func(r *Router) {
+		r.signInURLWait = d
+	}
+}
+
 // WithTmuxSocket names the instance's tmux socket (its executors'
 // ExecutorOptions.TmuxSocket) in the attach commands replies give
 // (LOOM-202). Empty keeps targets.DefaultTmuxSocket.
@@ -198,6 +211,7 @@ func New(store registry.Store, orch *orchestrator.Orchestrator, newExecutor orch
 		tmuxSocket:     targets.DefaultTmuxSocket,
 
 		provisionPrepareTimeout: defaultProvisionPrepareTimeout,
+		signInURLWait:           defaultSignInURLWait,
 	}
 	for _, opt := range opts {
 		opt(r)

@@ -118,7 +118,7 @@ type AuthDetails struct {
 	ExpiresAt time.Time
 }
 
-// SignIn is how a person signs an agent CLI in (LOOM-316). Both fields
+// SignIn is how a person signs an agent CLI in (LOOM-316). Its fields
 // are fixed configuration: no caller or model supplies or alters them.
 type SignIn struct {
 	// Args are run with the probed binary in the sign-in session: the
@@ -128,6 +128,21 @@ type SignIn struct {
 	// without a login (an API key). A launch that would inject one of
 	// them from the vault is not stopped for a signed-out CLI.
 	CredentialEnv []string
+	// LoginURLs are the shapes the CLI's login URL takes (LOOM-317). Only
+	// an https URL matching one of them is returned as the login URL; none
+	// listed means none is ever returned, so a documentation link, or any
+	// other link the pane shows, can't pass for the login.
+	LoginURLs []LoginURL
+}
+
+// LoginURL is one shape of a CLI's login URL: its exact host and path,
+// and the query parameters the flow always carries (an OAuth authorize
+// URL's client_id, state, PKCE challenge). A URL missing one of them is
+// not the login, or not printed in full yet.
+type LoginURL struct {
+	Host   string
+	Path   string
+	Params []string
 }
 
 // Status classifies what the auth command printed.

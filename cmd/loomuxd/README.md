@@ -25,9 +25,16 @@ loomuxd -message "hello"
 # http://127.0.0.1:8080) and LOOMUX_TOKEN (a session token from
 # POST /api/v1/login)
 loomuxd agents status [-target NAME|ID] [-refresh]
-loomuxd agents sign-in -target NAME|ID -agent TYPE [-restart]
+loomuxd agents sign-in -target NAME|ID -agent TYPE [-restart] [-wait DURATION]
 loomuxd agents sign-in -close -target NAME|ID -agent TYPE
 ```
+
+`sign-in` prints the login URL, how to attach and how to re-read the pane
+if the URL scrolls off, then waits (default 3m; `-wait 0` skips) and
+reports whether the agent signed in. A problem already recorded when the
+sign-in opened isn't reported as a new failure, and an agent that was
+already signed in (`-restart`) isn't reported signed in: the CLI says it
+can't tell when the new login finishes.
 
 `loomuxd agents` only calls the HTTP API (`docs/design/agent-sign-in.md`);
 it never opens the database, so it is safe beside a running server.

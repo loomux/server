@@ -79,6 +79,12 @@ func ClaudeCode() router.AgentType {
 		SignIn: &router.SignIn{
 			Args:          []string{"auth", "login"},
 			CredentialEnv: []string{"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"},
+			// Claude Code 2.1.332's OAuth authorize URLs are claude.com's
+			// /cai/oauth/authorize (the Claude subscription) and
+			// platform.claude.com's /oauth/authorize (the Console); earlier
+			// releases used claude.ai and console.anthropic.com. Each is a
+			// PKCE authorization-code request.
+			LoginURLs: claudeLoginURLs,
 		},
 		LastMessageKey: "last_assistant_message",
 		InterruptKeys:  []string{"Escape"},
@@ -182,6 +188,9 @@ func Codex() router.AgentType {
 		// to `codex login --with-api-key`.
 		SignIn: &router.SignIn{
 			Args: []string{"login", "--device-auth"},
+			// The device page is the issuer's /codex/device (Codex 0.163.0);
+			// the code to enter is shown beside it, not in the URL.
+			LoginURLs: []router.LoginURL{{Host: "auth.openai.com", Path: "/codex/device"}},
 		},
 		LastMessageKey: "last-assistant-message",
 		InterruptKeys:  []string{"Escape"},
@@ -308,3 +317,15 @@ func tomlString(s string) string {
 	b.WriteByte('"')
 	return b.String()
 }
+
+// claudeLoginURLs are Claude Code's OAuth authorize URLs (LOOM-317): a
+// PKCE authorization-code request, so each carries these parameters.
+var claudeLoginURLs = func() []router.LoginURL {
+	params := []string{"client_id", "response_type", "code_challenge", "state"}
+	return []router.LoginURL{
+		{Host: "claude.com", Path: "/cai/oauth/authorize", Params: params},
+		{Host: "platform.claude.com", Path: "/oauth/authorize", Params: params},
+		{Host: "claude.ai", Path: "/oauth/authorize", Params: params},
+		{Host: "console.anthropic.com", Path: "/oauth/authorize", Params: params},
+	}
+}()

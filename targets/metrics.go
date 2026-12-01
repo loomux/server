@@ -73,6 +73,13 @@ func (e *metricsExecutor) NewSession(ctx context.Context, session, dir, command 
 	return err
 }
 
+func (e *metricsExecutor) NewSessionSize(ctx context.Context, session, dir, command string, cols, rows int) error {
+	start := time.Now()
+	err := e.inner.NewSessionSize(ctx, session, dir, command, cols, rows)
+	e.metrics.RecordTargetOp(e.kind, "new_session", time.Since(start), opErrorReason(err), err)
+	return err
+}
+
 func (e *metricsExecutor) PaneExited(ctx context.Context, target string) (*PaneExit, error) {
 	start := time.Now()
 	exit, err := e.inner.PaneExited(ctx, target)

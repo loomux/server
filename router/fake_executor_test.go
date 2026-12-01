@@ -17,7 +17,10 @@ type fakeSession struct {
 	dir     string
 	command string
 	alive   bool
-	keys    []string
+	// cols and rows are the pane size the session was created at; 0 for
+	// a session the fake didn't size (NewSession's default).
+	cols, rows int
+	keys       []string
 	// namedKeys are keys sent by name (SendKey), e.g. "Escape".
 	namedKeys []string
 }
@@ -113,6 +116,16 @@ func (e *fakeExecutor) NewSession(ctx context.Context, session, dir, command str
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.sessions[session] = &fakeSession{dir: dir, command: unwrapCommand(command), alive: true}
+	return nil
+}
+
+func (e *fakeExecutor) NewSessionSize(ctx context.Context, session, dir, command string, cols, rows int) error {
+	if e.unreachable {
+		return targets.ErrUnreachable
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.sessions[session] = &fakeSession{dir: dir, command: unwrapCommand(command), alive: true, cols: cols, rows: rows}
 	return nil
 }
 

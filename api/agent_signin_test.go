@@ -24,6 +24,7 @@ type fakeSignIns struct {
 	store    registry.Store
 	err      error
 	opened   bool
+	loginURL string
 	prepares []string
 	closes   []string
 }
@@ -31,7 +32,7 @@ type fakeSignIns struct {
 func (f *fakeSignIns) PrepareAgentSignIn(ctx context.Context, targetID, agentType string, restart bool) (*api.AgentSignInResult, error) {
 	f.mu.Lock()
 	f.prepares = append(f.prepares, fmt.Sprintf("%s/%s restart=%v", targetID, agentType, restart))
-	err, opened := f.err, f.opened
+	err, opened, loginURL := f.err, f.opened, f.loginURL
 	f.mu.Unlock()
 	if err != nil {
 		return nil, err
@@ -45,7 +46,7 @@ func (f *fakeSignIns) PrepareAgentSignIn(ctx context.Context, targetID, agentTyp
 	if err != nil {
 		return nil, err
 	}
-	return &api.AgentSignInResult{Agent: rec, Opened: opened}, nil
+	return &api.AgentSignInResult{Agent: rec, Opened: opened, LoginURL: loginURL}, nil
 }
 
 func (f *fakeSignIns) CloseAgentSignIn(ctx context.Context, targetID, agentType string) error {
@@ -72,6 +73,8 @@ type agentAuthJSON struct {
 		TmuxSession    string    `json:"tmux_session"`
 		StartedAt      time.Time `json:"started_at"`
 		AttachCommand  string    `json:"attach_command"`
+		CaptureCommand string    `json:"capture_command"`
+		LoginURL       string    `json:"login_url"`
 		AttachCommands []struct {
 			Via     string   `json:"via"`
 			Command string   `json:"command"`
@@ -169,6 +172,16 @@ func TestListTargetAgents_Auth(t *testing.T) {
 		!strings.Contains(a.SignIn.AttachCommands[0].Command, "loomux-signin-claude-code") {
 		t.Errorf("attach_commands = %+v, want the ssh form", a.SignIn.AttachCommands)
 	}
+	// LOOM-317: the command that prints the whole pane again, scrollback
+	// included, for a terminal too narrow for the login URL.
+	if want := targets.CapturePaneCommand(targets.DefaultTmuxSocket, "loomux-signin-claude-code"); a.SignIn.CaptureCommand != want {
+		t.Errorf("capture_command = %q, want %q", a.SignIn.CaptureCommand, want)
+	}
+	// Only the call that opened the session has the URL: this list is
+	// stored state, which never holds it.
+	if a.SignIn.LoginURL != "" {
+		t.Errorf("login_url = %q in the agent list, want it only in the sign-in answer", a.SignIn.LoginURL)
+	}
 	if agents[1].Auth != nil {
 		t.Errorf("an agent with no auth check has an auth block: %+v", agents[1].Auth)
 	}
@@ -218,6 +231,7 @@ func TestAgentSignIn_Opens(t *testing.T) {
 		t.Fatal(err)
 	}
 	signIns.opened = true
+	signIns.loginURL = "https://claude.ai/oauth/authorize?code=true&state=abc"
 	resp := signInRequest(t, http.MethodPost, url, token, target.ID, "claude-code", `{"restart": true}`)
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
@@ -239,12 +253,89 @@ func TestAgentSignIn_Opens(t *testing.T) {
 	if want := target.ID + "/claude-code restart=true"; len(signIns.prepares) != 1 || signIns.prepares[0] != want {
 		t.Errorf("prepares = %q, want [%q]", signIns.prepares, want)
 	}
+	// LOOM-317: the answer to the call that opened it carries the login URL
+	// and the capture command.
+	if s := out.Agent.Auth.SignIn; s == nil || s.LoginURL != signIns.loginURL ||
+		s.CaptureCommand != targets.CapturePaneCommand(targets.DefaultTmuxSocket, "loomux-signin-claude-code") {
+		t.Errorf("sign_in = %+v, want the login URL %q and the capture command", s, signIns.loginURL)
+	}
+	// The list after it is stored state, which never holds the URL.
+	for _, a := range getAgents(t, url, token, target.ID) {
+		if a.Auth != nil && a.Auth.SignIn != nil && a.Auth.SignIn.LoginURL != "" {
+			t.Errorf("login_url = %q in the agent list after the sign-in, want it only in the sign-in answer", a.Auth.SignIn.LoginURL)
+		}
+	}
 
 	// No body is restart false.
 	resp2 := signInRequest(t, http.MethodPost, url, token, target.ID, "claude-code", "")
 	resp2.Body.Close()
 	if resp2.StatusCode != http.StatusOK || signIns.prepares[1] != target.ID+"/claude-code restart=false" {
 		t.Errorf("no body: status %d, prepares %q", resp2.StatusCode, signIns.prepares)
+	}
+}
+
+// LOOM-317: a probe right after a sign-in that returned the URL answers
+// from stored state, which never holds it.
+func TestAgentSignIn_ProbeAfterSignInHasNoLoginURL(t *testing.T) {
+	signIns := &fakeSignIns{}
+	prober := &fakeTargetProber{health: &registry.TargetHealth{Reachable: true}}
+	srv, _, store := newTestServerWith(t, func(s registry.Store) []api.Option {
+		signIns.store = s
+		return []api.Option{api.WithAgentSignIns(signIns), api.WithTargetProber(prober)}
+	})
+	token, _ := login(t, srv.URL, testPassword)
+	target := &registry.Target{ID: uuid.NewString(), Name: "jet01", Kind: registry.TargetKindRemote, Host: "jet01.example", User: "dev"}
+	if err := store.CreateTarget(context.Background(), target); err != nil {
+		t.Fatal(err)
+	}
+	row := &registry.TargetAgent{TargetID: target.ID, AgentType: "claude-code", Available: true, Path: "/usr/bin/claude",
+		AuthStatus: registry.AgentAuthLoggedOut}
+	if err := store.SetTargetAgent(context.Background(), row); err != nil {
+		t.Fatal(err)
+	}
+	signIns.opened = true
+	signIns.loginURL = "https://claude.ai/oauth/authorize?code=true&state=abc"
+	resp := signInRequest(t, http.MethodPost, srv.URL, token, target.ID, "claude-code", "")
+	var opened struct {
+		Agent agentWithAuthJSON `json:"agent"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&opened)
+	resp.Body.Close()
+	if opened.Agent.Auth == nil || opened.Agent.Auth.SignIn == nil || opened.Agent.Auth.SignIn.LoginURL != signIns.loginURL {
+		t.Fatalf("sign-in answer = %+v, want the login URL", opened.Agent)
+	}
+
+	stored, err := store.ListTargetAgents(context.Background(), target.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prober.agents = stored
+	presp := authedRequest(t, http.MethodPost, srv.URL+"/api/v1/targets/"+target.ID+"/probe", token, nil)
+	defer presp.Body.Close()
+	if presp.StatusCode != http.StatusOK {
+		t.Fatalf("probe status = %d, want 200", presp.StatusCode)
+	}
+	var probed struct {
+		Agents []agentWithAuthJSON `json:"agents"`
+	}
+	if err := json.NewDecoder(presp.Body).Decode(&probed); err != nil {
+		t.Fatal(err)
+	}
+	if len(probed.Agents) == 0 {
+		t.Fatal("probe answered no agents")
+	}
+	withSignIn := 0
+	for _, a := range probed.Agents {
+		if a.Auth == nil || a.Auth.SignIn == nil {
+			continue
+		}
+		withSignIn++
+		if a.Auth.SignIn.LoginURL != "" {
+			t.Errorf("login_url = %q in the probe answer, want it only in the sign-in answer", a.Auth.SignIn.LoginURL)
+		}
+	}
+	if withSignIn == 0 {
+		t.Error("the probe answer shows no open sign-in, so this test checked nothing")
 	}
 }
 

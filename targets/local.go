@@ -47,6 +47,10 @@ func (e *LocalExecutor) NewSession(ctx context.Context, session, dir, command st
 	return newSession(ctx, e.run, session, dir, command)
 }
 
+func (e *LocalExecutor) NewSessionSize(ctx context.Context, session, dir, command string, cols, rows int) error {
+	return newSessionSize(ctx, e.run, session, dir, command, cols, rows)
+}
+
 func (e *LocalExecutor) PaneExited(ctx context.Context, target string) (*PaneExit, error) {
 	return paneExited(ctx, e.run, target)
 }

@@ -34,6 +34,10 @@ type AgentSignInResult struct {
 	// open was handed back. Neither: the agent is signed in.
 	Opened bool
 	Reused bool
+	// LoginURL is the URL the sign-in CLI printed, captured from the
+	// visible pane when the session was opened or handed back (LOOM-317);
+	// empty when none could be read. Never logged or stored.
+	LoginURL string
 }
 
 var (
@@ -81,10 +85,13 @@ func (s *Server) handleAgentSignIn(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "could not read target")
 		return
 	}
-	writeJSON(w, http.StatusOK, agentSignInResponse{
-		Agent:  s.targetAgentView(r.Context(), target, res.Agent, time.Now()),
-		Opened: res.Opened, Reused: res.Reused,
-	})
+	view := s.targetAgentView(r.Context(), target, res.Agent, time.Now())
+	// The URL only exists for this answer: it was just read from the
+	// pane, and is not stored (LOOM-317).
+	if res.LoginURL != "" && view.Auth != nil && view.Auth.SignIn != nil {
+		view.Auth.SignIn.LoginURL = res.LoginURL
+	}
+	writeJSON(w, http.StatusOK, agentSignInResponse{Agent: view, Opened: res.Opened, Reused: res.Reused})
 }
 
 // handleCloseAgentSignIn closes an agent's sign-in session on a target

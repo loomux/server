@@ -337,6 +337,10 @@ func (e *RemoteExecutor) NewSession(ctx context.Context, session, dir, command s
 	return newSession(ctx, e.run, session, dir, command)
 }
 
+func (e *RemoteExecutor) NewSessionSize(ctx context.Context, session, dir, command string, cols, rows int) error {
+	return newSessionSize(ctx, e.run, session, dir, command, cols, rows)
+}
+
 func (e *RemoteExecutor) PaneExited(ctx context.Context, target string) (*PaneExit, error) {
 	return paneExited(ctx, e.run, target)
 }

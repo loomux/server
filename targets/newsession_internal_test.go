@@ -3,8 +3,33 @@ package targets
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 )
+
+// The pane size is pinned in new-session's own arguments: the default
+// 220x50 (LOOM-91) and whatever NewSessionSize asks for (LOOM-317).
+func TestNewSessionArgsSize(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+		want []string
+	}{
+		{"default", newSessionArgs("s", "", ""),
+			[]string{"-x", "220", "-y", "50"}},
+		{"sized", newSessionArgsSize("s", "", "", 80, 24),
+			[]string{"-x", "80", "-y", "24"}},
+	} {
+		i := slices.Index(tc.args, "-x")
+		if i < 0 || i+3 >= len(tc.args) {
+			t.Errorf("%s: no size in %q", tc.name, tc.args)
+			continue
+		}
+		if got := tc.args[i : i+4]; !slices.Equal(got, tc.want) {
+			t.Errorf("%s: size args = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
 
 // tmux stops its server when the last session closes; a new-session
 // racing that shutdown fails with "server exited unexpectedly". That's

@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -27,6 +29,27 @@ var (
 // the orphan sweep (hourly) kills it, with room for two sweeps.
 const signInReuseFor = registry.SignInSessionTTL - 2*time.Hour
 
+// The size a sign-in session's pane is created at (LOOM-317). Deliberately
+// narrow: attaching from a terminal narrower than the pane shrinks it, and
+// tmux pushes the lines that no longer fit off the top — where the login
+// screen's ~465-character OAuth URL was, at the 220x50 other sessions use.
+// A pane at least as wide as any client only grows on attach, which keeps
+// the first screen whole; 80x24 still fits the URL wrapped, and the URL is
+// also returned out of band (LoginURL).
+const (
+	signInWidth  = 80
+	signInHeight = 24
+)
+
+// defaultSignInURLWait bounds how long PrepareSignIn lets the CLI print
+// its login URL before answering without one: the CLI prints it within a
+// second or two of starting, and the wait keeps the API call short.
+// signInURLPoll is the gap between captures while waiting.
+const (
+	defaultSignInURLWait = 8 * time.Second
+	signInURLPoll        = 200 * time.Millisecond
+)
+
 // SignInResult is what PrepareSignIn did (LOOM-316).
 type SignInResult struct {
 	// Agent is the agent's record after the probe, its sign-in session
@@ -36,6 +59,11 @@ type SignInResult struct {
 	// already open was handed back. Neither: the agent is signed in.
 	Opened bool
 	Reused bool
+	// LoginURL is the URL the sign-in CLI printed, captured from the
+	// pane's visible screen (LOOM-317): where the person opens or copies
+	// it without attaching. Empty when nothing that looked like a URL was
+	// on screen; the pane is never returned, logged or stored.
+	LoginURL string
 }
 
 // SignInSessionName is the tmux session agentType's sign-in runs in on a
@@ -132,7 +160,52 @@ func (r *Router) PrepareSignIn(ctx context.Context, targetID, agentType string, 
 	if err != nil {
 		return nil, fmt.Errorf("router: prepare sign-in: %w", err)
 	}
+	res, err := r.prepareSignInLocked(ctx, target, agentType, entry, restart)
+	if err != nil || (!res.Opened && !res.Reused) {
+		return res, err
+	}
+	// The login URL is read after the lock is released, so a capture's
+	// bounded wait never holds up a close, a dispatch or another prepare
+	// queued on the same agent (LOOM-317 review). The session is looked up
+	// by its fixed name, so a restart in between is read as the session
+	// it now is.
+	exec, err := r.newExecutor(target)
+	if err != nil {
+		return res, nil // a URL is a convenience; the sign-in is open
+	}
+	// A session opened just now (here, or by a dispatch a moment ago) gets
+	// the full wait for its CLI to print; one open longer than that printed
+	// long ago, so two captures in a row are enough.
+	wait := r.signInURLWait
+	if res.Reused && res.Agent.SignInStartedAt != nil && time.Since(*res.Agent.SignInStartedAt) > wait {
+		wait = min(wait, 3*signInURLPoll)
+	}
+	url := signInLoginURL(ctx, exec, res.Agent.SignInSession, entry.SignIn.LoginURLs, wait)
+	if url != "" && r.signInStillOpen(ctx, target.ID, agentType, res.Agent) {
+		res.LoginURL = url
+	}
+	return res, nil
+}
+
+// signInStillOpen says, under the sign-in lock, that agentType's recorded
+// sign-in on targetID is still the session rec describes (same name and
+// start). A restart or close between the open and the capture made the
+// URL belong to another attempt, or to none, so it isn't returned with
+// this one's metadata.
+func (r *Router) signInStillOpen(ctx context.Context, targetID, agentType string, rec *registry.TargetAgent) bool {
 	unlock := r.lockSignIn(targetID, agentType)
+	defer unlock()
+	now, err := r.store.GetTargetAgent(ctx, targetID, agentType)
+	if err != nil || now.SignInSession != rec.SignInSession || now.SignInStartedAt == nil || rec.SignInStartedAt == nil {
+		return false
+	}
+	return now.SignInStartedAt.Equal(*rec.SignInStartedAt)
+}
+
+// prepareSignInLocked is PrepareSignIn's probe and open, under the
+// sign-in lock.
+func (r *Router) prepareSignInLocked(ctx context.Context, target *registry.Target, agentType string, entry AgentType, restart bool) (*SignInResult, error) {
+	unlock := r.lockSignIn(target.ID, agentType)
 	defer unlock()
 	rec, err := r.probeAgentWith(ctx, target, agentType, entry, true)
 	if err != nil {
@@ -150,7 +223,9 @@ func (r *Router) PrepareSignIn(ctx context.Context, targetID, agentType string, 
 // openSignIn opens agentType's sign-in session on target, rec being its
 // probed record; the caller holds the sign-in lock. A session already
 // there is reused unless restart, or unless it isn't recorded or is older
-// than signInReuseFor, when it is replaced.
+// than signInReuseFor, when it is replaced. It never reads the pane: the
+// API's PrepareSignIn reads the login URL afterwards, outside the lock;
+// a dispatch's own sign-in never does (LOOM-317).
 func (r *Router) openSignIn(ctx context.Context, target *registry.Target, agentType string, entry AgentType,
 	rec *registry.TargetAgent, restart bool) (*SignInResult, error) {
 	if rec.Path == "" {
@@ -178,7 +253,7 @@ func (r *Router) openSignIn(ctx context.Context, target *registry.Target, agentT
 			return nil, fmt.Errorf("router: open sign-in: replace the open session: %w", err)
 		}
 	}
-	if err := exec.NewSession(ctx, name, "", signInCommand(rec.Path, entry.SignIn.Args)); err != nil {
+	if err := exec.NewSessionSize(ctx, name, "", signInCommand(rec.Path, entry.SignIn.Args), signInWidth, signInHeight); err != nil {
 		return nil, fmt.Errorf("router: open sign-in: %w", err)
 	}
 	now := time.Now().UTC()
@@ -190,6 +265,93 @@ func (r *Router) openSignIn(ctx context.Context, target *registry.Target, agentT
 	rec.SignInSession, rec.SignInStartedAt = name, &now
 	r.logger.Info("agent sign-in opened", "target_id", target.ID, "agent_type", agentType, "session", name)
 	return &SignInResult{Agent: rec, Opened: true}, nil
+}
+
+// signInURLPattern is what a login URL looks like in captured pane text:
+// http(s) up to the first character a URL can't hold. The OAuth URL is
+// one long token, so it stays whole in one match.
+var signInURLPattern = regexp.MustCompile(`https?://[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%]+`)
+
+// maxLoginURL bounds a login URL: Claude Code's OAuth URL is about 465
+// characters; anything far longer isn't one.
+const maxLoginURL = 4096
+
+// signInURLFrom is the login URL in pane: the one https URL there that
+// matches one of the agent type's login URL shapes (exact host and path,
+// every required query parameter present and non-empty), at most
+// maxLoginURL long. A documentation link, any other link, or a URL cut
+// off before its parameters is never taken; two different matches are
+// ambiguous and give none. Trailing sentence punctuation a screen puts
+// after a link is dropped. The result is a copy, so nothing else of the
+// pane (a device code beside the URL) stays reachable through it.
+func signInURLFrom(pane string, shapes []LoginURL) string {
+	found := ""
+	for _, m := range signInURLPattern.FindAllString(pane, -1) {
+		m = strings.TrimRight(m, ".,;:!?")
+		if len(m) > maxLoginURL || !loginURLMatches(m, shapes) || m == found {
+			continue
+		}
+		if found != "" {
+			return "" // two different login URLs: can't tell which
+		}
+		found = m
+	}
+	return strings.Clone(found)
+}
+
+// loginURLMatches says whether raw is an https URL of one of shapes.
+func loginURLMatches(raw string, shapes []LoginURL) bool {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.User != nil || u.Port() != "" || u.Fragment != "" {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	q := u.Query()
+	for _, sh := range shapes {
+		if host != sh.Host || u.Path != sh.Path {
+			continue
+		}
+		if !slices.ContainsFunc(sh.Params, func(p string) bool { return q.Get(p) == "" }) {
+			return true
+		}
+	}
+	return false
+}
+
+// signInLoginURL reads the sign-in CLI's URL from session's visible pane.
+// With wait > 0 it polls until the same URL shows in two captures in a
+// row (so one the CLI was still printing isn't taken) or wait runs out,
+// returning no URL rather than an uncertain one; with wait 0 it looks
+// once. PrepareSignIn waits on a reused session as on a new one: a
+// dispatch may have opened it a moment ago, still printing. Any capture or
+// target error is taken as "not there yet" and is never logged: a URL is
+// a convenience, never a reason to fail the sign-in (LOOM-317).
+func signInLoginURL(ctx context.Context, exec targets.TargetExecutor, session string, shapes []LoginURL, wait time.Duration) string {
+	capture := func() string {
+		pane, err := exec.CapturePane(ctx, session)
+		if err != nil {
+			return ""
+		}
+		return signInURLFrom(pane, shapes)
+	}
+	if wait <= 0 {
+		return capture()
+	}
+	ctx, cancel := context.WithTimeout(ctx, wait)
+	defer cancel()
+	last := ""
+	for {
+		url := capture()
+		if url != "" && url == last {
+			return url
+		}
+		last = url
+		select {
+		case <-ctx.Done():
+			return ""
+		case <-time.After(signInURLPoll):
+		}
+	}
 }
 
 // CloseSignIn closes agentType's sign-in session on targetID, if one is

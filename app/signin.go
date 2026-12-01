@@ -17,7 +17,7 @@ func (a *App) PrepareAgentSignIn(ctx context.Context, targetID, agentType string
 	if err != nil {
 		return nil, signInErrorForAPI(err)
 	}
-	return &api.AgentSignInResult{Agent: res.Agent, Opened: res.Opened, Reused: res.Reused}, nil
+	return &api.AgentSignInResult{Agent: res.Agent, Opened: res.Opened, Reused: res.Reused, LoginURL: res.LoginURL}, nil
 }
 
 // CloseAgentSignIn closes agentType's sign-in session on targetID

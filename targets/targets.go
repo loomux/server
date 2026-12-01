@@ -104,6 +104,14 @@ func ReadOnlyAttachCommand(socket, session string) string {
 	return "tmux -L " + socket + " attach -r -t " + session
 }
 
+// CapturePaneCommand prints a session's whole pane, its scrollback
+// included, on a target: where a person reads back a line that has
+// scrolled off — the sign-in screen's login URL in a narrow terminal
+// (LOOM-317).
+func CapturePaneCommand(socket, session string) string {
+	return "tmux -L " + socket + " capture-pane -p -J -S - -t " + session
+}
+
 // detachClientsScript is DetachClients as one POSIX sh script on the
 // target, run locally or over a single SSH round trip. Sessions are
 // named exactly ("=name"): tmux otherwise takes a session that merely
@@ -158,6 +166,14 @@ type TargetExecutor interface {
 	// readable — see PaneExited. Whoever owns the session is
 	// responsible for killing it.
 	NewSession(ctx context.Context, session, dir, command string) error
+
+	// NewSessionSize is NewSession in a pane of cols by rows instead of
+	// the default 220x50. A person attaching from a terminal narrower
+	// than the pane shrinks it, and tmux moves the lines that no longer
+	// fit off the top into its scrollback — so a session whose first
+	// screen must stay readable, the agent sign-in's login URL, is
+	// created narrow and only ever grows on attach (LOOM-317).
+	NewSessionSize(ctx context.Context, session, dir, command string, cols, rows int) error
 
 	// PaneExited reports whether target's pane process has exited: nil
 	// while it is still running, otherwise its exit status and final
@@ -318,8 +334,8 @@ func NewExecutorWith(t *registry.Target, o ExecutorOptions) (TargetExecutor, err
 // The size a session's window is created at (LOOM-91). A person who
 // attaches resizes it to their own terminal.
 const (
-	sessionWidth  = "220"
-	sessionHeight = "50"
+	sessionWidth  = 220
+	sessionHeight = 50
 )
 
 // newSessionArgs is the tmux argument list NewSession runs, shared by the
@@ -329,9 +345,16 @@ const (
 // command that dies instantly (an agent CLI that isn't installed) can't
 // take its session down before the option is in place (LOOM-71).
 func newSessionArgs(session, dir, command string) []string {
+	return newSessionArgsSize(session, dir, command, sessionWidth, sessionHeight)
+}
+
+// newSessionArgsSize is newSessionArgs at cols by rows.
+func newSessionArgsSize(session, dir, command string, cols, rows int) []string {
 	// Sized (LOOM-91): a detached session is otherwise tmux's default
 	// 80x24, and an agent's TUI wraps and truncates its answer to fit.
-	args := []string{"new-session", "-d", "-s", session, "-x", sessionWidth, "-y", sessionHeight}
+	// NewSessionSize passes the size a caller pinned (LOOM-317).
+	args := []string{"new-session", "-d", "-s", session,
+		"-x", strconv.Itoa(cols), "-y", strconv.Itoa(rows)}
 	if dir != "" {
 		args = append(args, "-c", dir)
 	}
@@ -590,7 +613,13 @@ var (
 // racing that shutdown fails with "server exited unexpectedly": nothing
 // was created, so it's tried once more, which starts a fresh server.
 func newSession(ctx context.Context, run func(context.Context, ...string) (string, error), session, dir, command string) error {
-	_, err := run(ctx, newSessionArgs(session, dir, command)...)
+	return newSessionSize(ctx, run, session, dir, command, sessionWidth, sessionHeight)
+}
+
+// newSessionSize is newSession with the pane's size pinned.
+func newSessionSize(ctx context.Context, run func(context.Context, ...string) (string, error), session, dir, command string, cols, rows int) error {
+	args := newSessionArgsSize(session, dir, command, cols, rows)
+	_, err := run(ctx, args...)
 	if err == nil || !strings.Contains(err.Error(), "server exited unexpectedly") {
 		return err
 	}
@@ -599,6 +628,6 @@ func newSession(ctx context.Context, run func(context.Context, ...string) (strin
 		return err
 	case <-time.After(50 * time.Millisecond):
 	}
-	_, err = run(ctx, newSessionArgs(session, dir, command)...)
+	_, err = run(ctx, args...)
 	return err
 }
