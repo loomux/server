@@ -61,6 +61,12 @@ type dispatchResponse struct {
 	Reply          string `json:"reply,omitempty"`
 	Error          string `json:"error,omitempty"`
 	ErrorClass     string `json:"error_class,omitempty"`
+	// AgentTurnStarted is false when this dispatch ended before it
+	// started or resumed any agent turn: today only a routing failure
+	// (LOOM-319). It is absent whenever the server can't prove that from
+	// the outcome alone, so a client must treat absent as "unknown", not
+	// as true.
+	AgentTurnStarted *bool `json:"agent_turn_started,omitempty"`
 	// ConfirmationID is the offer this message answered (LOOM-123), so a
 	// client retrying a failed answer can send it again with the same id
 	// and the server refuses it if that offer is no longer open, instead
@@ -71,18 +77,33 @@ type dispatchResponse struct {
 	FinishedAt     *time.Time `json:"finished_at,omitempty"`
 }
 
+// agentTurnStarted says, for a dispatch that failed in routing, that it
+// started no agent turn: routing runs before this dispatch sends anything
+// to an agent, so the class alone proves it. Every other class is nil
+// ("can't tell"): held and message_too_large also come from sending an
+// attention prompt's follow-up after the resumed agent's turn ran
+// (router/attention.go), so they prove nothing on their own.
+func agentTurnStarted(d *registry.Dispatch) *bool {
+	if d.ErrorClass == registry.ErrorClassRoutingFailed {
+		no := false
+		return &no
+	}
+	return nil
+}
+
 func newDispatchResponse(d *registry.Dispatch) dispatchResponse {
 	return dispatchResponse{
-		DispatchID:     d.ID,
-		ConversationID: d.ConversationID,
-		Status:         string(d.Status),
-		Reply:          d.Reply,
-		Error:          d.Error,
-		ErrorClass:     string(d.ErrorClass),
-		ConfirmationID: d.ConfirmationID,
-		CreatedAt:      d.CreatedAt,
-		StartedAt:      d.StartedAt,
-		FinishedAt:     d.FinishedAt,
+		DispatchID:       d.ID,
+		ConversationID:   d.ConversationID,
+		Status:           string(d.Status),
+		Reply:            d.Reply,
+		Error:            d.Error,
+		ErrorClass:       string(d.ErrorClass),
+		AgentTurnStarted: agentTurnStarted(d),
+		ConfirmationID:   d.ConfirmationID,
+		CreatedAt:        d.CreatedAt,
+		StartedAt:        d.StartedAt,
+		FinishedAt:       d.FinishedAt,
 	}
 }
 
@@ -314,12 +335,13 @@ func (s *Server) handleCancelTask(w http.ResponseWriter, r *http.Request) {
 
 // dispatchUpdateEvent is the data of a stream's `event: dispatch_update`.
 type dispatchUpdateEvent struct {
-	DispatchID string    `json:"dispatch_id"`
-	Status     string    `json:"status"`
-	Reply      string    `json:"reply,omitempty"`
-	Error      string    `json:"error,omitempty"`
-	ErrorClass string    `json:"error_class,omitempty"`
-	UpdatedAt  time.Time `json:"updated_at"`
+	DispatchID       string    `json:"dispatch_id"`
+	Status           string    `json:"status"`
+	Reply            string    `json:"reply,omitempty"`
+	Error            string    `json:"error,omitempty"`
+	ErrorClass       string    `json:"error_class,omitempty"`
+	AgentTurnStarted *bool     `json:"agent_turn_started,omitempty"`
+	UpdatedAt        time.Time `json:"updated_at"`
 }
 
 // dispatchCursor is what a stream knows of its conversation's jobs:
@@ -369,7 +391,8 @@ func (s *Server) sendDispatchUpdates(ctx context.Context, w http.ResponseWriter,
 		}
 		ev := dispatchUpdateEvent{
 			DispatchID: d.ID, Status: string(d.Status), Reply: d.Reply,
-			Error: d.Error, ErrorClass: string(d.ErrorClass), UpdatedAt: d.UpdatedAt,
+			Error: d.Error, ErrorClass: string(d.ErrorClass), AgentTurnStarted: agentTurnStarted(d),
+			UpdatedAt: d.UpdatedAt,
 		}
 		if prev, ok := cur.seen[d.ID]; ok && prev.Status == ev.Status && prev.UpdatedAt.Equal(ev.UpdatedAt) {
 			continue

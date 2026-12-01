@@ -431,11 +431,22 @@ func (r *Router) dispatch(ctx context.Context, conversationID, message string, o
 	decision, err := r.model.Decide(ctx, routed, offered, targetSnapshots, decideOpts...)
 	routeTook := time.Since(routeStart)
 	r.metrics.RecordDispatchDuration("route", routeTook)
+	if err != nil && ctx.Err() != nil {
+		// The dispatch's own context ended while the routing model was
+		// asked (a cancel, its time limit, a shutdown): the models didn't
+		// fail, the turn was cut off. Keep the context's class (LOOM-319
+		// review), not routing_failed.
+		log.Error("routing cut off", "error", err, "cause", context.Cause(ctx))
+		err = fmt.Errorf("router: dispatch: routing cut off (%w): %w", ctx.Err(), err)
+		m.outcome = metrics.OutcomeFailure
+		m.errClass = classifyDispatchError(err)
+		return "", err
+	}
 	if err != nil {
 		log.Error("routing failed", "error", err)
 		m.outcome = metrics.OutcomeFailure
-		m.errClass = string(registry.ErrorClassInternal)
-		return "", fmt.Errorf("router: dispatch: routing failed: %w", err)
+		m.errClass = string(registry.ErrorClassRoutingFailed)
+		return "", &RoutingError{Err: err}
 	}
 	// No target means nowhere to provision or run anything (LOOM-68). The
 	// routing model isn't offered either action then, but whichever model
