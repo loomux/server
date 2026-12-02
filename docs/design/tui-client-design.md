@@ -162,11 +162,17 @@ dispatches, confirmations) and opens `GET /api/v1/conversations/{id}/stream`.
   conversation_busy` puts the turn named by its `dispatch_id` in view rather
   than showing an error.
 - `ctrl-c` (or `x`) on an in-flight turn → `POST /api/v1/dispatches/{id}/cancel`,
-  after a confirm.
+  after a confirm. Outside a turn `ctrl-c` quits (the `exit` action) beside
+  `q`, from the list and help screens only, and is unbound on the
+  transcript, so a cancel can't quit (decided 1).
 - Replies are markdown and are rendered as markdown (glamour). The composer
   is multi-line. `enter` sends and `alt-enter` adds a newline (decided 1).
 - `n` from the list starts a conversation (empty `conversation_id`, the
-  server mints one). Starting from a workspace sends that `workspace_hint`.
+  server mints one). The TUI has no workspace screen: when the list filter
+  exactly matches a workspace's name, the first message of a new
+  conversation sends that workspace's id as `workspace_hint` (decided 14).
+  The hint is advisory context only, as `POST /api/v1/dispatch` defines
+  it: the router model keeps final authority over where the message goes.
 - `p` on a task shows its transcript (`GET /api/v1/tasks/{id}/transcript`, paged):
   each turn's pane at its end, without attaching.
 
@@ -948,11 +954,17 @@ attaching (drive or watch) and taking back each ask "on `prod`: continue?
 **Keybindings** (decided 1): vim-style navigation (`j/k`, `g/G`, `/`
 filter, `enter` open, `esc` back) plus single-letter actions (`n` new, `a`
 attach, `w` watch, `y/n` answer, `x` cancel, `o` browser, `p` transcript,
-`?` help). In the composer, `enter` sends and `alt-enter` adds a newline.
-Every binding is an action name in one keymap, so `[keys]` can override
-any of them from the start, and `?` shows the effective map. A `[keys]`
-entry that names an unknown action, or gives two actions the same key on
-one screen, is an error at start rather than silently ignored.
+`?` help, `q` quit). On a conversation, `i` composes: it moves focus into
+the composer, where `enter` sends and `alt-enter` adds a newline.
+`ctrl-c` is `exit`, beside `q`, on the list and help screens only; on a
+conversation and in the composer it stays `cancel` (with `x`, after a
+confirm), and it's unbound on the transcript: one key can't be two
+actions on one screen, which the `[keys]` validation at the end of this
+paragraph already refuses. Every binding is an action name in one keymap, so
+`[keys]` can override any of them from the start, and `?` shows the
+effective map. A `[keys]` entry that names an unknown action, or gives
+two actions the same key on one screen, is an error at start rather than
+silently ignored.
 
 **Layout** (decided 2): full-screen stacked screens (list → conversation →
 transcript) in v1, usable in a narrow tmux pane. A two-pane layout for
@@ -1197,7 +1209,11 @@ original question numbers, which the text above cites as "decided N".
 
 1. **Keybindings:** vim-style navigation plus single-letter actions as
    proposed. In the composer, `enter` sends and `alt-enter` adds a newline.
-   Everything is overridable in `[keys]` from the start (T14).
+   Everything is overridable in `[keys]` from the start (T14). On
+   2026-12-02 the owner confirmed the keymap tui#41 shipped (LOOM-327):
+   `exit` = `ctrl-c` on the list and help screens only (beside `q`, which
+   stays on the conversation and transcript too), and `compose` = `i` on
+   a conversation.
 2. **Layout:** full-screen stacked screens in v1. The two-pane layout at
    140+ columns is a later ticket (L5), only if it's missed.
 3. **Attach inside tmux:** a new tmux window (`window` mode). Outside tmux
@@ -1220,6 +1236,12 @@ original question numbers, which the text above cites as "decided N".
 12. **Watch mode:** in v1, needed for the cutover (S10, S11, W3, T13).
 13. **Linked terminal sessions:** the same lifetime as the web, 30-day
     sliding and 90-day maximum.
+14. **workspace_hint:** on 2026-12-02 the owner confirmed (LOOM-327,
+    tui#42) that the TUI has no workspace screen: when the list filter
+    exactly matches a workspace's name, the first message of a new
+    conversation sends that workspace's id as `workspace_hint`. The hint
+    is advisory context only, as `POST /api/v1/dispatch` defines it: the
+    router model keeps final authority over where the message goes.
 
 ## Open questions for the user
 
