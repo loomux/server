@@ -162,9 +162,9 @@ dispatches, confirmations) and opens `GET /api/v1/conversations/{id}/stream`.
   conversation_busy` puts the turn named by its `dispatch_id` in view rather
   than showing an error.
 - `ctrl-c` (or `x`) on an in-flight turn → `POST /api/v1/dispatches/{id}/cancel`,
-  after a confirm. Outside a turn `ctrl-c` quits (the `exit` action) beside
-  `q`, from the list and help screens only, and is unbound on the
-  transcript, so a cancel can't quit (decided 1).
+  after a confirm. On the list and help screens `ctrl-c` quits (the
+  `exit` action) beside `q`, and it's unbound on the transcript, so a
+  cancel can't quit (decided 1).
 - Replies are markdown and are rendered as markdown (glamour). The composer
   is multi-line. `enter` sends and `alt-enter` adds a newline (decided 1).
 - `n` from the list starts a conversation (empty `conversation_id`, the
@@ -956,9 +956,10 @@ filter, `enter` open, `esc` back) plus single-letter actions (`n` new, `a`
 attach, `w` watch, `y/n` answer, `x` cancel, `o` browser, `p` transcript,
 `?` help, `q` quit). On a conversation, `i` composes: it moves focus into
 the composer, where `enter` sends and `alt-enter` adds a newline.
-`ctrl-c` is `exit`, beside `q`, on the list and help screens only; on a
-conversation and in the composer it stays `cancel` (with `x`, after a
-confirm), and it's unbound on the transcript: one key can't be two
+`ctrl-c` is `exit`, beside `q`, on the list and help screens only;
+`cancel` is `x` or `ctrl-c` (after a confirm) on a conversation, and
+`ctrl-c` alone in the composer, where a printable key such as `x` types
+text instead; it's unbound on the transcript: one key can't be two
 actions on one screen, which the `[keys]` validation at the end of this
 paragraph already refuses. Every binding is an action name in one keymap, so
 `[keys]` can override any of them from the start, and `?` shows the
