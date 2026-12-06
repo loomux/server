@@ -57,7 +57,10 @@ func TestRetentionDeletesInBatches(t *testing.T) {
 	}
 
 	cutoff := now.Add(-37 * 24 * time.Hour)
-	later := now.Add(time.Second)
+	// Taken after the setup, so every confirmation above was resolved
+	// before it however long the setup took (LOOM-321: from now, the
+	// 1 s margin failed under the full -race suite).
+	later := time.Now().UTC().Add(time.Second)
 	for _, tc := range []struct {
 		table string
 		del   func(context.Context) (int, error)
