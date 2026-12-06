@@ -18,8 +18,8 @@ const masterKeySize = 32
 // KeyFromEnv reads and decodes a base64-encoded 32-byte AES-256 key from
 // the named environment variable. Loomux has no key-management story of
 // its own yet — this mirrors the ecosystem's existing convention of
-// injecting secrets via env at process start (this repo's own future
-// equivalent of decrypting an encrypted env file at start), keeping the key
+// injecting secrets via env at process start (a deployment may decrypt
+// an encrypted env file at start to supply it), keeping the key
 // itself out of anything the database touches.
 func KeyFromEnv(varName string) ([]byte, error) {
 	encoded := os.Getenv(varName)

@@ -8,7 +8,7 @@
 
 **Tech Stack:** GitHub Actions (reusable workflows, `docker/metadata-action`, `actions/attest-build-provenance`), POSIX sh + curl + jq (registry reads), Go 1.27 (host, stamp tool, script tests), Docker multi-stage builds.
 
-**Spec:** an internal image-versioning report (2026-10-10) (state, defects, PR plan) and `docs/design/target-providers.md` §1.2, §1.4, §1.6, §3, §11. User decisions D1–D8 are copied below.
+**Spec:** an internal image-versioning report of 2026-10-10 (state, defects, PR plan) and `docs/design/target-providers.md` §1.2, §1.4, §1.6, §3, §11. User decisions D1–D8 are copied below.
 
 ## Global Constraints
 
