@@ -155,7 +155,7 @@ targets show a "Uses the deployment's SSH config — Migrate" badge.
 
 Migrated targets need no change on the machines themselves (same key, same host key). Fresh per-target keys
 can then be rotated in at leisure. Once every target is managed and tested, **retiring the seeded secret** is
-a separate step that needs the user's OK: a handoff to command-center to drop `22-loomuxd-ssh` (the Tailscale
+a separate step that needs the user's OK: a handoff to the orchestration workspace to drop `22-loomuxd-ssh` (the Tailscale
 secret stays) and set `LOOMUX_SSH_PROXY`; the entrypoint's copy step stays harmless when the mount is absent.
 
 ## Threat model

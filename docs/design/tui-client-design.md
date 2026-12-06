@@ -1,7 +1,7 @@
 # Loomux — Terminal Client Design (LOOM-261)
 
 **Status:** draft for review, 2026-11-05; every open question decided by the user the same day (see "Decided") · **Ticket:** LOOM-261 (GitHub #488)
-**Blocks:** LOOM-235, the cutover of command-center into a Loomux-managed pod (LOOM-225)
+**Blocks:** LOOM-235, the cutover of the orchestration workspace into a Loomux-managed pod (LOOM-225)
 
 ## Overview
 
@@ -21,7 +21,7 @@ Two properties shape the whole design:
    offers and holds are all server state. Work started in the terminal can be
    picked up from the web or the app, and the other way round.
 
-The motivating case: today the user drives command-center through Claude
+The motivating case: today the user drives the orchestration workspace through Claude
 Code's TUI inside tmux on their own machine. After LOOM-235 that session
 runs in a pod Loomux made. This client keeps that way of working (attach,
 type, detach), adds the attention-first overview the web has, and keeps the
@@ -856,7 +856,7 @@ visibility, the MIT `LICENSE`, a ruleset protecting `main`, an immutable
 `v*` tag ruleset (no update or delete), and the organisation's
 allowed-actions policy (loomux, GitHub and verified-creator actions only).
 It gets a `CLAUDE.md`/`AGENTS.md` with this repo's cross-workspace rules
-and its own agent-mailbox name.
+and its own mailbox name.
 
 #### How it pins and tests against the server's API
 
@@ -1246,7 +1246,7 @@ original question numbers, which the text above cites as "decided N".
 
 ## Open questions for the user
 
-None open. New ones raised during the build go to command-center for the
+None open. New ones raised during the build go to the orchestration workspace for the
 user.
 
 ## Checks before building (facts, not preferences)

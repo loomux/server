@@ -13,7 +13,7 @@ without breaking the automated side.
 This formalizes and automates a pattern already used by hand today across
 this ecosystem: pasting kickoff prompts into fresh `claude` sessions across
 several dedicated tmux-backed workspaces (a homelab repo, a couple of infra repos,
-command-center itself), with results relayed back manually.
+the orchestration workspace itself), with results relayed back manually.
 Loomux is that loop, productized.
 
 ## Scope

@@ -1,4 +1,4 @@
-# A test copy of what the cluster would get for the Kubernetes plugin
+# A test copy of what the production cluster would get for the Kubernetes plugin
 # (docs/design/target-providers.md §10), for the kind cluster CI brings
 # up. Pod Security "restricted" is enforced, so a pod the plugin makes
 # must pass it here before it ever reaches a real cluster.

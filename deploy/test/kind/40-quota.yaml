@@ -1,5 +1,5 @@
 # A bound on what the namespace can hold (design §10 item 7), sized for
-# the kind cluster in CI; the cluster's numbers are its own.
+# the kind cluster in CI; the production cluster's numbers are its own.
 apiVersion: v1
 kind: ResourceQuota
 metadata:

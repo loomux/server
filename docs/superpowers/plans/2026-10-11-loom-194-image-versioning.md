@@ -8,7 +8,7 @@
 
 **Tech Stack:** GitHub Actions (reusable workflows, `docker/metadata-action`, `actions/attest-build-provenance`), POSIX sh + curl + jq (registry reads), Go 1.27 (host, stamp tool, script tests), Docker multi-stage builds.
 
-**Spec:** `~/git/command-center/reports/2026-10-10-loomux-image-versioning.md` (state, defects, PR plan) and `docs/design/target-providers.md` §1.2, §1.4, §1.6, §3, §11. User decisions D1–D8 are copied below.
+**Spec:** an internal image-versioning report (2026-10-10) (state, defects, PR plan) and `docs/design/target-providers.md` §1.2, §1.4, §1.6, §3, §11. User decisions D1–D8 are copied below.
 
 ## Global Constraints
 
@@ -19,7 +19,7 @@
 - D5 keep the bare `:<short>` server tag. D6 no `:X.Y` tags. D7 no Flux image automation. D8 never delete or prune tags/packages.
 - Root cause first: patch tags are created with `GITHUB_TOKEN`, so a `tags: v*` trigger never fires; publishing runs from the release run via `workflow_call`.
 - Actions: only loomux / GitHub / verified-creator actions; new steps pinned by commit with the version in a comment (as `plugins.yml` does). `docker/*`, `actions/*`, `aquasecurity/trivy-action` are allowed.
-- PR flow: branch per PR, stacked (PR N+1 branches from PR N); CI green → handoff `mailctl.py send --from loomux-versioning --to command-center --type handoff` → **no merges by this workspace**. No deploys, no cluster edits, no manual tags.
+- PR flow: branch per PR, stacked (PR N+1 branches from PR N); CI green → hand-off to the orchestration workspace → **no merges by this workspace**. No deploys, no cluster edits, no manual tags.
 - Order of PRs: 1 labels+attestation, 2 release run, 3 **host compatibility + adopt**, 4 **stamping**, 5 docs. PRs 3 and 4 are swapped relative to the brief because a deployed stamped image without adopt breaks every installed bundled plugin at startup (the handshake compares the row's manifest version with the binary's); the swap is stated in the handoffs.
 - Every PR with a user-visible change adds a `changes/<slug>.md` fragment (`deploy/changelog.sh check`).
 - Each plugin module is its own Go module (`replace ../..`): run `go test` in `plugins/kubernetes` and `plugins/docker` too when touching them.
@@ -115,7 +115,7 @@ LABEL org.opencontainers.image.title="loomux-agent" \
 
 ### Task 5: Verify, PR, handoff
 
-- [ ] Push branch; `gh pr create -B main` with the description; wait for CI (`gh pr checks --watch`); handoff to command-center (what changed, evidence: local label inspect output, CI run URL; note PR ordering swap of 3/4 and why).
+- [ ] Push branch; `gh pr create -B main` with the description; wait for CI (`gh pr checks --watch`); handoff to the orchestration workspace (what changed, evidence: local label inspect output, CI run URL; note PR ordering swap of 3/4 and why).
 
 ---
 

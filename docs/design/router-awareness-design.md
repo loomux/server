@@ -1,7 +1,7 @@
 # Router situational awareness (LOOM-88 + LOOM-87)
 
 **Status:** approved 2026-10-04 (substitution chosen; evals run against the deployed router-model key) · **Tickets:** LOOM-88 (GitHub #89), LOOM-87 (GitHub #88)
-**Source:** command-center `reports/2026-10-02-loomux-dispatch-failure-modes.md`, findings B1–B3, proposals #13/#14
+**Source:** an internal dispatch failure-modes report (2026-10-02), findings B1–B3, proposals #13/#14
 **User feedback after the LOOM-80 deploy:** "I can't say it's aware too much of what it's doing."
 
 ## What main already has

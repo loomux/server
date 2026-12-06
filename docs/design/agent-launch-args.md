@@ -4,7 +4,7 @@ Status: design note for PR "LOOM-307", 2026-11-20. Closes Loomux/server#545.
 
 ## Why
 
-command-center dispatches to workhost (a shared, work-only host) with a pinned model
+The orchestration workspace dispatches to workhost (a shared, work-only host) with a pinned model
 and effort: never Fable, never max effort there. Loomux can't pin either. Each
 agent type's launch is fixed in `agents/agents.go`: Claude Code gets its Stop
 hook, folder trust and the target's permission mode, Codex its notify hook,

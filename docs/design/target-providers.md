@@ -1,7 +1,7 @@
 # Target providers as plugins: dedicated agent machines on demand (LOOM-178)
 
 **Status:** revised draft for approval, 2026-10-08 (revision 2: a plugin system, per the user's feedback
-through command-center; revision 1 is in this file's history) · **Ticket:** LOOM-178,
+through the orchestration workspace; revision 1 is in this file's history) · **Ticket:** LOOM-178,
 the first step of epic LOOM-177 · **Sub-issues it must leave startable:** LOOM-179
 Kubernetes plugin (#146), LOOM-180 Docker plugin (#147)
 **Builds on:** LOOM-138 managed SSH keys, pins and the in-process agent (`docs/design/target-onboarding.md`,
@@ -55,7 +55,7 @@ with recommendations (§13, §14).
   (`services/base/loomux`, `loomux-prod`): one Deployment with a userspace Tailscale sidecar (SOCKS5 on
   `127.0.0.1:1055`), a Ceph RBD PVC for the database, `fsGroup: 10001`, seccomp `RuntimeDefault`, no
   ServiceAccount of its own. The cluster is Talos Linux, Kubernetes v1.33, Ceph RBD (`ceph-rbd-sc`), Flux.
-  The cluster is checking which CNI it runs and whether NetworkPolicy is enforced; command-center forwards
+  The cluster is checking which CNI it runs and whether NetworkPolicy is enforced; the orchestration workspace forwards
   the answer (it affects §4 and recommendation 12).
 - **The API v1 contract** is additions-only from 1.0 (`api/testdata/api-v1-contract.txt`); `GET
   /targets/{id}` and `POST /workspaces` are listed as addable later (freeze review, section E).
@@ -931,7 +931,7 @@ policy opened to the host refusing the machine: up to a minute plus the host's r
 notification would cut the second part, but the SDK can't send one yet.
 
 **Egress `trusted` (LOOM-226).** An opt-in third class for the machines an admin designates, such as a
-hub (command-center) that reaches the LAN's VIP and hosts and the tailnet. It is never the default and takes
+hub (the orchestration workspace) that reaches the LAN's VIP and hosts and the tailnet. It is never the default and takes
 three locks, each an admin's: the cluster's own NetworkPolicy (e) of §10 item 6 (the plugin makes no
 NetworkPolicy, its Role can't), the plugin's setting `trusted_machines` (target names, comma-separated; in a GitOps deployment kept in `LOOMUX_PLUGINS_SEED`, which restores it at every start; empty by
 default) and `egress: trusted` asked for at create. `targets.describe` offers `trusted` only while
@@ -968,7 +968,7 @@ Not enforced:
 requests the same (QoS Guaranteed), unless it gives `cpu_request` and/or `memory_request`, at most the limits:
 then the pod is Burstable, placed by what it requests and allowed up to its limits. This is for a cluster
 whose nodes' memory is mostly requested already (the cluster on 2026-10-23: 80-88 % on every node, 0.8 to 2.0 GiB
-free), where a 4 GiB Guaranteed machine fits no node: the command-center hub is
+free), where a 4 GiB Guaranteed machine fits no node: the orchestration hub is
 `{"cc": {"cpu": "2", "memory": "4Gi", "disk": "40Gi", "memory_request": "1536Mi"}}`. The tradeoff, which
 the size's owner accepts: the scheduler counts only the request, so the node can be overcommitted; under node
 memory pressure the kubelet evicts pods using more than their request first (a Burstable machine above its
@@ -1095,7 +1095,7 @@ at all, there is no `egress: none` either: the plugin offers no egress choice), 
 limits (so `max_environments` matters more), no PSA (the plugin asserts its own flags instead, and a test pins
 them), and the docker host's own security is the user's.
 
-## 10. What the cluster would need (handoff to command-center; nothing edited here)
+## 10. What the cluster would need (handoff to the orchestration workspace; nothing edited here)
 
 For the TEST instance (`services/base/loomux`), mirrored later for `loomux-prod` with its own namespace. The
 recommended form is the **sidecar**: loomuxd's container never holds a Kubernetes credential.
@@ -1169,7 +1169,7 @@ recommended form is the **sidecar**: loomuxd's container never holds a Kubernete
 | **4. Kubernetes plugin** (LOOM-179) | `plugins/kubernetes` module, client-go, objects, pod spec, the enforcement check, `--listen` form; a `kind`-based CI job; the §10 handoff | PR 1, 2, 3 |
 | **5. Docker plugin** (LOOM-180) | `plugins/docker` module: ssh dial-stdio and socket transports, objects, archive upload, host-key scan-and-pin; CI against the runner's docker | PR 1, 2, 3 |
 | **6. Web** (loomux/web) | Plugins page, the Machines page with its two Add flows, created-machine cards, warnings, attach commands, update badge | PR 1, 2 (fake plugin for dev) |
-| **7. Deploy** | Cluster changes landed by command-center (sidecar, policy engine); TEST installs the plugin from the UI, creates its first machine, a dispatch round-trip; then the user decides about prod | PR 4, §10 |
+| **7. Deploy** | Cluster changes landed by the orchestration workspace (sidecar, policy engine); TEST installs the plugin from the UI, creates its first machine, a dispatch round-trip; then the user decides about prod | PR 4, §10 |
 | later | `provision_target` routing action; per-workspace machines; a sandboxed runtime class; registry fetch at install; VM/VPS plugins (Proxmox, libvirt, a cloud provider) against the same protocol | use |
 
 PR 1 ships with no capability but `plugin.*` and changes nothing for a deployment that installs no plugin;
@@ -1295,4 +1295,4 @@ target with one `/data` volume (7); a separate PSA-restricted namespace and bare
 `require_network_policy` and kube-network-policies on the cluster (12); the Docker plugin's own SSH key over
 dial-stdio (13); no sandbox runtime, no router-made machines (14, 15); cascading delete (16); no PVC backups
 (17); client-go in the plugin (18); plugin configuration in the database (19). Anything decided differently is
-changed here before PR 1 starts, and the change is sent back to command-center as a handoff.
+changed here before PR 1 starts, and the change is sent back to the orchestration workspace as a handoff.

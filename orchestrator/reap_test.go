@@ -496,7 +496,7 @@ func TestReaper_KeepIdleSessionsTarget(t *testing.T) {
 	if err := store.CreateTarget(ctx, hub); err != nil {
 		t.Fatalf("CreateTarget: %v", err)
 	}
-	hubWS := &registry.Workspace{ID: "hub-ws", Name: "command-center", Path: "/data/work/command-center", TargetID: hub.ID, Status: registry.WorkspaceStatusIdle}
+	hubWS := &registry.Workspace{ID: "hub-ws", Name: "orchestrator", Path: "/data/work/orchestrator", TargetID: hub.ID, Status: registry.WorkspaceStatusIdle}
 	if err := store.CreateWorkspace(ctx, hubWS); err != nil {
 		t.Fatalf("CreateWorkspace: %v", err)
 	}
