@@ -16,8 +16,8 @@ import (
 func TestDispatch_NoTargets_TargetActionAnswersRegisterTarget(t *testing.T) {
 	for _, dec := range []router.Decision{
 		{Action: router.ActionProvisionWorkspace, AgentType: "claude-code",
-			NewWorkspace: router.ProvisionSpec{Name: "x", TargetID: "sc1", Kind: router.ProvisionEmpty}},
-		{Action: router.ActionRunCommand, TargetID: "sc1", Command: "uptime"},
+			NewWorkspace: router.ProvisionSpec{Name: "x", TargetID: "workhost", Kind: router.ProvisionEmpty}},
+		{Action: router.ActionRunCommand, TargetID: "workhost", Command: "uptime"},
 	} {
 		store, exec, r, model := setup(t)
 		model.DecideFunc = func(ctx context.Context, message string, workspaces []router.WorkspaceSnapshot) (router.Decision, error) {

@@ -14,7 +14,7 @@ import (
 // LOOM-316: the router's sign-in errors reach the API as the errors it
 // maps to statuses; anything else passes through unchanged.
 func TestSignInErrorForAPI(t *testing.T) {
-	unavailable := &router.AgentUnavailableError{AgentType: "codex", TargetID: "t1", TargetName: "jet01"}
+	unavailable := &router.AgentUnavailableError{AgentType: "codex", TargetID: "t1", TargetName: "host-a"}
 	cases := []struct {
 		in   error
 		want error

@@ -4,12 +4,12 @@ Status: design note for PR "LOOM-307", 2026-11-20. Closes Loomux/server#545.
 
 ## Why
 
-command-center dispatches to sc1 (a shared, work-only host) with a pinned model
+command-center dispatches to workhost (a shared, work-only host) with a pinned model
 and effort: never Fable, never max effort there. Loomux can't pin either. Each
 agent type's launch is fixed in `agents/agents.go`: Claude Code gets its Stop
 hook, folder trust and the target's permission mode, Codex its notify hook,
 trust and permission flags, and neither gets a model or an effort. A Loomux
-dispatch to sc1 would run on the account's defaults, so sc1 stays on the
+dispatch to workhost would run on the account's defaults, so workhost stays on the
 laptop's tmux path until this exists (decision D3, 2026-11-19; readiness gap
 G15).
 
@@ -28,13 +28,13 @@ G15).
 ## Per target, not per profile
 
 The setting is **per target, keyed by agent type**. A profile is per
-deployment: one Loomux instance drives sc1 and personal hosts at once, and
+deployment: one Loomux instance drives workhost and personal hosts at once, and
 the pin is a property of the host (its owner's rules), exactly like
 `PermissionMode`, which is per target for the same reason. A per-target
 setting is stored in the registry, changed through the target API without a
 restart, and reaches provider-made targets the same way as registered ones. A
 per-deployment default (an `LOOMUX_AGENT_PROFILES` `model`/`effort`) could be
-added later on top; it isn't needed for sc1.
+added later on top; it isn't needed for workhost.
 
 ## Shape
 
@@ -137,7 +137,7 @@ merges second must carry the higher number.)
 
 ## Deny-list (considered, not built)
 
-An optional per-target deny-list (sc1: no Fable, no max effort) would refuse a
+An optional per-target deny-list (workhost: no Fable, no max effort) would refuse a
 pin that names a denied model or effort. **Recommendation: no, not now.** The
 pin and a deny-list would be set by the same admin through the same API, so
 the list adds no separation of duty; nothing else in Loomux picks a model (the

@@ -74,12 +74,12 @@ func TestPolicy_RefusesForbiddenDecisions(t *testing.T) {
 			h.setPolicy(t, tc.policy)
 			h.decide(tc.decide(h, ws))
 
-			reply, err := h.r.Dispatch(context.Background(), "conv-1", "run `uptime` on jet01")
+			reply, err := h.r.Dispatch(context.Background(), "conv-1", "run `uptime` on host-a")
 			if err != nil {
 				t.Fatalf("Dispatch: %v", err)
 			}
-			if !strings.Contains(reply, "jet01") || !strings.Contains(reply, tc.want) {
-				t.Errorf("reply = %q, want a refusal naming jet01 and %q", reply, tc.want)
+			if !strings.Contains(reply, "host-a") || !strings.Contains(reply, tc.want) {
+				t.Errorf("reply = %q, want a refusal naming host-a and %q", reply, tc.want)
 			}
 			h.noSideEffects(t)
 			if ws := h.workspaces(t); len(ws) != 1 {
@@ -102,7 +102,7 @@ func TestPolicy_RequireConfirmation_ProvisionRunsOnYes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Dispatch: %v", err)
 	}
-	if !strings.Contains(reply, "jet01") || !strings.Contains(reply, "hostname-uptime") || !strings.Contains(reply, `"yes"`) {
+	if !strings.Contains(reply, "host-a") || !strings.Contains(reply, "hostname-uptime") || !strings.Contains(reply, `"yes"`) {
 		t.Errorf("reply = %q, want the plan and a request for yes", reply)
 	}
 	h.noSideEffects(t)
@@ -244,7 +244,7 @@ func TestPolicy_OffersRecheckedOnYes(t *testing.T) {
 	t.Run("install, provisioning since forbidden", func(t *testing.T) {
 		h := newAvailabilityHarness(t)
 		h.decide(h.provisionDecision("codex"))
-		offered(t, h, "run hostname on jet01 with codex")
+		offered(t, h, "run hostname on host-a with codex")
 		h.setPolicy(t, registry.TargetPolicy{NoProvision: true})
 		confirmRefused(t, h, "new workspaces")
 	})
@@ -269,8 +269,8 @@ func TestPolicy_OffersRecheckedOnYes(t *testing.T) {
 	t.Run("command, shell since forbidden", func(t *testing.T) {
 		h := newCommandHarness(t)
 		h.decideCommand("hostname && uptime")
-		h.outputs["hostname && uptime"] = "jet01"
-		offered(t, h.availabilityHarness, "how long has jet01 been up?")
+		h.outputs["hostname && uptime"] = "host-a"
+		offered(t, h.availabilityHarness, "how long has host-a been up?")
 		h.setPolicy(t, registry.TargetPolicy{NoShell: true})
 		confirmRefused(t, h.availabilityHarness, "shell commands")
 		if n := len(h.commandTasks(t)); n != 0 {

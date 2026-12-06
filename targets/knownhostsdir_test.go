@@ -9,7 +9,7 @@ import (
 	"github.com/Loomux/server/targets"
 )
 
-const pinLine = "pinned.invalid ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl"
+const pinLine = "pinned.invalid ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIArlU4rW+gZlxqktY2omeGHYgpNEedW5vhIQX2fVI9W1"
 
 // LOOM-197: where a pinned target's known_hosts file goes is the
 // caller's (each app instance's data dir), not a process-wide setting

@@ -36,7 +36,7 @@ func testKey(t *testing.T) (pemText, publicLine string) {
 func baseConfig(t *testing.T, extra map[string]any) map[string]any {
 	t.Helper()
 	key, _ := testKey(t)
-	cfg := map[string]any{"engine": "ssh://docker@jet01.example:2222", "ssh_private_key": key, "bind_address": "192.0.2.5", "agent_image": "ghcr.io/loomux/agent:test"}
+	cfg := map[string]any{"engine": "ssh://docker@host-a.example:2222", "ssh_private_key": key, "bind_address": "192.0.2.5", "agent_image": "ghcr.io/loomux/agent:test"}
 	for k, v := range extra {
 		if v == nil {
 			delete(cfg, k)
@@ -64,7 +64,7 @@ func TestParseConfigDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Engine.Kind != engineSSH || c.Engine.User != "docker" || c.Engine.Host != "jet01.example" || c.Engine.Port != 2222 {
+	if c.Engine.Kind != engineSSH || c.Engine.User != "docker" || c.Engine.Host != "host-a.example" || c.Engine.Port != 2222 {
 		t.Errorf("engine = %+v", c.Engine)
 	}
 	if c.signer == nil {
@@ -110,7 +110,7 @@ func TestParseConfigSSHDefaultPortAndUnixEngine(t *testing.T) {
 
 func TestParseConfigHostKeyForms(t *testing.T) {
 	_, pub := testKey(t)
-	for _, line := range []string{pub, "[jet01.example]:2222 " + pub, "jet01.example " + pub + " a comment"} {
+	for _, line := range []string{pub, "[host-a.example]:2222 " + pub, "host-a.example " + pub + " a comment"} {
 		c, err := parseConfig(baseConfig(t, map[string]any{"ssh_host_key": line}))
 		if err != nil {
 			t.Errorf("%q: %v", line, err)
@@ -159,7 +159,7 @@ func TestParseConfigRejects(t *testing.T) {
 		"host key garbage":        {"ssh_host_key": "ssh-ed25519 not-base64"},
 		"host key pub as private": {"ssh_private_key": pub},
 		"bind missing":            {"bind_address": ""},
-		"bind hostname":           {"bind_address": "jet01.example"},
+		"bind hostname":           {"bind_address": "host-a.example"},
 		"bind unspecified v4":     {"bind_address": "0.0.0.0"},
 		"bind unspecified v6":     {"bind_address": "::"},
 		"bind with port":          {"bind_address": "192.0.2.5:22"},
@@ -177,7 +177,7 @@ func TestParseConfigRejects(t *testing.T) {
 	}
 	for name, extra := range cases {
 		t.Run(name, func(t *testing.T) {
-			cfg := map[string]any{"engine": "ssh://docker@jet01.example", "ssh_private_key": key, "bind_address": "192.0.2.5", "agent_image": "ghcr.io/loomux/agent:test", "ssh_proxy": "default", "timezone": "UTC", "max_environments": float64(5)}
+			cfg := map[string]any{"engine": "ssh://docker@host-a.example", "ssh_private_key": key, "bind_address": "192.0.2.5", "agent_image": "ghcr.io/loomux/agent:test", "ssh_proxy": "default", "timezone": "UTC", "max_environments": float64(5)}
 			for k, v := range extra {
 				if v == nil {
 					delete(cfg, k)

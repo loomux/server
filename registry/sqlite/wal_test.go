@@ -72,7 +72,7 @@ func TestOpen_ConvertsRollbackJournalDatabase(t *testing.T) {
 	if err := store.db.QueryRowContext(ctx, `PRAGMA journal_mode`).Scan(&mode); err != nil || mode != "wal" {
 		t.Errorf("journal_mode = %q, %v; want wal", mode, err)
 	}
-	if _, err := store.GetTarget(ctx, "t-jet"); err != nil {
+	if _, err := store.GetTarget(ctx, "t-host-a"); err != nil {
 		t.Errorf("a seeded target after the switch: %v", err)
 	}
 	if err := store.Close(); err != nil {

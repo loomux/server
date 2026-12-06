@@ -243,7 +243,7 @@ func testWorkspaceCRUD(t *testing.T, s registry.Store) {
 	ws := &registry.Workspace{
 		ID:       "workspace-1",
 		Name:     "loomux-server",
-		Path:     "/home/orski/git/loomux-server",
+		Path:     "/home/dev/git/loomux-server",
 		TargetID: target.ID,
 		Status:   registry.WorkspaceStatusIdle,
 	}
@@ -671,11 +671,11 @@ func testMessageOrigin(t *testing.T, s registry.Store) {
 		t.Fatalf("origins = %+v, want work, none, unknown", list)
 	}
 	if err := s.CreateMessage(ctx, &registry.Message{ID: "msg-origin-target", ConversationID: "conv-origin-target",
-		Origin: registry.TargetPurposeWork, OriginTargetID: "t-sc1", Role: registry.MessageRoleUser, Content: "hi"}); err != nil {
+		Origin: registry.TargetPurposeWork, OriginTargetID: "t-workhost", Role: registry.MessageRoleUser, Content: "hi"}); err != nil {
 		t.Fatalf("CreateMessage: %v", err)
 	}
-	if got, _ := s.ListMessagesByConversation(ctx, "conv-origin-target"); len(got) != 1 || got[0].OriginTargetID != "t-sc1" {
-		t.Fatalf("origin target = %+v, want t-sc1", got)
+	if got, _ := s.ListMessagesByConversation(ctx, "conv-origin-target"); len(got) != 1 || got[0].OriginTargetID != "t-workhost" {
+		t.Fatalf("origin target = %+v, want t-workhost", got)
 	}
 }
 
@@ -1994,7 +1994,7 @@ func testConfirmations(t *testing.T, s registry.Store) {
 	exp := time.Now().Add(15 * time.Minute).UTC()
 	for _, c := range []*registry.Confirmation{
 		{ID: "c1", ConversationID: "conv", DispatchID: "", Kind: registry.ConfirmationRunCommand,
-			TargetID: "t1", TargetName: "jet01", Command: "df -h", ExpiresAt: exp},
+			TargetID: "t1", TargetName: "host-a", Command: "df -h", ExpiresAt: exp},
 		{ID: "c2", ConversationID: "conv", Kind: registry.ConfirmationCloneRemote, AgentType: "claude-code",
 			Workspace: "server", GitRemote: "https://example.com/r.git", ExpiresAt: exp},
 		{ID: "c3", ConversationID: "other", Kind: registry.ConfirmationPolicy, ExpiresAt: exp},
@@ -2020,7 +2020,7 @@ func testConfirmations(t *testing.T, s registry.Store) {
 		t.Fatalf("ListConfirmationsByConversation: %v", err)
 	}
 	if len(list) != 2 || list[0].ID != "c1" || list[0].Status != registry.ConfirmationApproved || list[0].ResolvedAt == nil ||
-		list[0].Command != "df -h" || list[0].TargetName != "jet01" ||
+		list[0].Command != "df -h" || list[0].TargetName != "host-a" ||
 		list[1].Status != registry.ConfirmationExpired || list[1].GitRemote != "https://example.com/r.git" || list[1].Workspace != "server" {
 		t.Errorf("confirmations = %+v %+v", list[0], list[1])
 	}
@@ -2111,7 +2111,7 @@ func testTargetSSH(t *testing.T, s registry.Store) {
 	if err := s.CreateTarget(ctx, tgt); err != nil {
 		t.Fatalf("CreateTarget: %v", err)
 	}
-	line := "box ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl"
+	line := "box ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIArlU4rW+gZlxqktY2omeGHYgpNEedW5vhIQX2fVI9W1"
 	if err := s.SetTargetHostKeys(ctx, "t1", line); err != nil {
 		t.Fatalf("SetTargetHostKeys: %v", err)
 	}
@@ -2156,7 +2156,7 @@ func newTestSSHKey(id, name string) *registry.SSHKey {
 
 func testSSHKeyCRUD(t *testing.T, s registry.Store) {
 	ctx := context.Background()
-	k := newTestSSHKey("key-1", "wyzer")
+	k := newTestSSHKey("key-1", "host-b")
 	if err := s.CreateSSHKey(ctx, k); err != nil {
 		t.Fatalf("CreateSSHKey: %v", err)
 	}
@@ -2167,13 +2167,13 @@ func testSSHKeyCRUD(t *testing.T, s registry.Store) {
 	if err != nil {
 		t.Fatalf("GetSSHKey: %v", err)
 	}
-	want := newTestSSHKey("key-1", "wyzer")
+	want := newTestSSHKey("key-1", "host-b")
 	if got.Name != want.Name || got.Type != want.Type || got.PublicKey != want.PublicKey ||
 		got.Fingerprint != want.Fingerprint || got.Origin != want.Origin || string(got.PrivateKey) != string(want.PrivateKey) {
 		t.Errorf("GetSSHKey = %+v, want %+v", got, want)
 	}
 
-	if err := s.CreateSSHKey(ctx, newTestSSHKey("key-2", "wyzer")); !errors.Is(err, registry.ErrConflict) {
+	if err := s.CreateSSHKey(ctx, newTestSSHKey("key-2", "host-b")); !errors.Is(err, registry.ErrConflict) {
 		t.Errorf("duplicate name: %v, want ErrConflict", err)
 	}
 	if err := s.CreateSSHKey(ctx, newTestSSHKey("key-0", "alpha")); err != nil {
@@ -2183,8 +2183,8 @@ func testSSHKeyCRUD(t *testing.T, s registry.Store) {
 	if err != nil {
 		t.Fatalf("ListSSHKeys: %v", err)
 	}
-	if len(list) != 2 || list[0].Name != "alpha" || list[1].Name != "wyzer" {
-		t.Fatalf("ListSSHKeys = %+v, want alpha then wyzer", list)
+	if len(list) != 2 || list[0].Name != "alpha" || list[1].Name != "host-b" {
+		t.Fatalf("ListSSHKeys = %+v, want alpha then host-b", list)
 	}
 	for _, k := range list {
 		if len(k.PrivateKey) != 0 {
@@ -2210,14 +2210,14 @@ func testSSHKeyCRUD(t *testing.T, s registry.Store) {
 // while a target uses it.
 func testSSHKeyInUse(t *testing.T, s registry.Store) {
 	ctx := context.Background()
-	if err := s.CreateSSHKey(ctx, newTestSSHKey("key-1", "wyzer")); err != nil {
+	if err := s.CreateSSHKey(ctx, newTestSSHKey("key-1", "host-b")); err != nil {
 		t.Fatalf("CreateSSHKey: %v", err)
 	}
 	dangling := &registry.Target{ID: "t-0", Name: "dangling", Kind: registry.TargetKindRemote, Host: "h", User: "u", SSHKeyRef: "missing"}
 	if err := s.CreateTarget(ctx, dangling); !errors.Is(err, registry.ErrConflict) {
 		t.Errorf("CreateTarget naming a missing key: %v, want ErrConflict", err)
 	}
-	target := &registry.Target{ID: "t-1", Name: "wyzer", Kind: registry.TargetKindRemote, Host: "h", User: "u", SSHKeyRef: "key-1"}
+	target := &registry.Target{ID: "t-1", Name: "host-b", Kind: registry.TargetKindRemote, Host: "h", User: "u", SSHKeyRef: "key-1"}
 	if err := s.CreateTarget(ctx, target); err != nil {
 		t.Fatalf("CreateTarget: %v", err)
 	}

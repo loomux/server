@@ -16,19 +16,19 @@ import (
 )
 
 func TestGenerateSSHKey(t *testing.T) {
-	k, err := targets.GenerateSSHKey("key-1", "wyzer")
+	k, err := targets.GenerateSSHKey("key-1", "host-b")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if k.ID != "key-1" || k.Name != "wyzer" || k.Type != "ssh-ed25519" || k.Origin != registry.SSHKeyOriginGenerated {
+	if k.ID != "key-1" || k.Name != "host-b" || k.Type != "ssh-ed25519" || k.Origin != registry.SSHKeyOriginGenerated {
 		t.Fatalf("key = %+v", k)
 	}
 	pub, comment, _, rest, err := ssh.ParseAuthorizedKey([]byte(k.PublicKey))
 	if err != nil || len(rest) != 0 {
 		t.Fatalf("public key %q: %v", k.PublicKey, err)
 	}
-	if comment != "loomux-wyzer" || strings.Contains(k.PublicKey, "\n") {
-		t.Errorf("public key line = %q, want one line with comment loomux-wyzer", k.PublicKey)
+	if comment != "loomux-host-b" || strings.Contains(k.PublicKey, "\n") {
+		t.Errorf("public key line = %q, want one line with comment loomux-host-b", k.PublicKey)
 	}
 	if k.Fingerprint != ssh.FingerprintSHA256(pub) {
 		t.Errorf("fingerprint = %q, want %q", k.Fingerprint, ssh.FingerprintSHA256(pub))
@@ -40,7 +40,7 @@ func TestGenerateSSHKey(t *testing.T) {
 	if !bytes.Equal(signer.PublicKey().Marshal(), pub.Marshal()) {
 		t.Error("private and public key don't match")
 	}
-	other, _ := targets.GenerateSSHKey("key-2", "wyzer")
+	other, _ := targets.GenerateSSHKey("key-2", "host-b")
 	if other.Fingerprint == k.Fingerprint {
 		t.Error("two generated keys are the same")
 	}
@@ -69,7 +69,7 @@ func shortTempDir(t *testing.T) string {
 // can't be added to, emptied or locked, from a directory only loomuxd's
 // user can enter.
 func TestAgentPool_ServesOneKeyReadOnly(t *testing.T) {
-	k, err := targets.GenerateSSHKey("key-1", "wyzer")
+	k, err := targets.GenerateSSHKey("key-1", "host-b")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,7 +121,7 @@ func TestAgentPool_ServesOneKeyReadOnly(t *testing.T) {
 }
 
 func TestAgentPool_DropStopsServing(t *testing.T) {
-	k, _ := targets.GenerateSSHKey("key-1", "wyzer")
+	k, _ := targets.GenerateSSHKey("key-1", "host-b")
 	pool := targets.NewAgentPool(filepath.Join(shortTempDir(t), "agents"))
 	defer pool.Close()
 	sock, err := pool.Socket(k)
@@ -151,7 +151,7 @@ func TestAgentPool_NeedsThePrivateKey(t *testing.T) {
 // Review of #280: a Drop racing a Socket for the same key must never
 // leave the pool handing out a socket that's gone.
 func TestAgentPool_DropAndSocketRace(t *testing.T) {
-	k, _ := targets.GenerateSSHKey("key-1", "wyzer")
+	k, _ := targets.GenerateSSHKey("key-1", "host-b")
 	pool := targets.NewAgentPool(filepath.Join(shortTempDir(t), "agents"))
 	defer pool.Close()
 	done := make(chan struct{})
@@ -179,7 +179,7 @@ func TestAgentPool_DropAndSocketRace(t *testing.T) {
 }
 
 func TestAgentPool_SocketIsPrivate(t *testing.T) {
-	k, _ := targets.GenerateSSHKey("key-1", "wyzer")
+	k, _ := targets.GenerateSSHKey("key-1", "host-b")
 	pool := targets.NewAgentPool(filepath.Join(shortTempDir(t), "agents"))
 	defer pool.Close()
 	sock, err := pool.Socket(k)
@@ -204,7 +204,7 @@ func TestAgentPool_RefusesASymlinkedDir(t *testing.T) {
 	if err := os.Symlink(elsewhere, link); err != nil {
 		t.Fatal(err)
 	}
-	k, _ := targets.GenerateSSHKey("key-1", "wyzer")
+	k, _ := targets.GenerateSSHKey("key-1", "host-b")
 	pool := targets.NewAgentPool(link)
 	defer pool.Close()
 	if _, err := pool.Socket(k); err == nil {
@@ -226,7 +226,7 @@ func TestAgentPool_RefusesASymlinkedDir(t *testing.T) {
 }
 
 func TestAgentPool_SocketPathTooLong(t *testing.T) {
-	k, _ := targets.GenerateSSHKey("key-1", "wyzer")
+	k, _ := targets.GenerateSSHKey("key-1", "host-b")
 	pool := targets.NewAgentPool(filepath.Join(shortTempDir(t), strings.Repeat("d", 120)))
 	defer pool.Close()
 	if _, err := pool.Socket(k); err == nil || !strings.Contains(err.Error(), "too long") {

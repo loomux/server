@@ -123,7 +123,7 @@ of `ghcr.io/loomux/server`, `ghcr.io/loomux/plugin-kubernetes` and
 |---|---|---|---|---|
 | `X.Y.Z` | never | every release | every release | releases where `deploy/agent/**` changed |
 | `sha-<short>` | never | every published build | every published build | every agent build |
-| `<short>` (bare) | never | **legacy**, kept until theWyseKube and `loomux-deploy-test-instance` pin `X.Y.Z@digest`; then dropped | — | — |
+| `<short>` (bare) | never | **legacy**, kept until the cluster manifests and `loomux-deploy-test-instance` pin `X.Y.Z@digest`; then dropped | — | — |
 | `main` | yes, follows `main` | yes | yes | yes |
 | `X.Y` | — | not published (decided against for now) | — | — |
 | `latest` | — | not before 1.0.0 (a MINOR is GitHub's "latest" release from 0.4.0 on, but the image tag waits) | — | — |

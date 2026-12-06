@@ -1,6 +1,6 @@
 # Async dispatch jobs (LOOM-80)
 
-**Status:** approved 2026-10-04 (with the rollout change below) · **Ticket:** LOOM-80 (Vikunja Loomux #1199), epic LOOM-73 Phase 1
+**Status:** approved 2026-10-04 (with the rollout change below) · **Ticket:** LOOM-80, epic LOOM-73 Phase 1
 **Source:** command-center `reports/2026-10-02-loomux-dispatch-failure-modes.md`, finding A1, proposal "Async dispatch jobs"
 
 ## Problem

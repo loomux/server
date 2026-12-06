@@ -19,7 +19,7 @@
 - D5 keep the bare `:<short>` server tag. D6 no `:X.Y` tags. D7 no Flux image automation. D8 never delete or prune tags/packages.
 - Root cause first: patch tags are created with `GITHUB_TOKEN`, so a `tags: v*` trigger never fires; publishing runs from the release run via `workflow_call`.
 - Actions: only loomux / GitHub / verified-creator actions; new steps pinned by commit with the version in a comment (as `plugins.yml` does). `docker/*`, `actions/*`, `aquasecurity/trivy-action` are allowed.
-- PR flow: branch per PR, stacked (PR N+1 branches from PR N); CI green → handoff `mailctl.py send --from loomux-versioning --to command-center --type handoff` → **no merges by this workspace**. No deploys, no theWyseKube edits, no manual tags.
+- PR flow: branch per PR, stacked (PR N+1 branches from PR N); CI green → handoff `mailctl.py send --from loomux-versioning --to command-center --type handoff` → **no merges by this workspace**. No deploys, no cluster edits, no manual tags.
 - Order of PRs: 1 labels+attestation, 2 release run, 3 **host compatibility + adopt**, 4 **stamping**, 5 docs. PRs 3 and 4 are swapped relative to the brief because a deployed stamped image without adopt breaks every installed bundled plugin at startup (the handshake compares the row's manifest version with the binary's); the swap is stated in the handoffs.
 - Every PR with a user-visible change adds a `changes/<slug>.md` fragment (`deploy/changelog.sh check`).
 - Each plugin module is its own Go module (`replace ../..`): run `go test` in `plugins/kubernetes` and `plugins/docker` too when touching them.

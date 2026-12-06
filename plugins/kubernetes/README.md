@@ -39,7 +39,7 @@ limits" for the eviction tradeoff and the quota), `max_environments`,
 The Role it runs under grants exactly design §8's verbs (pods c/g/l/w/d,
 pods/log get, PVCs c/g/l/d, secrets c/g/l/u/d, events list, services
 get, networkpolicies list); a unit test checks every verb the plugin
-uses is among them. theWyseKube's manifests grant all but
+uses is among them. The cluster's manifests grant all but
 networkpolicies list, which the deny-all check needs (LOOM-201): until
 its Role has it, the check reports `network_policy_check_failed` and
 `egress: none` isn't offered. An ephemeral machine's

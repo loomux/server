@@ -26,7 +26,7 @@ func TestUsageLimitAtEnd(t *testing.T) {
 	}{
 		{"no reply, limit on screen", limitScreen, "", true},
 		{"no reply, no limit", "❯ hi\n\n● done\n", "", false},
-		{"the reply is the CLI's limit message", "", "Claude usage limit reached. Your limit will reset at 5pm (Europe/Istanbul).", true},
+		{"the reply is the CLI's limit message", "", "Claude usage limit reached. Your limit will reset at 5pm (Europe/Berlin).", true},
 		{"the reply is the old epoch form", "", "Claude AI usage limit reached|1760000000", true},
 		{"a one-line answer that starts with a limit phrase", "", "5-hour limit reached ∙ resets 5pm", false},
 		{"a reply quoting it among other text", "", "The provider said:\n5-hour limit reached ∙ resets 5pm\nso wait.", false},

@@ -16,7 +16,7 @@
 # on exit (--keep leaves it, still private).
 #
 #   deploy/restore-drill.sh --image ghcr.io/loomux/server:<sha> \
-#       [--context admin@theWyseKube] [--namespace loomux] [--port 18080] [--keep]
+#       [--context admin@cluster] [--namespace loomux] [--port 18080] [--keep]
 set -euo pipefail
 
 image="" context="" namespace="loomux" port=18080 keep=false

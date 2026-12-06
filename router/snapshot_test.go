@@ -49,7 +49,7 @@ func TestDispatch_WorkspaceSnapshotEnriched(t *testing.T) {
 		t.Fatalf("offered workspaces = %v, want ws-new,ws-old,ws-never (recent first, no failed/archived)", ids)
 	}
 	got := offered[0]
-	if got.Status != "active" || got.TargetName != "jet01" || got.Summary != "added the rate limiter" ||
+	if got.Status != "active" || got.TargetName != "host-a" || got.Summary != "added the rate limiter" ||
 		got.LastUsed == nil || !got.LastUsed.Equal(newer) {
 		t.Errorf("ws-new snapshot = %+v", got)
 	}
@@ -101,7 +101,7 @@ func TestDispatch_UnavailableAgentNotNamed_Substituted(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Dispatch: %v", err)
 	}
-	if !strings.HasPrefix(reply, "Using claude-code: codex isn't installed on jet01.") || !strings.Contains(reply, "relayed") {
+	if !strings.HasPrefix(reply, "Using claude-code: codex isn't installed on host-a.") || !strings.Contains(reply, "relayed") {
 		t.Errorf("reply = %q, want the substitution note then the agent's reply", reply)
 	}
 	ws := h.workspaces(t)
@@ -165,7 +165,7 @@ func TestDispatch_UnavailableAgentNotNamed_UseWorkspaceSubstituted(t *testing.T)
 	// user's own words.
 	s := h.exec.sessionFor(tasks[0].TmuxSession)
 	sent := s.command + strings.Join(s.keys, "\n")
-	note := "[Loomux note: this request was routed to codex, which isn't installed on jet01, so you (claude-code) are handling it instead.]"
+	note := "[Loomux note: this request was routed to codex, which isn't installed on host-a, so you (claude-code) are handling it instead.]"
 	if !strings.Contains(sent, note) || !strings.Contains(sent, "fix the bug") {
 		t.Errorf("the agent got %q, want the note and the message", sent)
 	}

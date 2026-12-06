@@ -1,6 +1,6 @@
 # Target onboarding without an SSH config (LOOM-138)
 
-**Status:** approved 2026-10-08 with all five recommendations below · **Ticket:** LOOM-138 (Vikunja Loomux #105 / id 1433)
+**Status:** approved 2026-10-08 with all five recommendations below · **Ticket:** LOOM-138
 **Builds on:** LOOM-114 (host-key scan/pin/test, migration `00021_target_ssh`), the credential vault's
 AES-256-GCM encryption (`registry/sqlite/crypto.go`, `LOOMUX_MASTER_KEY`).
 
@@ -102,7 +102,7 @@ New fields on target responses:
 ```jsonc
 "ssh_mode": "managed" | "config",
 "ssh_key": { "id": "…", "name": "…", "type": "ssh-ed25519", "fingerprint": "SHA256:…",
-             "public_key": "ssh-ed25519 AAAA… loomux-test-wyzer" } | null,
+             "public_key": "ssh-ed25519 AAAA… loomux-test-host-b" } | null,
 "ssh_proxy": "default" | "none",
 "ready": false, "next_step": "pin_host_key" | "authorize_key" | null   // onboarding progress
 ```

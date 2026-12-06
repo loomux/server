@@ -142,7 +142,7 @@ credential-specific in its mechanism) containing:
 ## Injecting the completion hook at launch (LOOM-75)
 
 The env var alone did nothing: no target had a hook that reads it
-(probed 2026-10-02 — none on sc1, no agent config at all on jet01), so
+(probed 2026-10-02 — none on workhost, no agent config at all on host-a), so
 every TierMarker turn would have waited forever. Loomux now owns the hook
 too. `AgentType.CompletionHookArgs` are appended to `LaunchTemplate` on
 every launch (`AgentType.launchCommand`, each argument shell-quoted as

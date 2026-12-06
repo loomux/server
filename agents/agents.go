@@ -40,7 +40,7 @@ func markerHook(saveReply string) string {
 
 // The version check and the launch both run against the absolute path
 // probed for Binary on the target (LOOM-71/79), so a CLI that's only in
-// ~/.local/bin (claude on sc1) is still found.
+// ~/.local/bin (claude on workhost) is still found.
 //
 // Minimum CLI versions: the oldest releases these launch flags were
 // verified against (2026-10-02, a real turn each, marker written on

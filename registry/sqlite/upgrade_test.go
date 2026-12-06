@@ -77,16 +77,16 @@ func TestUpgradeFromV010(t *testing.T) {
 	}
 	defer store.Close()
 
-	jet, err := store.GetTarget(ctx, "t-jet")
-	if err != nil || jet.Name != "jet01" || jet.PermissionMode != "auto" {
-		t.Errorf("target jet01 = %+v, %v", jet, err)
+	hostA, err := store.GetTarget(ctx, "t-host-a")
+	if err != nil || hostA.Name != "host-a" || hostA.PermissionMode != "auto" {
+		t.Errorf("target host-a = %+v, %v", hostA, err)
 	}
-	sc1, err := store.GetTarget(ctx, "t-work")
-	if err != nil || sc1.Policy.Purpose != registry.TargetPurposeWork || !sc1.Policy.NoShell ||
-		!sc1.Policy.RequireConfirmation || len(sc1.Policy.AllowedAgentTypes) != 1 {
-		t.Errorf("target sc1 = %+v, %v; want its work policy kept", sc1, err)
+	workhost, err := store.GetTarget(ctx, "t-work")
+	if err != nil || workhost.Policy.Purpose != registry.TargetPurposeWork || !workhost.Policy.NoShell ||
+		!workhost.Policy.RequireConfirmation || len(workhost.Policy.AllowedAgentTypes) != 1 {
+		t.Errorf("target workhost = %+v, %v; want its work policy kept", workhost, err)
 	}
-	if agents, err := store.ListTargetAgents(ctx, "t-jet"); err != nil || len(agents) != 1 || !agents[0].Available ||
+	if agents, err := store.ListTargetAgents(ctx, "t-host-a"); err != nil || len(agents) != 1 || !agents[0].Available ||
 		agents[0].AuthStatus != "logged_in" {
 		t.Errorf("target agents = %+v, %v", agents, err)
 	}
@@ -168,14 +168,14 @@ func TestUpgradeFromV020(t *testing.T) {
 
 	// Columns since v0.2.0 read back as their defaults: no SSH override
 	// or pin (LOOM-114), the purpose's relay default (work: none).
-	jet, err := store.GetTarget(ctx, "t-jet")
-	if err != nil || jet.SSHPort != 0 || jet.HostKeys != "" || jet.Policy.Relay != "" ||
-		jet.Policy.EffectiveRelay() != registry.RelayFull {
-		t.Errorf("target jet01 = %+v, %v; want no SSH override or pin, relay full by default", jet, err)
+	hostA, err := store.GetTarget(ctx, "t-host-a")
+	if err != nil || hostA.SSHPort != 0 || hostA.HostKeys != "" || hostA.Policy.Relay != "" ||
+		hostA.Policy.EffectiveRelay() != registry.RelayFull {
+		t.Errorf("target host-a = %+v, %v; want no SSH override or pin, relay full by default", hostA, err)
 	}
-	sc1, err := store.GetTarget(ctx, "t-work")
-	if err != nil || sc1.Policy.EffectiveRelay() != registry.RelayNone || !sc1.Policy.RequireConfirmation {
-		t.Errorf("target sc1 = %+v, %v; want its work policy kept and relay none by default", sc1, err)
+	workhost, err := store.GetTarget(ctx, "t-work")
+	if err != nil || workhost.Policy.EffectiveRelay() != registry.RelayNone || !workhost.Policy.RequireConfirmation {
+		t.Errorf("target workhost = %+v, %v; want its work policy kept and relay none by default", workhost, err)
 	}
 	msgs, err := store.ListMessagesByConversation(ctx, "conv-1")
 	if err != nil || len(msgs) != 3 || msgs[1].Origin != registry.TargetPurposePersonal || msgs[1].OriginTargetID != "" {
@@ -193,7 +193,7 @@ func TestUpgradeFromV020(t *testing.T) {
 		DispatchID: "d-2", Kind: registry.EventOutcome}); err != nil {
 		t.Errorf("writing an event after the upgrade: %v", err)
 	}
-	if err := store.SetTargetHostKeys(ctx, "t-jet", "jet01 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl"); err != nil {
+	if err := store.SetTargetHostKeys(ctx, "t-host-a", "host-a ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIArlU4rW+gZlxqktY2omeGHYgpNEedW5vhIQX2fVI9W1"); err != nil {
 		t.Errorf("pinning after the upgrade: %v", err)
 	}
 	if err := store.CreateMessage(ctx, &registry.Message{ID: "m-new", ConversationID: "conv-1", OriginTargetID: "t-work",

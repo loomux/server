@@ -42,7 +42,7 @@ func TestNtfyNotify(t *testing.T) {
 	srv, got := ntfyServer(t, http.StatusOK)
 	n := notify.NewNtfy(srv.URL+"/", "loomux", "tk_secret")
 	err := n.Notify(context.Background(), notify.Event{
-		Kind: notify.KindFailed, Workspace: "theWyseKube", Summary: "the agent exited", Link: "https://loomux.example/conversations/c1",
+		Kind: notify.KindFailed, Workspace: "cluster-ops", Summary: "the agent exited", Link: "https://loomux.example/conversations/c1",
 	})
 	if err != nil {
 		t.Fatalf("Notify: %v", err)
@@ -56,7 +56,7 @@ func TestNtfyNotify(t *testing.T) {
 		t.Errorf("path %q body %q", r.path, r.body)
 	}
 	for k, want := range map[string]string{
-		"Title":         "Loomux: theWyseKube failed",
+		"Title":         "Loomux: cluster-ops failed",
 		"Click":         "https://loomux.example/conversations/c1",
 		"Authorization": "Bearer tk_secret",
 		"Priority":      "high",

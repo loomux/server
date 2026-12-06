@@ -1,6 +1,6 @@
 ❯ fix the failing test in api/body_test.go
 
-  ⎿  5-hour limit reached ∙ resets 5pm (Europe/Istanbul)
+  ⎿  5-hour limit reached ∙ resets 5pm (Europe/Berlin)
      /upgrade to increase your usage limit.
 
 ────────────────────────────────────────────────────────────────────────────────

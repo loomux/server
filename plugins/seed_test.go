@@ -256,14 +256,14 @@ func TestSeedSecretFromFile(t *testing.T) {
 // LOOM-236: the seed's "machines" are parsed and checked with the rest.
 
 func TestParseSeedMachines(t *testing.T) {
-	s := parseSeed(t, `{"machines": [{"name": " cc ", "plugin": "wysekube", "size": "small", "persistent": true,
+	s := parseSeed(t, `{"machines": [{"name": " cc ", "plugin": "cluster-a", "size": "small", "persistent": true,
 		"egress": "internet", "permission_mode": "accept_edits", "purpose": "personal", "allowed_agent_types": [],
 		"allow_provision": true, "allow_shell": false, "require_confirmation": true, "relay": "last_message"}]}`)
 	if len(s.Machines) != 1 {
 		t.Fatalf("machines = %+v", s.Machines)
 	}
 	m := s.Machines[0]
-	if m.Name != "cc" || m.Plugin != "wysekube" || m.Size != "small" || m.Persistent == nil || !*m.Persistent || m.Egress != "internet" {
+	if m.Name != "cc" || m.Plugin != "cluster-a" || m.Size != "small" || m.Persistent == nil || !*m.Persistent || m.Egress != "internet" {
 		t.Errorf("machine = %+v", m)
 	}
 	var tg registry.Target

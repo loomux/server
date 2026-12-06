@@ -27,7 +27,7 @@ func TestDispatch_AuditTrail_RunCommand(t *testing.T) {
 		Model: "router-model", Tier: "primary"})
 	h.outputs[command] = "ok"
 
-	if _, err := h.r.Dispatch(ctx, "conv-1", "run `"+command+"` on jet01"); err != nil {
+	if _, err := h.r.Dispatch(ctx, "conv-1", "run `"+command+"` on host-a"); err != nil {
 		t.Fatalf("Dispatch: %v", err)
 	}
 	events, err := h.store.ListDispatchEventsByConversation(ctx, "conv-1")
@@ -62,9 +62,9 @@ func TestDispatch_AuditTrail_Offer(t *testing.T) {
 	h := newCommandHarness(t)
 	ctx := context.Background()
 	h.decideCommand("hostname && uptime")
-	h.outputs["hostname && uptime"] = "jet01"
+	h.outputs["hostname && uptime"] = "host-a"
 
-	if _, err := h.r.Dispatch(ctx, "conv-1", "how long has jet01 been up?"); err != nil {
+	if _, err := h.r.Dispatch(ctx, "conv-1", "how long has host-a been up?"); err != nil {
 		t.Fatalf("Dispatch (offer): %v", err)
 	}
 	if _, err := h.r.Dispatch(ctx, "conv-1", "yes"); err != nil {

@@ -12,8 +12,8 @@ without breaking the automated side.
 
 This formalizes and automates a pattern already used by hand today across
 this ecosystem: pasting kickoff prompts into fresh `claude` sessions across
-several dedicated tmux-backed workspaces (theWyseKube, example-org-infra,
-scds-infra, command-center itself), with results relayed back manually.
+several dedicated tmux-backed workspaces (a homelab repo, a couple of infra repos,
+command-center itself), with results relayed back manually.
 Loomux is that loop, productized.
 
 ## Scope
@@ -94,7 +94,7 @@ reaching a target is swappable without touching anything upstream of it.
 **v1 implementation: plain SSH.** Every operation shells out over SSH
 (`ssh user@target 'tmux send-keys ...'`), using SSH connection multiplexing
 to avoid per-call handshake overhead. This matches the existing convention
-of reaching other hosts in this ecosystem (`ssh wyzer`, `ssh jet01`, etc.)
+of reaching other hosts in this ecosystem (`ssh host-b`, `ssh host-a`, etc.)
 and requires nothing extra installed on the target beyond SSH access and
 tmux.
 
@@ -172,7 +172,7 @@ out and says nothing is waiting for a yes (`router/selfconfirm.go`,
 LOOM-255). A question asking for information ("Could you confirm which
 workspace you mean?") is not a request for a yes and stays.
 
-A shared work machine such as sc1 is meant to be `purpose: work`,
+A shared work machine such as workhost is meant to be `purpose: work`,
 `allow_provision: false`, `require_confirmation: true`.
 
 **Plugins create machines (LOOM-178).** Registering a host you already
@@ -231,7 +231,7 @@ Every backend implementation must generate IDs this way to stay conformant
 with the shared test suite (see Testing strategy below).
 
 Workspaces are either **fixed** (pre-registered, e.g. mirroring today's
-theWyseKube/example-org-infra/scds-infra/command-center split) or **dynamic**
+one-workspace-per-repo split) or **dynamic**
 (provisioned on demand — e.g. cloning a new repo).
 
 **Provisioning runs nothing the router model wrote** (LOOM-90). The router
@@ -598,7 +598,7 @@ vendor. Its responsibilities:
   reaches it — routing needs it.
 
 - **Direct shell commands** (`run_command`, LOOM-72): a request like
-  "run `hostname && uptime` on jet01" needs no AI agent. The router names
+  "run `hostname && uptime` on host-a" needs no AI agent. The router names
   a registered target and the command; Loomux runs it as a `command` task
   in that target's **shell workspace** (`shell@<target>`, created on first
   use in the login user's home directory, tagged `loomux:shell`, never

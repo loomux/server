@@ -205,7 +205,7 @@ func TestDispatch_Logs_UnresolvableTarget_AtError(t *testing.T) {
 	model.DecideFunc = func(ctx context.Context, message string, workspaces []router.WorkspaceSnapshot) (router.Decision, error) {
 		return router.Decision{
 			Action:       router.ActionProvisionWorkspace,
-			NewWorkspace: router.ProvisionSpec{Name: "x", TargetID: "sc1", Kind: router.ProvisionEmpty},
+			NewWorkspace: router.ProvisionSpec{Name: "x", TargetID: "workhost", Kind: router.ProvisionEmpty},
 			AgentType:    "claude-code",
 		}, nil
 	}
@@ -216,7 +216,7 @@ func TestDispatch_Logs_UnresolvableTarget_AtError(t *testing.T) {
 
 	rec := logs.find(t, "provisioning failed")
 	assertAttr(t, rec, "level", "ERROR")
-	assertAttr(t, rec, "target_id", "sc1")
+	assertAttr(t, rec, "target_id", "workhost")
 	if _, ok := rec["workspace_id"]; ok {
 		t.Errorf("no workspace row should exist, but the record names one: %v", rec)
 	}

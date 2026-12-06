@@ -1349,7 +1349,7 @@ func TestAttachInfo_ValidToken_ReturnsTargetAndSessionInfo(t *testing.T) {
 
 	target := &registry.Target{
 		ID: "remote-1", Name: "remote-1", Kind: registry.TargetKindRemote,
-		Host: "jet01.example.com", User: "orski",
+		Host: "host-a.example.com", User: "orski",
 	}
 	if err := store.CreateTarget(context.Background(), target); err != nil {
 		t.Fatalf("CreateTarget: %v", err)
@@ -1393,8 +1393,8 @@ func TestAttachInfo_ValidToken_ReturnsTargetAndSessionInfo(t *testing.T) {
 	if out.TaskID != "task-attach" || out.TmuxSession != "loomux-task-attach" {
 		t.Fatalf("task_id/tmux_session = %q/%q, want task-attach/loomux-task-attach", out.TaskID, out.TmuxSession)
 	}
-	if out.Target.ID != "remote-1" || out.Target.Kind != "remote" || out.Target.Host != "jet01.example.com" || out.Target.User != "orski" {
-		t.Fatalf("target = %+v, want {id:remote-1 kind:remote host:jet01.example.com user:orski}", out.Target)
+	if out.Target.ID != "remote-1" || out.Target.Kind != "remote" || out.Target.Host != "host-a.example.com" || out.Target.User != "orski" {
+		t.Fatalf("target = %+v, want {id:remote-1 kind:remote host:host-a.example.com user:orski}", out.Target)
 	}
 }
 
@@ -1763,7 +1763,7 @@ func TestRequireAuth_BearerScheme(t *testing.T) {
 func TestAttachInfo_NamesTheInstancesSocket(t *testing.T) {
 	srv, _, store := newTestServer(t, api.WithTmuxSocket("loomux-test"))
 	ctx := context.Background()
-	target := &registry.Target{ID: "remote-1", Name: "remote-1", Kind: registry.TargetKindRemote, Host: "jet01.example.com", User: "orski"}
+	target := &registry.Target{ID: "remote-1", Name: "remote-1", Kind: registry.TargetKindRemote, Host: "host-a.example.com", User: "orski"}
 	ws := &registry.Workspace{ID: "ws-remote", Name: "ws-remote", Path: "/srv/app", TargetID: target.ID, Status: registry.WorkspaceStatusActive}
 	task := &registry.Task{ID: "task-attach", WorkspaceID: ws.ID, Kind: registry.TaskKindAgent, AgentType: "claude-code",
 		TmuxSession: "loomux-task-attach", Status: registry.TaskStatusRunning, ConversationID: "conv-attach"}

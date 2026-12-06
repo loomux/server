@@ -1,6 +1,6 @@
 ❯ fix the failing test in api/body_test.go
 
-  ⎿  Claude usage limit reached. Your limit will reset at 5pm (Europe/Istanbul).
+  ⎿  Claude usage limit reached. Your limit will reset at 5pm (Europe/Berlin).
 
 ────────────────────────────────────────────────────────────────────────────────
 ❯ 

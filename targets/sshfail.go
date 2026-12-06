@@ -109,7 +109,7 @@ var sshBanner = regexp.MustCompile(`^(\*\* |Warning: Permanently added |@+$|@ +W
 
 // stripSSHBanner drops the banner lines ssh writes to stderr before
 // anything else, so they can't stand in for a command's error or be
-// mixed into its output (LOOM-85: sc1's post-quantum warning). Only
+// mixed into its output (LOOM-85: workhost's post-quantum warning). Only
 // leading lines go: a command's own output that happens to look like
 // one is kept. It runs on every command's stderr, so a command whose own
 // stderr starts with a "** " or "@@@" line loses those lines; nothing

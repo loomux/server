@@ -152,8 +152,8 @@ func TestDetectPrompt_UsageLimit(t *testing.T) {
 	cases := []struct {
 		fixture, detail, resets string
 	}{
-		{"claude-usage-limit.txt", "5-hour limit reached ∙ resets 5pm (Europe/Istanbul)", "5pm (Europe/Istanbul)"},
-		{"claude-usage-limit-old.txt", "Claude usage limit reached. Your limit will reset at 5pm (Europe/Istanbul).", "5pm (Europe/Istanbul)"},
+		{"claude-usage-limit.txt", "5-hour limit reached ∙ resets 5pm (Europe/Berlin)", "5pm (Europe/Berlin)"},
+		{"claude-usage-limit-old.txt", "Claude usage limit reached. Your limit will reset at 5pm (Europe/Berlin).", "5pm (Europe/Berlin)"},
 		{"codex-usage-limit.txt", "You've hit your usage limit. Upgrade to Pro (https://openai.com/chatgpt/pricing) or try again in 2 days 3 hours 4 minutes.", "in 2 days 3 hours 4 minutes"},
 	}
 	for _, tc := range cases {

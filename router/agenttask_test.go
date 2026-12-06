@@ -87,10 +87,10 @@ func TestDispatch_ConfirmedPlanKeepsRoutingTextOut(t *testing.T) {
 	h.probes.install("codex")
 	h.setPolicy(t, registry.TargetPolicy{RequireConfirmation: true})
 	d := h.provisionDecision("codex")
-	d.RoutingText = []string{"With codex in a new workspace on jet01,"}
+	d.RoutingText = []string{"With codex in a new workspace on host-a,"}
 	h.decide(d)
 	ctx := context.Background()
-	if _, err := h.r.Dispatch(ctx, "conv-1", "With codex in a new workspace on jet01, print the hostname and uptime"); err != nil {
+	if _, err := h.r.Dispatch(ctx, "conv-1", "With codex in a new workspace on host-a, print the hostname and uptime"); err != nil {
 		t.Fatalf("Dispatch: %v", err)
 	}
 	if _, err := h.r.Dispatch(ctx, "conv-1", "yes"); err != nil {

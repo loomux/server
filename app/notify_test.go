@@ -35,10 +35,10 @@ func openNotifyStore(t *testing.T) *sqlite.Store {
 func TestTurnNotifierEvent(t *testing.T) {
 	ctx := context.Background()
 	store := openNotifyStore(t)
-	if err := store.CreateTarget(ctx, &registry.Target{ID: "t", Name: "jet01", Kind: registry.TargetKindLocal}); err != nil {
+	if err := store.CreateTarget(ctx, &registry.Target{ID: "t", Name: "host-a", Kind: registry.TargetKindLocal}); err != nil {
 		t.Fatalf("CreateTarget: %v", err)
 	}
-	if err := store.CreateWorkspace(ctx, &registry.Workspace{ID: "w", Name: "theWyseKube", Path: "/p", TargetID: "t", Status: registry.WorkspaceStatusIdle}); err != nil {
+	if err := store.CreateWorkspace(ctx, &registry.Workspace{ID: "w", Name: "cluster-ops", Path: "/p", TargetID: "t", Status: registry.WorkspaceStatusIdle}); err != nil {
 		t.Fatalf("CreateWorkspace: %v", err)
 	}
 	start := time.Now().UTC().Add(-2 * time.Minute)
@@ -60,7 +60,7 @@ func TestTurnNotifierEvent(t *testing.T) {
 	if !ok {
 		t.Fatalf("no event for a 90s turn")
 	}
-	want := notify.Event{Kind: notify.KindDone, Workspace: "theWyseKube", Summary: "All pods are healthy.\nDetails follow.",
+	want := notify.Event{Kind: notify.KindDone, Workspace: "cluster-ops", Summary: "All pods are healthy.\nDetails follow.",
 		Link: "https://loomux.example/conversations/conv%2F1"}
 	if e != want {
 		t.Fatalf("event = %+v\nwant  %+v", e, want)
@@ -133,7 +133,7 @@ func TestTurnNotifierEventOffer(t *testing.T) {
 	}
 	n := &turnNotifier{store: store, minDuration: 30 * time.Second, publicURL: "https://loomux.example"}
 	d := &registry.Dispatch{ID: "d-1", ConversationID: "c", Status: registry.DispatchStatusSucceeded,
-		Reply: "I'd run this on jet01", CreatedAt: start, FinishedAt: &end}
+		Reply: "I'd run this on host-a", CreatedAt: start, FinishedAt: &end}
 	e, ok := n.event(ctx, d)
 	if !ok || e.Kind != notify.KindNeedsYou || e.Link != "https://loomux.example/conversations/c" {
 		t.Fatalf("event = %+v, %v; want needs_you linking to the conversation", e, ok)
@@ -157,7 +157,7 @@ func TestTurnNotifierEventRedacts(t *testing.T) {
 	if err := store.CreateCredential(ctx, &registry.Credential{ID: "c", Name: "GH_TOKEN", Value: secret}); err != nil {
 		t.Fatalf("CreateCredential: %v", err)
 	}
-	if err := store.CreateTarget(ctx, &registry.Target{ID: "t", Name: "jet01", Kind: registry.TargetKindLocal}); err != nil {
+	if err := store.CreateTarget(ctx, &registry.Target{ID: "t", Name: "host-a", Kind: registry.TargetKindLocal}); err != nil {
 		t.Fatalf("CreateTarget: %v", err)
 	}
 	if err := store.CreateWorkspace(ctx, &registry.Workspace{ID: "w", Name: "ws", Path: "/p", TargetID: "t", Status: registry.WorkspaceStatusIdle}); err != nil {
@@ -216,7 +216,7 @@ func TestTurnNotifierLateReplyEvent(t *testing.T) {
 	if err := store.CreateCredential(ctx, &registry.Credential{ID: "c", Name: "GH_TOKEN", Value: secret}); err != nil {
 		t.Fatalf("CreateCredential: %v", err)
 	}
-	if err := store.CreateTarget(ctx, &registry.Target{ID: "t", Name: "jet01", Kind: registry.TargetKindLocal}); err != nil {
+	if err := store.CreateTarget(ctx, &registry.Target{ID: "t", Name: "host-a", Kind: registry.TargetKindLocal}); err != nil {
 		t.Fatalf("CreateTarget: %v", err)
 	}
 	if err := store.CreateWorkspace(ctx, &registry.Workspace{ID: "w", Name: "my-app", Path: "/p", TargetID: "t", Status: registry.WorkspaceStatusIdle}); err != nil {
@@ -252,7 +252,7 @@ func TestTurnNotifierRelayPolicy(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
 			store := openNotifyStore(t)
-			if err := store.CreateTarget(ctx, &registry.Target{ID: "t", Name: "sc1", Kind: registry.TargetKindLocal,
+			if err := store.CreateTarget(ctx, &registry.Target{ID: "t", Name: "workhost", Kind: registry.TargetKindLocal,
 				Policy: registry.TargetPolicy{Purpose: tc.purpose, Relay: tc.relay}}); err != nil {
 				t.Fatalf("CreateTarget: %v", err)
 			}
@@ -302,7 +302,7 @@ func TestTurnNotifierRelayPolicy(t *testing.T) {
 
 			// An offer: no task, but its logged messages name the target.
 			offer := &registry.Dispatch{ID: "d2", ConversationID: "c2", Status: registry.DispatchStatusSucceeded,
-				Reply: "WORK-CONTENT: I'd run this on sc1", CreatedAt: start, FinishedAt: &end}
+				Reply: "WORK-CONTENT: I'd run this on workhost", CreatedAt: start, FinishedAt: &end}
 			if err := store.CreateDispatch(ctx, &registry.Dispatch{ID: "d2", ConversationID: "c2", Message: "check it"}, nil); err != nil {
 				t.Fatalf("CreateDispatch: %v", err)
 			}
@@ -322,7 +322,7 @@ func TestTurnNotifierRelayPolicy(t *testing.T) {
 func TestTurnNotifierShortNeedsYou(t *testing.T) {
 	ctx := context.Background()
 	store := openNotifyStore(t)
-	if err := store.CreateTarget(ctx, &registry.Target{ID: "t", Name: "jet01", Kind: registry.TargetKindLocal}); err != nil {
+	if err := store.CreateTarget(ctx, &registry.Target{ID: "t", Name: "host-a", Kind: registry.TargetKindLocal}); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.CreateWorkspace(ctx, &registry.Workspace{ID: "w", Name: "ws", Path: "/p", TargetID: "t", Status: registry.WorkspaceStatusIdle}); err != nil {

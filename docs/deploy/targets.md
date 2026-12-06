@@ -1,7 +1,7 @@
 # Preparing a target: operator checklist
 
 Do these once per execution target (a host Loomux runs agents on, e.g.
-sc1 or jet01) before dispatching agent work to it. Loomux sets
+workhost or host-a) before dispatching agent work to it. Loomux sets
 everything else **per launch**, on the command line, and never edits the
 target's own agent config (`~/.claude.json`, `~/.claude/settings.json`,
 `~/.codex/config.toml`). Targets can be shared work hosts.

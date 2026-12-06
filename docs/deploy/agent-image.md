@@ -4,7 +4,7 @@
 inside a machine a plugin makes (`docs/design/target-providers.md` §3).
 It is not the server image. A plugin's configuration names the image it
 creates machines from (`agent_image`), pinned by tag or digest the way
-theWyseKube's manifests pin the server image; an update is a recreate.
+the cluster's manifests pin the server image; an update is a recreate.
 
 ## What is in it
 

@@ -7,14 +7,14 @@ that file is backed up and how to restore it.
 
 Three mechanisms cover the database:
 
-1. **Online SQLite backup.** A Kubernetes CronJob (declared in theWyseKube's
+1. **Online SQLite backup.** A Kubernetes CronJob (declared in the cluster's
    `services/base/loomux/60-backup-cronjob.yaml`) runs nightly and executes
    `sqlite3 /data/loomux.db ".backup '/backup/loomux-<timestamp>.db'"`.
    This produces a transaction-consistent copy independent of the live file.
    The dot-command is `.backup ?DB? FILE`, so the file name goes in single
    quotes and nothing else precedes it: the earlier `.backup to FILE` read
    `to` as a schema name and failed with `unknown database to`, leaving a
-   0-byte `loomux-*.db` behind (fixed in theWyseKube `7b3eee6`).
+   0-byte `loomux-*.db` behind (fixed in the cluster's backup job).
    The backup PVC retains 14 days of copies.
 
 2. **PVC-level backup.** The `loomuxd-backup` PVC is listed in
@@ -75,7 +75,7 @@ These steps assume you have access to a consistent backup file (either from
 
 3. Verify and copy the desired backup over the live database:
    ```bash
-   ls -la /backup/   # skip 0-byte loomux-*.db files: failed runs before theWyseKube 7b3eee6 left them
+   ls -la /backup/   # skip 0-byte loomux-*.db files: failed runs before that fix left them
    sqlite3 /backup/loomux-YYYYMMDD-HHMMSS.db "PRAGMA integrity_check;"   # must print "ok"
    cp -p /data/loomux.db /data/loomux.db.pre-restore-$(date +%Y%m%d-%H%M%S)  # keep what you're replacing
    cp /backup/loomux-YYYYMMDD-HHMMSS.db /data/loomux.db
@@ -132,7 +132,7 @@ the container and the copy whatever happens, and prints a row for the
 drill record:
 
 ```bash
-deploy/restore-drill.sh --image ghcr.io/loomux/server:<deployed sha> --context admin@theWyseKube
+deploy/restore-drill.sh --image ghcr.io/loomux/server:<deployed sha> --context admin@cluster
 ```
 
 The steps, by hand:

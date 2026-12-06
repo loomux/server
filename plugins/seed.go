@@ -19,7 +19,7 @@ import (
 // by the deployment, for GitOps, in LOOMUX_PLUGINS_SEED as JSON or as
 // the path of a JSON file:
 //
-//	{"prune": false, "plugins": [{"label": "wysekube", "plugin": "kubernetes", "source": "socket",
+//	{"prune": false, "plugins": [{"label": "cluster-a", "plugin": "kubernetes", "source": "socket",
 //	  "config": {"namespace": "loomux-agents"},
 //	  "secrets": {"kubeconfig": {"file": "/run/secrets/kubeconfig"}}}]}
 //

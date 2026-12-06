@@ -28,13 +28,13 @@ func TestDecideUserPrompt_WorkspaceDetails(t *testing.T) {
 	fixedNow(t, now)
 	used := now.Add(-3 * time.Hour)
 	prompt := decideUserPrompt("hi", []router.WorkspaceSnapshot{
-		{ID: "ws-1", Name: "api-server", Status: "idle", TargetName: "jet01", LastUsed: &used, Summary: "added the rate limiter"},
-		{ID: "ws-2", Name: "scratch", Status: "provisioning", TargetName: "sc1"},
+		{ID: "ws-1", Name: "api-server", Status: "idle", TargetName: "host-a", LastUsed: &used, Summary: "added the rate limiter"},
+		{ID: "ws-2", Name: "scratch", Status: "provisioning", TargetName: "workhost"},
 	}, nil, router.DispatchOptions{})
 	for _, want := range []string{
-		"status: idle, on jet01, last used 3h ago",
+		"status: idle, on host-a, last used 3h ago",
 		"recent: added the rate limiter",
-		"status: provisioning, on sc1, never used",
+		"status: provisioning, on workhost, never used",
 	} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("prompt missing %q:\n%s", want, prompt)
@@ -62,7 +62,7 @@ func TestRelativeAge(t *testing.T) {
 // LOOM-88: a probed agent's version is shown with its availability.
 func TestDecideUserPrompt_AgentVersions(t *testing.T) {
 	prompt := decideUserPrompt("hi", nil, []router.TargetSnapshot{{
-		ID: "t1", Name: "jet01", Kind: "remote",
+		ID: "t1", Name: "host-a", Kind: "remote",
 		Agents:        map[string]bool{"claude-code": true, "codex": false},
 		AgentVersions: map[string]string{"claude-code": "2.1.4 (Claude Code)"},
 	}}, router.DispatchOptions{})
@@ -75,10 +75,10 @@ func TestDecideUserPrompt_AgentVersions(t *testing.T) {
 // one adds nothing.
 func TestDecideUserPrompt_TargetProblem(t *testing.T) {
 	prompt := decideUserPrompt("hi", nil, []router.TargetSnapshot{
-		{ID: "t1", Name: "jet01", Kind: "remote", Problem: "unreachable: Connection timed out"},
+		{ID: "t1", Name: "host-a", Kind: "remote", Problem: "unreachable: Connection timed out"},
 		{ID: "t2", Name: "local", Kind: "local"},
 	}, router.DispatchOptions{})
-	if want := "name: jet01\n  kind: remote\n  agents: not checked yet\n  unusable right now: unreachable: Connection timed out\n"; !strings.Contains(prompt, want) {
+	if want := "name: host-a\n  kind: remote\n  agents: not checked yet\n  unusable right now: unreachable: Connection timed out\n"; !strings.Contains(prompt, want) {
 		t.Errorf("prompt missing %q:\n%s", want, prompt)
 	}
 	if strings.Count(prompt, "unusable right now") != 1 {
@@ -89,9 +89,9 @@ func TestDecideUserPrompt_TargetProblem(t *testing.T) {
 // LOOM-89: a target's policy is spelled out; a default one adds nothing.
 func TestDecideUserPrompt_TargetPolicy(t *testing.T) {
 	prompt := decideUserPrompt("hi", nil, []router.TargetSnapshot{
-		{ID: "t1", Name: "sc1", Kind: "remote", Policy: registry.TargetPolicy{Purpose: "work",
+		{ID: "t1", Name: "workhost", Kind: "remote", Policy: registry.TargetPolicy{Purpose: "work",
 			AllowedAgentTypes: []string{"claude-code"}, NoProvision: true, NoShell: true, RequireConfirmation: true}},
-		{ID: "t2", Name: "jet01", Kind: "remote"},
+		{ID: "t2", Name: "host-a", Kind: "remote"},
 	}, router.DispatchOptions{})
 	want := "  policy: work machine; no new workspaces; no shell commands; only claude-code; asks the user to confirm new work\n"
 	if !strings.Contains(prompt, want) {

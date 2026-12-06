@@ -30,7 +30,7 @@ const (
 const agentAuthOutputMax = 4000
 
 // agentSearchDirs are where agent CLIs commonly install outside a
-// non-interactive shell's PATH (LOOM-79: on sc1, claude is only in
+// non-interactive shell's PATH (LOOM-79: on workhost, claude is only in
 // ~/.local/bin), checked when neither the login shell nor the plain PATH
 // finds the binary.
 var agentSearchDirs = []string{`$HOME/.local/bin`, `$HOME/.npm-global/bin`, `$HOME/bin`, `/usr/local/bin`, `/opt/homebrew/bin`}

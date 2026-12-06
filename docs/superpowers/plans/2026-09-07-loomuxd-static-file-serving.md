@@ -558,7 +558,7 @@ Expected: PASS across the whole module — confirms this change didn't regress a
 ## Post-implementation (not plan tasks — do after Task 4 passes)
 
 - Comment on and close GitHub issue LOOM-33 (`gh issue comment 32 --repo Loomux/server` / `gh issue close 32 --repo Loomux/server`), per this repo's standing convention (CLAUDE.md) — summarize what changed, which commits, and the verification evidence from Task 4.
-- Send an `agent-mailbox` `handoff` to `command-center` (per this repo's CLAUDE.md cross-workspace boundary rule) — do NOT touch Vikunja/Plane directly. Note in the handoff that GitHub issue LOOM-33 already references Vikunja Loomux #767 / Plane LOOM-33 in its body; ask command-center to verify/reconcile those against its own records rather than assuming they're already accurate, since this session did not create or check them.
+- Send an `agent-mailbox` `handoff` to `command-center` (per this repo's CLAUDE.md cross-workspace boundary rule) — do NOT touch Vikunja/Plane directly. Note in the handoff that GitHub issue LOOM-33 already references its tracker items in its body; ask command-center to verify/reconcile those against its own records rather than assuming they're already accurate, since this session did not create or check them.
 
 ## Post-merge correction (from independent review)
 

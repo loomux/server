@@ -29,12 +29,12 @@ SHA256:abc.
 Please contact your system administrator.
 Add correct host key in /home/loomux/.ssh/known_hosts to get rid of this message.
 Offending ED25519 key in /home/loomux/.ssh/known_hosts:3
-Host key for jet01 has changed and you have requested strict checking.
+Host key for host-a has changed and you have requested strict checking.
 Host key verification failed.
-`, SSHHostKeyChanged, "Offending ED25519 key in /home/loomux/.ssh/known_hosts:3; Host key for jet01 has changed and you have requested strict checking.; Host key verification failed."},
-		{"host key unknown", "No ED25519 host key is known for jet01 and you have requested strict checking.\nHost key verification failed.\n", SSHHostKeyUnknown, ""},
-		{"auth", "loomux@jet01: Permission denied (publickey).\n", SSHAuthFailed, "loomux@jet01: Permission denied (publickey)."},
-		{"auth behind the pq banner", pqBanner + "orski@sc1: Permission denied (publickey,password).\n", SSHAuthFailed, "orski@sc1: Permission denied (publickey,password)."},
+`, SSHHostKeyChanged, "Offending ED25519 key in /home/loomux/.ssh/known_hosts:3; Host key for host-a has changed and you have requested strict checking.; Host key verification failed."},
+		{"host key unknown", "No ED25519 host key is known for host-a and you have requested strict checking.\nHost key verification failed.\n", SSHHostKeyUnknown, ""},
+		{"auth", "loomux@host-a: Permission denied (publickey).\n", SSHAuthFailed, "loomux@host-a: Permission denied (publickey)."},
+		{"auth behind the pq banner", pqBanner + "orski@workhost: Permission denied (publickey,password).\n", SSHAuthFailed, "orski@workhost: Permission denied (publickey,password)."},
 		{"dns", "ssh: Could not resolve hostname nosuch: Name or service not known\n", SSHDNSFailed, ""},
 		{"socat proxy down", "2026/10/05 20:54:24 socat[370065] W connect(5, AF=2 127.0.0.1:1055, 16): Connection refused\n2026/10/05 20:54:24 socat[370065] E SOCKS5-CONNECT:127.0.0.1:1055:...: Connection refused\nConnection closed by UNKNOWN port 65535\n", SSHProxyUnreachable, ""},
 		{"nc proxy down", "Connection closed by UNKNOWN port 65535\n", SSHProxyUnreachable, ""},
@@ -80,7 +80,7 @@ func TestStripSSHBanner(t *testing.T) {
 }
 
 func TestUnreachableError(t *testing.T) {
-	err := error(&UnreachableError{Host: "jet01", Failure: SSHHostKeyChanged, Detail: "Host key verification failed."})
+	err := error(&UnreachableError{Host: "host-a", Failure: SSHHostKeyChanged, Detail: "Host key verification failed."})
 	if !errors.Is(err, ErrUnreachable) {
 		t.Error("an UnreachableError isn't ErrUnreachable")
 	}
@@ -90,7 +90,7 @@ func TestUnreachableError(t *testing.T) {
 		t.Fatalf("AsUnreachable = %+v, %v", u, ok)
 	}
 	msg := err.Error()
-	for _, want := range []string{"target unreachable", "host key of jet01 has changed", "known_hosts", "host_key_changed", "Host key verification failed."} {
+	for _, want := range []string{"target unreachable", "host key of host-a has changed", "known_hosts", "host_key_changed", "Host key verification failed."} {
 		if !strings.Contains(msg, want) {
 			t.Errorf("Error() = %q, missing %q", msg, want)
 		}

@@ -116,7 +116,7 @@ func TestMigration17BackfillsMessageOrigin(t *testing.T) {
 	}
 	for _, stmt := range []string{
 		`INSERT INTO targets (id, name, kind, purpose, created_at, updated_at) VALUES ('t-home', 'home', 'local', '', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
-		`INSERT INTO targets (id, name, kind, purpose, created_at, updated_at) VALUES ('t-work', 'sc1', 'local', 'work', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+		`INSERT INTO targets (id, name, kind, purpose, created_at, updated_at) VALUES ('t-work', 'workhost', 'local', 'work', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
 		`INSERT INTO workspaces (id, name, path, target_id, status, created_at, updated_at)
 		 VALUES ('w-home', 'home-ws', '/tmp/a', 't-home', 'idle', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
 		`INSERT INTO workspaces (id, name, path, target_id, status, created_at, updated_at)

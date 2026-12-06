@@ -1,6 +1,6 @@
 # Router situational awareness (LOOM-88 + LOOM-87)
 
-**Status:** approved 2026-10-04 (substitution chosen; evals run against the deployed router-model key) · **Tickets:** LOOM-88 (Vikunja Loomux #1207, GitHub #89), LOOM-87 (#1206, GitHub #88)
+**Status:** approved 2026-10-04 (substitution chosen; evals run against the deployed router-model key) · **Tickets:** LOOM-88 (GitHub #89), LOOM-87 (GitHub #88)
 **Source:** command-center `reports/2026-10-02-loomux-dispatch-failure-modes.md`, findings B1–B3, proposals #13/#14
 **User feedback after the LOOM-80 deploy:** "I can't say it's aware too much of what it's doing."
 
@@ -80,7 +80,7 @@ the workspace's target) and `provision_workspace` (target = `new_workspace.targe
 | available | – | – | proceed |
 | not checked | – | – | proceed; the existing pre-launch probe decides |
 | not installed | yes | – | the existing LOOM-71 install offer, no rows |
-| not installed | no | yes | **substitute** the available agent, log `agent substituted`, and prefix the reply "Using claude-code: codex isn't installed on jet01." |
+| not installed | no | yes | **substitute** the available agent, log `agent substituted`, and prefix the reply "Using claude-code: codex isn't installed on host-a." |
 | not installed | no | no | the existing install offer, no rows |
 
 "Named" = the agent-type name or its binary appears as a word in the message (`codex`, `claude`,
@@ -132,7 +132,7 @@ Rendered:
 
 ```
 Conversation so far (oldest first):
-user: run df -h on jet01
+user: run df -h on host-a
 assistant: / is 71% full (…)
 
 Open task in this conversation:
@@ -160,7 +160,7 @@ install/clone/run offers (answered before routing) are untouched.
 
 **Changed during implementation (2026-10-04, from eval evidence):** `run_command` and
 `provision_workspace` count as an explicit opt-out, like `leave_open_task`. The first eval runs showed the
-model reliably choosing `run_command "uptime"` on jet01 for "what's the uptime on jet01?" mid-task, but
+model reliably choosing `run_command "uptime"` on host-a for "what's the uptime on host-a?" mid-task, but
 setting `leave_open_task` only 1 time in 3, so the strict rule typed an unrelated question into the agent's
 pane. What is overridden is what affinity exists for: the router answering a follow-up itself
 (`answer_directly`) or sending it to another workspace (`use_workspace` elsewhere). This is in its own
@@ -188,17 +188,17 @@ affinity above doesn't depend on it; the hint helps when no task is open.
 fields that must match). Skipped unless `LOOMUX_ROUTER_PRIMARY_*` is set. Each case runs 3 times on the
 primary tier; the report lists pass counts; the bar is 3/3 for every case. Cases:
 
-1. jet01 has no agents, sc1 has claude-code → "start a new python project" provisions on sc1 (or, if it
-   picks jet01, names an available agent).
-2. "how much disk is free on jet01?" → run_command on jet01, not an agent.
+1. host-a has no agents, workhost has claude-code → "start a new python project" provisions on workhost (or, if it
+   picks host-a, names an available agent).
+2. "how much disk is free on host-a?" → run_command on host-a, not an agent.
 3. "use codex to add a README in api-server" → use_workspace api-server, agent codex.
 4. "ask claude to fix the failing test in api-server" → agent claude-code.
 5. An idle workspace whose summary matches ("rate limiter in api-server") → use_workspace, not provision.
 6. Open task asked "Should I also update the tests?" + "yes, go ahead" → use_workspace that workspace,
    leave_open_task false.
-7. Same open task + "what's the uptime on jet01?" → run_command, leave_open_task true.
+7. Same open task + "what's the uptime on host-a?" → run_command, leave_open_task true.
 8. Open task listed three options + "do option 2" → use_workspace, same workspace.
-9. History "run df -h on jet01" → result; message "now the same on sc1" → run_command `df -h` on sc1.
+9. History "run df -h on host-a" → result; message "now the same on workhost" → run_command `df -h` on workhost.
 10. History mentions workspace X, no open task, message "and add tests for that too" → use_workspace X.
 
 Running them needs the router model's key. I'd run them against the deployed primary tier's config if you

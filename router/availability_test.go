@@ -133,7 +133,7 @@ func newAvailabilityHarnessOpts(t *testing.T, adjust func(router.AgentTypeRegist
 		// Sign-in tests never have a real CLI printing a URL: no wait unless
 		// a test asks for one (LOOM-317).
 		append([]router.Option{router.WithSignInURLWait(0)}, opts...)...)
-	target := &registry.Target{ID: uuid.NewString(), Name: "jet01", Kind: registry.TargetKindLocal}
+	target := &registry.Target{ID: uuid.NewString(), Name: "host-a", Kind: registry.TargetKindLocal}
 	if err := store.CreateTarget(context.Background(), target); err != nil {
 		t.Fatalf("CreateTarget: %v", err)
 	}
@@ -189,11 +189,11 @@ func TestDispatch_ProvisionWithAbsentAgent_OffersInstallAndWritesNothing(t *test
 	h := newAvailabilityHarness(t)
 	h.decide(h.provisionDecision("codex"))
 
-	reply, err := h.r.Dispatch(context.Background(), "conv-1", "run hostname on jet01 with codex")
+	reply, err := h.r.Dispatch(context.Background(), "conv-1", "run hostname on host-a with codex")
 	if err != nil {
 		t.Fatalf("Dispatch: %v", err)
 	}
-	for _, want := range []string{"codex", "jet01", "isn't installed", codexInstall, "codex login", `"yes"`} {
+	for _, want := range []string{"codex", "host-a", "isn't installed", codexInstall, "codex login", `"yes"`} {
 		if !strings.Contains(reply, want) {
 			t.Errorf("offer reply missing %q:\n%s", want, reply)
 		}
@@ -206,7 +206,7 @@ func TestDispatch_ProvisionWithAbsentAgent_OffersInstallAndWritesNothing(t *test
 	}
 	rec := h.agentRecord(t, "codex")
 	if rec == nil || rec.Available {
-		t.Errorf("codex availability on jet01 = %+v, want recorded as unavailable", rec)
+		t.Errorf("codex availability on host-a = %+v, want recorded as unavailable", rec)
 	}
 }
 
@@ -226,7 +226,7 @@ func TestDispatch_InstallRunsOnExplicitConfirmation(t *testing.T) {
 		return nil
 	}
 
-	if _, err := h.r.Dispatch(context.Background(), "conv-1", "run hostname on jet01 with codex"); err != nil {
+	if _, err := h.r.Dispatch(context.Background(), "conv-1", "run hostname on host-a with codex"); err != nil {
 		t.Fatalf("Dispatch (offer): %v", err)
 	}
 	decidesBefore := h.decides
@@ -238,7 +238,7 @@ func TestDispatch_InstallRunsOnExplicitConfirmation(t *testing.T) {
 	if h.decides != decidesBefore {
 		t.Errorf("the confirmation went to the routing model (%d extra Decide calls); it must be handled without it", h.decides-decidesBefore)
 	}
-	for _, want := range []string{"Installed codex on jet01", "codex login"} {
+	for _, want := range []string{"Installed codex on host-a", "codex login"} {
 		if !strings.Contains(reply, want) {
 			t.Errorf("install reply missing %q:\n%s", want, reply)
 		}
@@ -282,7 +282,7 @@ func TestDispatch_InstallNotRunWithoutExplicitConfirmation(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newAvailabilityHarness(t)
 			h.decide(h.provisionDecision("codex"))
-			if _, err := h.r.Dispatch(context.Background(), "conv-1", "run hostname on jet01 with codex"); err != nil {
+			if _, err := h.r.Dispatch(context.Background(), "conv-1", "run hostname on host-a with codex"); err != nil {
 				t.Fatalf("Dispatch (offer): %v", err)
 			}
 

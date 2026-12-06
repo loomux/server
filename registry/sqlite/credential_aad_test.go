@@ -52,7 +52,7 @@ func TestCredential_CiphertextBoundToScope(t *testing.T) {
 	defer s.Close()
 	for _, c := range []*registry.Credential{
 		{ID: "cr-3", Name: "NPM_TOKEN", WorkspaceID: "w-shell", Value: "npm-secret"},
-		{ID: "cr-4", Name: "PROVIDER_TOKEN", TargetID: "t-jet", Value: "machine-secret"},
+		{ID: "cr-4", Name: "PROVIDER_TOKEN", TargetID: "t-host-a", Value: "machine-secret"},
 	} {
 		if err := s.CreateCredential(ctx, c); err != nil {
 			t.Fatal(err)
@@ -66,10 +66,10 @@ func TestCredential_CiphertextBoundToScope(t *testing.T) {
 		{"cr-1", `workspace_id = 'w-1'`, `workspace_id = NULL`},
 		{"cr-1", `agent_type = 'claude-code'`, `agent_type = ''`},
 		{"cr-3", `workspace_id = 'w-1'`, `workspace_id = 'w-shell'`},
-		{"cr-4", `target_id = 't-work'`, `target_id = 't-jet'`},
-		{"cr-4", `target_id = NULL`, `target_id = 't-jet'`},
-		{"cr-1", `target_id = 't-jet'`, `target_id = NULL`},
-		{"cr-2", `target_id = 't-jet'`, `target_id = NULL`},
+		{"cr-4", `target_id = 't-work'`, `target_id = 't-host-a'`},
+		{"cr-4", `target_id = NULL`, `target_id = 't-host-a'`},
+		{"cr-1", `target_id = 't-host-a'`, `target_id = NULL`},
+		{"cr-2", `target_id = 't-host-a'`, `target_id = NULL`},
 	} {
 		set := func(clause string) {
 			t.Helper()

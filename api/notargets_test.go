@@ -42,7 +42,7 @@ func TestIntegration_Dispatch_NoTargets_ClearAnswerNot500(t *testing.T) {
 						"function": map[string]any{
 							"name": "route_decision",
 							"arguments": `{"action":"provision_workspace","agent_type":"claude-code",` +
-								`"new_workspace":{"name":"verify","target_id":"sc1","kind":"empty"}}`,
+								`"new_workspace":{"name":"verify","target_id":"workhost","kind":"empty"}}`,
 						},
 					}},
 				},
@@ -91,7 +91,7 @@ func TestIntegration_Dispatch_NoTargets_ClearAnswerNot500(t *testing.T) {
 	}
 
 	resp := postJSON(t, httpSrv.URL+"/api/v1/dispatch?wait=true", token, map[string]string{
-		"conversation_id": "c1", "message": "set up a workspace on sc1",
+		"conversation_id": "c1", "message": "set up a workspace on workhost",
 	})
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(resp.Body)

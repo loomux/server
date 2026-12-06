@@ -23,8 +23,8 @@ redesign.
   per target operation, with SSH connection multiplexing
   (`ControlMaster`/`ControlPersist`) so repeated calls against the same
   target reuse one connection. Real targets are expected to resolve via
-  the caller's own `~/.ssh/config` (same convention as `ssh wyzer`,
-  `ssh jet01` elsewhere in this ecosystem); `RemoteOption`s
+  the caller's own `~/.ssh/config` (same convention as `ssh host-b`,
+  `ssh host-a` elsewhere in this ecosystem); `RemoteOption`s
   (`WithPort`, `WithIdentityFile`, `WithExtraSSHArgs`,
   `WithConnectTimeout`) exist for tests to point at a non-standard
   target, not for production use. `FileExists`/`RemoveFile` run

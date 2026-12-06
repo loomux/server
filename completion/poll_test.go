@@ -166,7 +166,7 @@ func TestDetector_BatchedPollAsksPaneExitedForADeadPane(t *testing.T) {
 // an unreachable target is ridden out for the grace, then fails the turn.
 func TestDetector_BatchedPollUnreachable(t *testing.T) {
 	exec := newPollingExecutor()
-	exec.pollErr = &targets.UnreachableError{Host: "jet01", Failure: targets.SSHTimeout}
+	exec.pollErr = &targets.UnreachableError{Host: "host-a", Failure: targets.SSHTimeout}
 	d, ws := newPollingDetector(t, exec, t.TempDir(), completion.WithUnreachableGrace(100*time.Millisecond))
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

@@ -42,8 +42,8 @@ func migrationPlan(t *testing.T) *targets.SSHConfigPlan {
 		t.Fatal(err)
 	}
 	k.ID, k.Origin = "", registry.SSHKeyOriginImported
-	return &targets.SSHConfigPlan{Host: "wyzer.example.invalid", Port: 22, User: "orski", KeyFile: "/home/loomux/.ssh/id_ed25519",
-		Key: k, HostKeys: "wyzer.example.invalid " + strings.TrimPrefix(testHostKeyLine, strings.Fields(testHostKeyLine)[0]+" ")}
+	return &targets.SSHConfigPlan{Host: "host-b.example.invalid", Port: 22, User: "orski", KeyFile: "/home/loomux/.ssh/id_ed25519",
+		Key: k, HostKeys: "host-b.example.invalid " + strings.TrimPrefix(testHostKeyLine, strings.Fields(testHostKeyLine)[0]+" ")}
 }
 
 type migrateResponse struct {
@@ -83,7 +83,7 @@ func migrateServer(t *testing.T, plan *targets.SSHConfigPlan, prober api.TargetP
 	base, token, store, _ = managedServerWith(t, testMasterKey, func(s registry.Store) []api.Option {
 		return []api.Option{api.WithSSHMigration(resolve), api.WithTargetProber(prober), api.WithHostKeyPinning(nil, s)}
 	})
-	_, body := doJSON(t, "POST", base+"/api/v1/targets", token, map[string]any{"name": "wyzer", "kind": "remote", "host": "wyzer", "user": "orski"})
+	_, body := doJSON(t, "POST", base+"/api/v1/targets", token, map[string]any{"name": "host-b", "kind": "remote", "host": "host-b", "user": "orski"})
 	return base, token, store, decodeTarget(t, body).ID
 }
 
@@ -111,7 +111,7 @@ func TestMigrateSSH_DryRun(t *testing.T) {
 	}
 	assertNoPrivateKey(t, "dry run", body, plan.Key)
 	got, _ := store.GetTarget(context.Background(), id)
-	if got.Managed() || got.Host != "wyzer" {
+	if got.Managed() || got.Host != "host-b" {
 		t.Errorf("dry run changed the target: %+v", got)
 	}
 	if keys, _ := store.ListSSHKeys(context.Background()); len(keys) != 0 {
@@ -153,7 +153,7 @@ func TestMigrateSSH_Apply(t *testing.T) {
 		t.Fatalf("imported key = %+v, %v", k, err)
 	}
 
-	_, body2 := doJSON(t, "POST", base+"/api/v1/targets", token, map[string]any{"name": "wyzer2", "kind": "remote", "host": "wyzer2", "user": "orski"})
+	_, body2 := doJSON(t, "POST", base+"/api/v1/targets", token, map[string]any{"name": "host-b2", "kind": "remote", "host": "host-b2", "user": "orski"})
 	id2 := decodeTarget(t, body2).ID
 	_, dry, _ := migrate(t, base, token, id2, true)
 	if dry.Plan.Key.ExistingKeyID != k.ID {

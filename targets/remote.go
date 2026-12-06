@@ -78,7 +78,7 @@ type RemoteExecutor struct {
 // host/port/identity (e.g. a loopback sshtest server) without needing
 // fields on registry.Target that production connectivity doesn't need
 // (real targets are expected to resolve via the user's own ~/.ssh/config,
-// matching the design spec's "ssh wyzer"-style convention).
+// matching the design spec's "ssh host-b"-style convention).
 type RemoteOption func(*RemoteExecutor)
 
 func WithPort(port int) RemoteOption {
@@ -188,7 +188,7 @@ func (e *RemoteExecutor) destination() string {
 func (e *RemoteExecutor) baseArgs() []string {
 	args := append(e.configArgs(),
 		"-o", "BatchMode=yes",
-		// ssh's own warnings (a new known host, sc1's post-quantum key
+		// ssh's own warnings (a new known host, workhost's post-quantum key
 		// exchange notice) would otherwise land in RunOnce's output.
 		"-o", "LogLevel=ERROR",
 		"-o", "ConnectTimeout="+e.connectTimeout,

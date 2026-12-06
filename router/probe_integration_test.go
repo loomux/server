@@ -23,7 +23,7 @@ import (
 )
 
 // TestIntegration_ProbeResolvesAgentOffThePath runs the real probe
-// through a real shell (LOOM-79). The sc1 case: claude installed only in
+// through a real shell (LOOM-79). The workhost case: claude installed only in
 // ~/.local/bin, which a non-interactive shell's PATH doesn't include — and
 // the login-shell case, a CLI on a PATH only a login shell's profile sets
 // up. Both must resolve to an absolute path with the version it reports.

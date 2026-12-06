@@ -56,7 +56,7 @@ const (
 type Plugin struct {
 	ID string
 	// Name is the manifest's name ("kubernetes"); Label the instance's,
-	// unique ("wysekube").
+	// unique ("cluster-a").
 	Name  string
 	Label string
 	// Version and Protocol are the installed manifest's.

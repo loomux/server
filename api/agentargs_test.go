@@ -55,7 +55,7 @@ func TestTargetAgentArgs_SetShowReplace(t *testing.T) {
 	ctx := context.Background()
 
 	status, body := doJSON(t, http.MethodPost, srv.URL+"/api/v1/targets", token, map[string]any{
-		"name": "sc1", "kind": "remote", "host": "sc1.example", "user": "u",
+		"name": "workhost", "kind": "remote", "host": "workhost.example", "user": "u",
 		"agent_args": map[string]any{"claude-code": map[string]string{"model": "opus", "effort": "high"}},
 	})
 	if status != http.StatusCreated {
@@ -149,7 +149,7 @@ func TestAttachInfo_AgentArgs(t *testing.T) {
 	srv, _, store := newTestServer(t)
 	token, _ := login(t, srv.URL, testPassword)
 	ctx := context.Background()
-	target := &registry.Target{ID: "t1", Name: "sc1", Kind: registry.TargetKindRemote, Host: "sc1.example", User: "u",
+	target := &registry.Target{ID: "t1", Name: "workhost", Kind: registry.TargetKindRemote, Host: "workhost.example", User: "u",
 		AgentArgs: map[string]registry.AgentArgs{"claude-code": {Model: "sonnet", Effort: "low"}}}
 	if err := store.CreateTarget(ctx, target); err != nil {
 		t.Fatal(err)

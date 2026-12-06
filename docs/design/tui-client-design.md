@@ -1,6 +1,6 @@
 # Loomux — Terminal Client Design (LOOM-261)
 
-**Status:** draft for review, 2026-11-05; every open question decided by the user the same day (see "Decided") · **Ticket:** LOOM-261 (Vikunja Loomux id 2359, GitHub #488)
+**Status:** draft for review, 2026-11-05; every open question decided by the user the same day (see "Decided") · **Ticket:** LOOM-261 (GitHub #488)
 **Blocks:** LOOM-235, the cutover of command-center into a Loomux-managed pod (LOOM-225)
 
 ## Overview
@@ -129,7 +129,7 @@ Findings that shape the server work below:
  loomux · test                                       ● stream ok   ?=help
  NEEDS YOU (3) ─────────────────────────────────────────────────────────
  ▲ needs attention  cc-hub       "Bash command: kubectl rollout …"   2m
- ? offer            infra-lab    "Create workspace on sc1?"         9m
+ ? offer            infra-lab    "Create workspace on workhost?"         9m
  ⌨ held: laptop     cc-hub/2     "triage the inbox"                 1h
  RUNNING (1) ───────────────────────────────────────────────────────────
  ◐ running          loomux-web   "fix the flaky ConversationPage …" 30s
