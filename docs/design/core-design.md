@@ -12,7 +12,7 @@ without breaking the automated side.
 
 This formalizes and automates a pattern already used by hand today across
 this ecosystem: pasting kickoff prompts into fresh `claude` sessions across
-several dedicated tmux-backed workspaces (theWyseKube, jetone-infra,
+several dedicated tmux-backed workspaces (theWyseKube, example-org-infra,
 scds-infra, command-center itself), with results relayed back manually.
 Loomux is that loop, productized.
 
@@ -231,7 +231,7 @@ Every backend implementation must generate IDs this way to stay conformant
 with the shared test suite (see Testing strategy below).
 
 Workspaces are either **fixed** (pre-registered, e.g. mirroring today's
-theWyseKube/jetone-infra/scds-infra/command-center split) or **dynamic**
+theWyseKube/example-org-infra/scds-infra/command-center split) or **dynamic**
 (provisioned on demand — e.g. cloning a new repo).
 
 **Provisioning runs nothing the router model wrote** (LOOM-90). The router

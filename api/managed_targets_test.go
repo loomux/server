@@ -93,7 +93,7 @@ var testMasterKey = bytes.Repeat([]byte("k"), 32)
 func TestManagedTarget_CreateWithGeneratedKey(t *testing.T) {
 	base, token, store, _ := managedServer(t, testMasterKey)
 	status, body := doJSON(t, "POST", base+"/api/v1/targets", token, map[string]any{
-		"name": "wyzer box", "kind": "remote", "host": "wyzer.tail1234.ts.net", "user": "orski", "generate_ssh_key": true,
+		"name": "wyzer box", "kind": "remote", "host": "wyzer.example.invalid", "user": "orski", "generate_ssh_key": true,
 	})
 	if status != http.StatusCreated {
 		t.Fatalf("create: %d %s", status, body)

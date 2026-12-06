@@ -36,7 +36,7 @@ func testKey(t *testing.T) (pemText, publicLine string) {
 func baseConfig(t *testing.T, extra map[string]any) map[string]any {
 	t.Helper()
 	key, _ := testKey(t)
-	cfg := map[string]any{"engine": "ssh://docker@jet01.example:2222", "ssh_private_key": key, "bind_address": "100.64.0.5", "agent_image": "ghcr.io/loomux/agent:test"}
+	cfg := map[string]any{"engine": "ssh://docker@jet01.example:2222", "ssh_private_key": key, "bind_address": "192.0.2.5", "agent_image": "ghcr.io/loomux/agent:test"}
 	for k, v := range extra {
 		if v == nil {
 			delete(cfg, k)
@@ -73,7 +73,7 @@ func TestParseConfigDefaults(t *testing.T) {
 	if c.hostKey != nil {
 		t.Error("no ssh_host_key given, yet one is pinned")
 	}
-	if c.BindAddress != "100.64.0.5" || c.SSHProxy != protocol.SSHProxyDefault || c.Timezone != "UTC" || c.MaxEnvironments != 5 || c.Proxy != "" {
+	if c.BindAddress != "192.0.2.5" || c.SSHProxy != protocol.SSHProxyDefault || c.Timezone != "UTC" || c.MaxEnvironments != 5 || c.Proxy != "" {
 		t.Errorf("config = %+v", c)
 	}
 	if c.AgentImage != "ghcr.io/loomux/agent:test" {
@@ -82,10 +82,10 @@ func TestParseConfigDefaults(t *testing.T) {
 	if len(c.Sizes) != 3 || c.Sizes[0].Name != "small" || c.Sizes[2].Name != "large" {
 		t.Errorf("sizes = %+v", c.Sizes)
 	}
-	if c.addressTemplate() != "100.64.0.5" {
+	if c.addressTemplate() != "192.0.2.5" {
 		t.Errorf("address template = %q", c.addressTemplate())
 	}
-	if a := c.address(32768); a != (protocol.Address{Host: "100.64.0.5", Port: 32768, Proxy: protocol.SSHProxyDefault}) {
+	if a := c.address(32768); a != (protocol.Address{Host: "192.0.2.5", Port: 32768, Proxy: protocol.SSHProxyDefault}) {
 		t.Errorf("address = %+v", a)
 	}
 }
@@ -162,7 +162,7 @@ func TestParseConfigRejects(t *testing.T) {
 		"bind hostname":           {"bind_address": "jet01.example"},
 		"bind unspecified v4":     {"bind_address": "0.0.0.0"},
 		"bind unspecified v6":     {"bind_address": "::"},
-		"bind with port":          {"bind_address": "100.64.0.5:22"},
+		"bind with port":          {"bind_address": "192.0.2.5:22"},
 		"proxy http":              {"proxy": "http://127.0.0.1:1055"},
 		"proxy no port":           {"proxy": "socks5://127.0.0.1"},
 		"proxy with user":         {"proxy": "socks5://u:p@127.0.0.1:1055"},
@@ -177,7 +177,7 @@ func TestParseConfigRejects(t *testing.T) {
 	}
 	for name, extra := range cases {
 		t.Run(name, func(t *testing.T) {
-			cfg := map[string]any{"engine": "ssh://docker@jet01.example", "ssh_private_key": key, "bind_address": "100.64.0.5", "agent_image": "ghcr.io/loomux/agent:test", "ssh_proxy": "default", "timezone": "UTC", "max_environments": float64(5)}
+			cfg := map[string]any{"engine": "ssh://docker@jet01.example", "ssh_private_key": key, "bind_address": "192.0.2.5", "agent_image": "ghcr.io/loomux/agent:test", "ssh_proxy": "default", "timezone": "UTC", "max_environments": float64(5)}
 			for k, v := range extra {
 				if v == nil {
 					delete(cfg, k)

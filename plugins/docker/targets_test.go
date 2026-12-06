@@ -176,7 +176,7 @@ func TestLifecycle(t *testing.T) {
 }
 
 func TestAttachCommandForSSHEngine(t *testing.T) {
-	cfg, err := parseConfig(map[string]any{"engine": "ssh://docker@jet01.example:2200", "ssh_private_key": firstTestKey(t), "bind_address": "100.64.0.5", "agent_image": "x"})
+	cfg, err := parseConfig(map[string]any{"engine": "ssh://docker@jet01.example:2200", "ssh_private_key": firstTestKey(t), "bind_address": "192.0.2.5", "agent_image": "x"})
 	if err != nil {
 		t.Fatal(err)
 	}

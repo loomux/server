@@ -284,7 +284,7 @@ Three locks, each an admin's, all needed:
 
    With §10's (a)–(c), a trusted machine may reach exactly: kube-dns on
    53; the internet; RFC 1918 but the pod and service CIDRs, which is
-   the LAN (its VIP `192.168.0.26`, the Proxmox, odroid and seedbox
+   the LAN (its VIP `192.0.2.26`, the Proxmox, odroid and seedbox
    hosts) **and the cluster's nodes**, the API server's 6443 and the
    kubelets' 10250 among them (no ServiceAccount token is mounted, but
    what those ports grant anonymously is the machine's); and the

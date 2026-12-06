@@ -947,7 +947,7 @@ canaries are `none`'s alone. When `trusted_machines` names any machine and no po
 machine lets it out beyond kube-dns, check reports `trusted_egress_policy_missing` (warning): such a machine
 reaches kube-dns only. The machine shows `egress: trusted` wherever its plugin object does. What (e) opens, the
 tradeoff the designation accepts: the internet; all of RFC 1918 but the pod and service CIDRs, so the LAN, its
-VIP `192.168.0.26`, the Proxmox, odroid and seedbox hosts, and the **cluster's nodes**, with the API server's
+VIP `192.0.2.26`, the Proxmox, odroid and seedbox hosts, and the **cluster's nodes**, with the API server's
 6443 and the kubelets' 10250 (an agent pod mounts no ServiceAccount token, but anything those ports grant
 anonymously is the machine's); and the tailnet's `100.64.0.0/10`, which a pod reaches only if its node routes it
 (a subnet router, or the node on the tailnet). It stays closed to other pods (loomuxd, Ceph, other machines),

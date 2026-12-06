@@ -42,8 +42,8 @@ func migrationPlan(t *testing.T) *targets.SSHConfigPlan {
 		t.Fatal(err)
 	}
 	k.ID, k.Origin = "", registry.SSHKeyOriginImported
-	return &targets.SSHConfigPlan{Host: "wyzer.tail1234.ts.net", Port: 22, User: "orski", KeyFile: "/home/loomux/.ssh/id_ed25519",
-		Key: k, HostKeys: "wyzer.tail1234.ts.net " + strings.TrimPrefix(testHostKeyLine, strings.Fields(testHostKeyLine)[0]+" ")}
+	return &targets.SSHConfigPlan{Host: "wyzer.example.invalid", Port: 22, User: "orski", KeyFile: "/home/loomux/.ssh/id_ed25519",
+		Key: k, HostKeys: "wyzer.example.invalid " + strings.TrimPrefix(testHostKeyLine, strings.Fields(testHostKeyLine)[0]+" ")}
 }
 
 type migrateResponse struct {
