@@ -337,7 +337,7 @@ jobs:
   # job passed, each under :sha-<short>, :<version> (a release) and
   # :main (a main push; a hand-pushed tag on an older commit doesn't
   # move it), the server also under its legacy bare :<short> until
-  # theWyseKube pins versions. A version or sha tag is never re-pushed:
+  # the production cluster pins versions. A version or sha tag is never re-pushed:
   # one that exists for this commit under this run's version is reused
   # (a re-run), one under another version is left alone (a hand-pushed
   # MINOR on a released commit: its own build is pushed as the MINOR),

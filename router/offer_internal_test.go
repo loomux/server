@@ -62,7 +62,7 @@ func TestMentions(t *testing.T) {
 	}{
 		{"fix the loomux-web build", "loomux-web", true},
 		{"fix the loomux web build", "loomux-web", true},
-		{"look at jet01 connectivity test", "jet01_connectivity_test", true},
+		{"look at hosta connectivity test", "hosta_connectivity_test", true},
 		{"go", "go", false}, // too short to trust
 		{"nothing here", "loomux-web", false},
 	} {

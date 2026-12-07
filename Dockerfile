@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 #
 # Container image for loomuxd (LOOM-50). Published as
-# ghcr.io/loomux/server — theWyseKube's manifests pin that exact name.
+# ghcr.io/loomux/server — the cluster's manifests pin that exact name.
 #
 # The runtime base is NOT scratch/distroless, and that is load-bearing:
 # loomuxd shells out to real binaries at runtime — ssh (targets/remote.go),

@@ -22,7 +22,7 @@ their own doc comment says why they are test-only:
 > Production's `NewExecutor` passes none of these — they exist for tests to
 > point at a non-standard host/port/identity … real targets are expected to
 > resolve via the user's own `~/.ssh/config`, matching the design spec's
-> `"ssh wyzer"`-style convention.
+> `"ssh host-b"`-style convention.
 
 So **`$HOME/.ssh` is the configuration surface.** There is no environment
 variable for the key, the port, or the proxy. Everything below is about
@@ -73,7 +73,7 @@ override `StrictHostKeyChecking`, so an unrecognised host key produces
 can already reach the target:
 
 ```sh
-ssh-keyscan -H wyzer.example.internal > known_hosts
+ssh-keyscan -H host-b.example.internal > known_hosts
 ```
 
 Verify the fingerprints against the host before trusting the output;
@@ -336,7 +336,7 @@ answer that couldn't put the target back says so (`500`): check it.
 
 Once every target is managed and works, the mounted secret's key,
 `config` and `known_hosts` are no longer used. Retire them only then:
-in this deployment that's a theWyseKube change.
+in this deployment that's a cluster change.
 
 ## Follow-up: env-driven SSH options
 

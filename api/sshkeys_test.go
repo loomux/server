@@ -63,14 +63,14 @@ func TestSSHKeys_GenerateListDelete(t *testing.T) {
 	base, token, store := sshKeyServer(t, bytes.Repeat([]byte("k"), 32))
 	ctx := context.Background()
 
-	status, body := doJSON(t, "POST", base+"/api/v1/ssh-keys", token, map[string]string{"name": "wyzer"})
+	status, body := doJSON(t, "POST", base+"/api/v1/ssh-keys", token, map[string]string{"name": "host-b"})
 	if status != http.StatusCreated {
 		t.Fatalf("create: %d %s", status, body)
 	}
 	var created sshKeyJSON
 	_ = json.Unmarshal([]byte(body), &created)
-	if created.ID == "" || created.Name != "wyzer" || created.Type != "ssh-ed25519" || created.Origin != "generated" ||
-		!strings.HasSuffix(created.PublicKey, " loomux-wyzer") || created.UsedBy == nil {
+	if created.ID == "" || created.Name != "host-b" || created.Type != "ssh-ed25519" || created.Origin != "generated" ||
+		!strings.HasSuffix(created.PublicKey, " loomux-host-b") || created.UsedBy == nil {
 		t.Fatalf("created = %+v", created)
 	}
 	stored, err := store.GetSSHKey(ctx, created.ID)
@@ -93,7 +93,7 @@ func TestSSHKeys_GenerateListDelete(t *testing.T) {
 	}
 	assertNoPrivateKey(t, "list", body, stored)
 
-	if status, body = doJSON(t, "POST", base+"/api/v1/ssh-keys", token, map[string]string{"name": "wyzer"}); status != http.StatusConflict {
+	if status, body = doJSON(t, "POST", base+"/api/v1/ssh-keys", token, map[string]string{"name": "host-b"}); status != http.StatusConflict {
 		t.Errorf("duplicate name: %d %s, want 409", status, body)
 	}
 	if status, body = doJSON(t, "DELETE", base+"/api/v1/ssh-keys/"+created.ID, token, nil); status != http.StatusNoContent {
@@ -117,10 +117,10 @@ func TestSSHKeys_RefusesBadNames(t *testing.T) {
 
 func TestSSHKeys_InUseByATarget(t *testing.T) {
 	base, token, store := sshKeyServer(t, bytes.Repeat([]byte("k"), 32))
-	_, body := doJSON(t, "POST", base+"/api/v1/ssh-keys", token, map[string]string{"name": "wyzer"})
+	_, body := doJSON(t, "POST", base+"/api/v1/ssh-keys", token, map[string]string{"name": "host-b"})
 	var created sshKeyJSON
 	_ = json.Unmarshal([]byte(body), &created)
-	target := &registry.Target{ID: "t-1", Name: "wyzer", Kind: registry.TargetKindRemote, Host: "wyzer", User: "orski", SSHKeyRef: created.ID}
+	target := &registry.Target{ID: "t-1", Name: "host-b", Kind: registry.TargetKindRemote, Host: "host-b", User: "orski", SSHKeyRef: created.ID}
 	if err := store.CreateTarget(context.Background(), target); err != nil {
 		t.Fatal(err)
 	}
@@ -135,7 +135,7 @@ func TestSSHKeys_InUseByATarget(t *testing.T) {
 
 func TestSSHKeys_NoMasterKey(t *testing.T) {
 	base, token, _ := sshKeyServer(t, nil)
-	status, body := doJSON(t, "POST", base+"/api/v1/ssh-keys", token, map[string]string{"name": "wyzer"})
+	status, body := doJSON(t, "POST", base+"/api/v1/ssh-keys", token, map[string]string{"name": "host-b"})
 	if status != http.StatusServiceUnavailable || !strings.Contains(body, "LOOMUX_MASTER_KEY") {
 		t.Errorf("create without a master key: %d %s, want 503 naming LOOMUX_MASTER_KEY", status, body)
 	}

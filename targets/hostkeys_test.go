@@ -65,7 +65,7 @@ func TestScanAndPinHostKey(t *testing.T) {
 }
 
 func TestParseHostKeys(t *testing.T) {
-	keys, err := ParseHostKeys("# comment\n\nbox ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl\n")
+	keys, err := ParseHostKeys("# comment\n\nbox ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIArlU4rW+gZlxqktY2omeGHYgpNEedW5vhIQX2fVI9W1\n")
 	if err != nil || len(keys) != 1 || keys[0].Type != "ssh-ed25519" || !strings.HasPrefix(keys[0].Fingerprint, "SHA256:") {
 		t.Fatalf("ParseHostKeys = %+v, %v", keys, err)
 	}

@@ -24,7 +24,7 @@ func TestCancelTask_OnlyTheRunningTaskGoesThroughTheDispatch(t *testing.T) {
 		t.Fatalf("sqlite.Open: %v", err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
-	if err := store.CreateTarget(ctx, &registry.Target{ID: "t", Name: "jet01", Kind: registry.TargetKindLocal}); err != nil {
+	if err := store.CreateTarget(ctx, &registry.Target{ID: "t", Name: "host-a", Kind: registry.TargetKindLocal}); err != nil {
 		t.Fatalf("CreateTarget: %v", err)
 	}
 	for _, ws := range []string{"x", "y"} {

@@ -45,11 +45,11 @@ func newSSHConfigFixture(t *testing.T, configBody func(f *sshConfigFixture) stri
 }
 
 func (f *sshConfigFixture) hostBlock(extra string) string {
-	return "Host wyzer\n  HostName " + f.server.Host + "\n  Port " + strconv.Itoa(f.server.Port) +
+	return "Host host-b\n  HostName " + f.server.Host + "\n  Port " + strconv.Itoa(f.server.Port) +
 		"\n  IdentityFile " + filepath.Join(f.dir, "id_ed25519") + "\n  UserKnownHostsFile " + filepath.Join(f.dir, "known_hosts") + "\n" + extra
 }
 
-var configTarget = &registry.Target{ID: "t1", Name: "wyzer", Kind: registry.TargetKindRemote, Host: "wyzer", User: "loomux-test"}
+var configTarget = &registry.Target{ID: "t1", Name: "host-b", Kind: registry.TargetKindRemote, Host: "host-b", User: "loomux-test"}
 
 // LOOM-138: what the mounted config does for a config-mode target —
 // its alias resolved, its key and host key found — becomes a managed
@@ -83,7 +83,7 @@ func TestResolveSSHConfig_MigratesAWorkingTarget(t *testing.T) {
 	m := *s.opts.Managed
 	m.Keys = func(context.Context, string) (*registry.SSHKey, error) { return plan.Key, nil }
 	s.opts.Managed = &m
-	managed := &registry.Target{ID: "t1-managed", Name: "wyzer", Kind: registry.TargetKindRemote, Host: plan.Host, SSHPort: plan.Port,
+	managed := &registry.Target{ID: "t1-managed", Name: "host-b", Kind: registry.TargetKindRemote, Host: plan.Host, SSHPort: plan.Port,
 		User: plan.User, SSHKeyRef: plan.Key.ID, SSHProxy: plan.SSHProxy, HostKeys: plan.HostKeys}
 	e := s.executor(t, managed)
 	if out, err := e.RunOnce(context.Background(), "echo migrated"); err != nil || !strings.Contains(out, "migrated") {
@@ -108,8 +108,8 @@ func TestResolveSSHConfig_KeepsThePin(t *testing.T) {
 // A HostKeyAlias'd known_hosts entry is re-pinned under the real address
 // a managed target is checked against.
 func TestResolveSSHConfig_HostKeyAlias(t *testing.T) {
-	f := newSSHConfigFixture(t, func(f *sshConfigFixture) string { return f.hostBlock("  HostKeyAlias wyzer-alias\n") })
-	if err := os.WriteFile(filepath.Join(f.dir, "known_hosts"), []byte("wyzer-alias "+f.server.HostKey+"\n"), 0o600); err != nil {
+	f := newSSHConfigFixture(t, func(f *sshConfigFixture) string { return f.hostBlock("  HostKeyAlias host-b-alias\n") })
+	if err := os.WriteFile(filepath.Join(f.dir, "known_hosts"), []byte("host-b-alias "+f.server.HostKey+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	plan, err := targets.ResolveSSHConfig(context.Background(), configTarget, "")
@@ -202,7 +202,7 @@ func TestResolveSSHConfig_OnlyConfigModeRemotes(t *testing.T) {
 // stop the id_ed25519 beside it.
 func TestResolveSSHConfig_SkipsUnusableKeys(t *testing.T) {
 	f := newSSHConfigFixture(t, func(f *sshConfigFixture) string {
-		return "Host wyzer\n  HostName " + f.server.Host + "\n  Port " + strconv.Itoa(f.server.Port) +
+		return "Host host-b\n  HostName " + f.server.Host + "\n  Port " + strconv.Itoa(f.server.Port) +
 			"\n  IdentityFile " + filepath.Join(f.dir, "id_rsa") + "\n  IdentityFile " + filepath.Join(f.dir, "id_ed25519") +
 			"\n  UserKnownHostsFile " + filepath.Join(f.dir, "known_hosts") + "\n"
 	})

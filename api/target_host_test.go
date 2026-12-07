@@ -10,7 +10,7 @@ import (
 func TestTargets_HostGrammar(t *testing.T) {
 	srv, _, _ := newTestServer(t)
 	token, _ := login(t, srv.URL, testPassword)
-	for _, host := range []string{"box.example.net", "work_laptop", "10.0.0.7", "fd7a:115c::1"} {
+	for _, host := range []string{"box.example.net", "work_laptop", "10.0.0.7", "2001:db8::1"} {
 		if _, status := createTarget(t, srv.URL, token, map[string]any{"name": "ok-" + host, "kind": "remote", "host": host, "user": "loomux"}); status != http.StatusCreated {
 			t.Errorf("create with host %q: %d, want 201", host, status)
 		}

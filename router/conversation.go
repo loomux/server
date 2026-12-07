@@ -178,8 +178,8 @@ func ApplyAffinity(d Decision, open *OpenTaskSnapshot) (out Decision, overridden
 // A message merely repeating an earlier one ("continue") cuts nothing.
 //
 // Only turns that ran on a target of the same purpose as workspaceID's
-// are kept (command-center decision, 2026-10-05): work context, such as
-// sc1's, never reaches a personal machine's agent, nor the reverse.
+// are kept (design decision, 2026-10-05): work context, such as
+// workhost's, never reaches a personal machine's agent, nor the reverse.
 // Where a turn ran is its messages' Origin, recorded when it was logged,
 // so a deleted workspace's turns keep theirs. Turns that touched no
 // target (the router's own answers) are kept; a turn of unknown origin

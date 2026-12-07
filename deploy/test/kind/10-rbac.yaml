@@ -1,7 +1,7 @@
 # The plugin's credential: the verbs design §8 lists, in the agents
-# namespace only; what theWyseKube's manifests grant (its PR #25), and
+# namespace only; what the production cluster's manifests grant, and
 # networkpolicies list, which the deny-all check reads (LOOM-201) and
-# theWyseKube's Role must gain before a plugin with it is deployed. CI
+# the production cluster's Role must gain before a plugin with it is deployed. CI
 # runs the plugin with a kubeconfig made from this ServiceAccount's
 # token (kubeconfig-for-sa.sh), so a verb the plugin needs and this
 # Role lacks fails the integration test. Keep it in step with the real

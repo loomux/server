@@ -24,7 +24,7 @@ func (h *commandHarness) offerCommand(t *testing.T) *registry.Confirmation {
 	t.Helper()
 	h.decideCommand("df -h")
 	h.outputs["df -h"] = "plenty"
-	if _, err := h.r.Dispatch(context.Background(), "conv-1", "how much disk is free on jet01?"); err != nil {
+	if _, err := h.r.Dispatch(context.Background(), "conv-1", "how much disk is free on host-a?"); err != nil {
 		t.Fatalf("Dispatch: %v", err)
 	}
 	confs := h.confirmations(t)
@@ -39,7 +39,7 @@ func (h *commandHarness) offerCommand(t *testing.T) *registry.Confirmation {
 func TestConfirmation_ApproveFromTheCard(t *testing.T) {
 	h := newCommandHarness(t)
 	c := h.offerCommand(t)
-	if c.Kind != registry.ConfirmationRunCommand || c.Command != "df -h" || c.TargetName != "jet01" ||
+	if c.Kind != registry.ConfirmationRunCommand || c.Command != "df -h" || c.TargetName != "host-a" ||
 		c.TargetID != h.target.ID || c.Status != registry.ConfirmationPending || c.ExpiresAt.IsZero() {
 		t.Fatalf("offer = %+v", c)
 	}

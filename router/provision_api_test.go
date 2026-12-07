@@ -71,7 +71,7 @@ func TestProvisionWorkspaceAPI_Idempotent(t *testing.T) {
 		t.Errorf("workspaces = %d, want 1", n)
 	}
 
-	other := &registry.Target{ID: uuid.NewString(), Name: "jet02", Kind: registry.TargetKindLocal}
+	other := &registry.Target{ID: uuid.NewString(), Name: "host-c", Kind: registry.TargetKindLocal}
 	if err := h.store.CreateTarget(ctx, other); err != nil {
 		t.Fatal(err)
 	}

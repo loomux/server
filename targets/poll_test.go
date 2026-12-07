@@ -91,7 +91,7 @@ func TestRemoteExecutor_PollWithoutTmuxServer(t *testing.T) {
 // a wrapper that hid Poll would quietly bring back two ssh operations per
 // waiting turn a second.
 func TestNewExecutorWith_RemoteIsPoller(t *testing.T) {
-	target := &registry.Target{ID: "t", Name: "jet01", Kind: registry.TargetKindRemote, Host: "jet01", User: "loomux"}
+	target := &registry.Target{ID: "t", Name: "host-a", Kind: registry.TargetKindRemote, Host: "host-a", User: "loomux"}
 	exec, err := targets.NewExecutorWith(target, targets.ExecutorOptions{Metrics: metrics.NewDiscard(), KnownHostsDir: t.TempDir()})
 	if err != nil {
 		t.Fatalf("NewExecutorWith: %v", err)

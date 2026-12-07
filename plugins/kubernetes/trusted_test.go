@@ -62,11 +62,11 @@ func TestTrustedMachinesConfig(t *testing.T) {
 	if len(cfg.TrustedMachines) != 0 || cfg.trusted("cc") || cfg.trusted("") {
 		t.Errorf("by default no machine is trusted: %+v", cfg.TrustedMachines)
 	}
-	cfg, err = parseConfig(baseConfig(t, map[string]any{"trusted_machines": " cc, command center ,,cc"}))
+	cfg, err = parseConfig(baseConfig(t, map[string]any{"trusted_machines": " cc, build hub ,,cc"}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(cfg.TrustedMachines, []string{"cc", "command center"}) || !cfg.trusted("cc") || !cfg.trusted(" command center ") || cfg.trusted("c") {
+	if !slices.Equal(cfg.TrustedMachines, []string{"cc", "build hub"}) || !cfg.trusted("cc") || !cfg.trusted(" build hub ") || cfg.trusted("c") {
 		t.Errorf("trusted machines = %q", cfg.TrustedMachines)
 	}
 	for name, v := range map[string]any{"a list": []any{"cc"}, "a newline": "cc\nhub", "a boolean": true} {

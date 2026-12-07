@@ -1,6 +1,6 @@
 # Target onboarding without an SSH config (LOOM-138)
 
-**Status:** approved 2026-10-08 with all five recommendations below · **Ticket:** LOOM-138 (Vikunja Loomux #105 / id 1433)
+**Status:** approved 2026-10-08 with all five recommendations below · **Ticket:** LOOM-138
 **Builds on:** LOOM-114 (host-key scan/pin/test, migration `00021_target_ssh`), the credential vault's
 AES-256-GCM encryption (`registry/sqlite/crypto.go`, `LOOMUX_MASTER_KEY`).
 
@@ -102,7 +102,7 @@ New fields on target responses:
 ```jsonc
 "ssh_mode": "managed" | "config",
 "ssh_key": { "id": "…", "name": "…", "type": "ssh-ed25519", "fingerprint": "SHA256:…",
-             "public_key": "ssh-ed25519 AAAA… loomux-test-wyzer" } | null,
+             "public_key": "ssh-ed25519 AAAA… loomux-test-host-b" } | null,
 "ssh_proxy": "default" | "none",
 "ready": false, "next_step": "pin_host_key" | "authorize_key" | null   // onboarding progress
 ```
@@ -155,7 +155,7 @@ targets show a "Uses the deployment's SSH config — Migrate" badge.
 
 Migrated targets need no change on the machines themselves (same key, same host key). Fresh per-target keys
 can then be rotated in at leisure. Once every target is managed and tested, **retiring the seeded secret** is
-a separate step that needs the user's OK: a handoff to command-center to drop `22-loomuxd-ssh` (the Tailscale
+a separate step that needs the user's OK: a handoff to the orchestration workspace to drop `22-loomuxd-ssh` (the Tailscale
 secret stays) and set `LOOMUX_SSH_PROXY`; the entrypoint's copy step stays harmless when the mount is absent.
 
 ## Threat model

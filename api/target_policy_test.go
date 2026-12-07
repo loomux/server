@@ -41,7 +41,7 @@ func targetRequestJSON(t *testing.T, method, url, token string, body map[string]
 func TestTargetPolicy_API(t *testing.T) {
 	srv, _, _ := newTestServer(t)
 	token, _ := login(t, srv.URL, testPassword)
-	base := map[string]any{"name": "sc1", "kind": "remote", "host": "sc1", "user": "u"}
+	base := map[string]any{"name": "workhost", "kind": "remote", "host": "workhost", "user": "u"}
 
 	def, status := targetRequestJSON(t, http.MethodPost, srv.URL+"/api/v1/targets", token, base)
 	if status != http.StatusCreated {
@@ -143,7 +143,7 @@ func TestTargetPolicy_KeepIdleSessions(t *testing.T) {
 func TestTargetPolicy_UnknownAgentType(t *testing.T) {
 	srv, _, _ := newTestServer(t, api.WithAgentTypes([]string{"claude-code", "codex"}))
 	token, _ := login(t, srv.URL, testPassword)
-	base := map[string]any{"name": "jet01", "kind": "remote", "host": "jet01", "user": "u"}
+	base := map[string]any{"name": "host-a", "kind": "remote", "host": "host-a", "user": "u"}
 
 	bad := map[string]any{"allowed_agent_types": []string{"claude-code", "claude"}}
 	for k, v := range base {
@@ -167,7 +167,7 @@ func TestTargetPolicy_UnknownAgentType(t *testing.T) {
 	if status != http.StatusCreated {
 		t.Fatalf("create with a known agent type: status %d", status)
 	}
-	bad["name"] = "jet01"
+	bad["name"] = "host-a"
 	if _, status := targetRequestJSON(t, http.MethodPut, srv.URL+"/api/v1/targets/"+created.ID, token, bad); status != http.StatusBadRequest {
 		t.Fatalf("update with an unknown agent type: status %d, want 400", status)
 	}

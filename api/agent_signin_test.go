@@ -97,7 +97,7 @@ func signInServer(t *testing.T) (string, string, registry.Store, *fakeSignIns, *
 		return []api.Option{api.WithAgentSignIns(signIns)}
 	})
 	token, _ := login(t, srv.URL, testPassword)
-	target := &registry.Target{ID: uuid.NewString(), Name: "jet01", Kind: registry.TargetKindRemote, Host: "jet01.example", User: "dev"}
+	target := &registry.Target{ID: uuid.NewString(), Name: "host-a", Kind: registry.TargetKindRemote, Host: "host-a.example", User: "dev"}
 	if err := store.CreateTarget(context.Background(), target); err != nil {
 		t.Fatalf("CreateTarget: %v", err)
 	}
@@ -168,7 +168,7 @@ func TestListTargetAgents_Auth(t *testing.T) {
 		t.Fatalf("sign_in = %+v", a.SignIn)
 	}
 	if len(a.SignIn.AttachCommands) != 1 || a.SignIn.AttachCommands[0].Via != "ssh" ||
-		!strings.Contains(a.SignIn.AttachCommands[0].Command, "dev@jet01.example") ||
+		!strings.Contains(a.SignIn.AttachCommands[0].Command, "dev@host-a.example") ||
 		!strings.Contains(a.SignIn.AttachCommands[0].Command, "loomux-signin-claude-code") {
 		t.Errorf("attach_commands = %+v, want the ssh form", a.SignIn.AttachCommands)
 	}
@@ -284,7 +284,7 @@ func TestAgentSignIn_ProbeAfterSignInHasNoLoginURL(t *testing.T) {
 		return []api.Option{api.WithAgentSignIns(signIns), api.WithTargetProber(prober)}
 	})
 	token, _ := login(t, srv.URL, testPassword)
-	target := &registry.Target{ID: uuid.NewString(), Name: "jet01", Kind: registry.TargetKindRemote, Host: "jet01.example", User: "dev"}
+	target := &registry.Target{ID: uuid.NewString(), Name: "host-a", Kind: registry.TargetKindRemote, Host: "host-a.example", User: "dev"}
 	if err := store.CreateTarget(context.Background(), target); err != nil {
 		t.Fatal(err)
 	}
@@ -400,7 +400,7 @@ func TestAgentSignIn_Close(t *testing.T) {
 func TestAgentSignIn_NotConfigured(t *testing.T) {
 	srv, _, store := newTestServer(t)
 	token, _ := login(t, srv.URL, testPassword)
-	target := &registry.Target{ID: "t1", Name: "jet01", Kind: registry.TargetKindLocal}
+	target := &registry.Target{ID: "t1", Name: "host-a", Kind: registry.TargetKindLocal}
 	if err := store.CreateTarget(context.Background(), target); err != nil {
 		t.Fatal(err)
 	}

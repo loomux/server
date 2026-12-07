@@ -52,12 +52,12 @@ func TestRecordTaskTransition_UpdatesGauges(t *testing.T) {
 
 func TestSetTargetUp_SetsGauge(t *testing.T) {
 	m := metrics.NewDiscard()
-	m.SetTargetUp("jet01", "remote", true)
+	m.SetTargetUp("host-a", "remote", true)
 	m.SetTargetUp("local", "local", false)
 
 	body := scrape(t, m)
-	if !strings.Contains(body, `loomux_target_up{kind="remote",target="jet01"} 1`) {
-		t.Errorf("expected jet01 up gauge in body:\n%s", body)
+	if !strings.Contains(body, `loomux_target_up{kind="remote",target="host-a"} 1`) {
+		t.Errorf("expected host-a up gauge in body:\n%s", body)
 	}
 	if !strings.Contains(body, `loomux_target_up{kind="local",target="local"} 0`) {
 		t.Errorf("expected local down gauge in body:\n%s", body)

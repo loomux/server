@@ -23,7 +23,7 @@ import (
 
 // TestLoad_TargetOpLatency measures target-op latency while 1, 5 and 10
 // marker-tier turns wait on one remote target whose every ssh operation
-// costs loadLatency, the SOCKS path to jet01 (LOOM-254, LOOM-234 F7). It
+// costs loadLatency, the SOCKS path to host-a (LOOM-254, LOOM-234 F7). It
 // runs the real Detector at its production intervals, plus a foreground
 // HasSession every second as the router and API would make. Opt-in, as it
 // takes a while: LOOMUX_LOAD=1 (LOOMUX_LOAD_SECONDS per scenario, default

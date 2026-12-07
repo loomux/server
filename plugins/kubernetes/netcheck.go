@@ -24,7 +24,7 @@ import (
 // egress "none" machine by the §10 policies, tries the API server,
 // kube-dns beyond port 53, the link-local metadata address and the
 // internet and exits 10, 14, 13, 11 or 0. A new pod can be unconfined for a moment while the engine learns
-// its address (about 2 s with kube-network-policies on theWyseKube,
+// its address (about 2 s with kube-network-policies on the cluster,
 // measured 2026-10-13), so the canary tries a target that answers
 // again, canaryAttempts times a second apart, before it calls it
 // reachable. The canary's verdict stands only with the policies'

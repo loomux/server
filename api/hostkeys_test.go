@@ -12,7 +12,7 @@ import (
 	"github.com/Loomux/server/targets"
 )
 
-const testHostKeyLine = "box ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl"
+const testHostKeyLine = "box ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIArlU4rW+gZlxqktY2omeGHYgpNEedW5vhIQX2fVI9W1"
 
 // LOOM-114: a scan trusts nothing; a pin must name a fingerprint the
 // target's latest scan returned; unpin goes back to the mounted

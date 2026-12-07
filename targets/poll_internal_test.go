@@ -68,7 +68,7 @@ func (p *fakePoller) Poll(context.Context, PollRequest) (*PollResult, error) {
 func TestMetricsExecutor_KeepsPoller(t *testing.T) {
 	m := metrics.NewDiscard()
 	inner := &fakePoller{}
-	wrapped, ok := newMetricsExecutor(inner, m, "remote", "jet01").(Poller)
+	wrapped, ok := newMetricsExecutor(inner, m, "remote", "host-a").(Poller)
 	if !ok {
 		t.Fatal("wrapped Poller isn't a Poller")
 	}

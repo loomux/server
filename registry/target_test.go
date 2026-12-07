@@ -19,7 +19,7 @@ func TestTargetValidate(t *testing.T) {
 	}{
 		{
 			name:   "valid local",
-			target: registry.Target{Name: "jet01", Kind: registry.TargetKindLocal},
+			target: registry.Target{Name: "host-a", Kind: registry.TargetKindLocal},
 		},
 		{
 			name:   "valid remote",
@@ -88,7 +88,7 @@ func TestTargetValidate(t *testing.T) {
 		},
 		{
 			name:   "valid user and IPv6 host",
-			target: registry.Target{Name: "x", Kind: registry.TargetKindRemote, Host: "fd7a:115c::1", User: "deploy_user-2.x"},
+			target: registry.Target{Name: "x", Kind: registry.TargetKindRemote, Host: "2001:db8::1", User: "deploy_user-2.x"},
 		},
 		{
 			name:    "unknown relay policy",
@@ -213,7 +213,7 @@ func TestTargetValidate_ManagedHost(t *testing.T) {
 	managed := func(host string) registry.Target {
 		return registry.Target{Name: "x", Kind: registry.TargetKindRemote, Host: host, User: "u", SSHKeyRef: "key-1"}
 	}
-	for _, host := range []string{"wyzer", "wyzer.tail1234.ts.net", "10.0.0.7", "fd7a:115c:a1e0::1", "a-b.c-d", "x1"} {
+	for _, host := range []string{"host-b", "host-b.example.invalid", "10.0.0.7", "2001:db8::1", "a-b.c-d", "x1"} {
 		tgt := managed(host)
 		if err := tgt.Validate(); err != nil {
 			t.Errorf("host %q refused: %v", host, err)
@@ -239,9 +239,9 @@ func TestTargetValidate_ManagedHost(t *testing.T) {
 // The zone is an interface name or index and nothing else: the host is
 // expanded into a managed target's ProxyCommand, which a shell runs.
 func TestTargetValidate_TrailingDotAndZone(t *testing.T) {
-	ok := []string{"wyzer.example.net.", "a.", "fe80::1%eth0", "fe80::1%2", "FE80::a:b%enp3s0", "fe80::1%br-lan", "fe80::1%eth0.100", "fe80::1%wlan_0"}
+	ok := []string{"host-b.example.net.", "a.", "fe80::1%eth0", "fe80::1%2", "FE80::a:b%enp3s0", "fe80::1%br-lan", "fe80::1%eth0.100", "fe80::1%wlan_0"}
 	bad := []string{".", "..", "a..", ".a.", "fe80::1%", "fe80::1%%h", "fe80::1%-x", "fe80::1%eth0;id", "fe80::1%eth 0", "fe80::1%$(id)",
-		"fe80::1%" + strings.Repeat("a", 65), "[fe80::1%eth0]", "::1%lo", "fd7a:115c::1%eth0", "10.0.0.7%eth0", "box%eth0"}
+		"fe80::1%" + strings.Repeat("a", 65), "[fe80::1%eth0]", "::1%lo", "2001:db8::1%eth0", "10.0.0.7%eth0", "box%eth0"}
 	for _, managed := range []bool{false, true} {
 		target := func(host string) registry.Target {
 			tgt := registry.Target{Name: "x", Kind: registry.TargetKindRemote, Host: host, User: "u"}

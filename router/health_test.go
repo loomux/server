@@ -27,7 +27,7 @@ type healthScript struct {
 func (h *availabilityHarness) scriptHealth(hs *healthScript) {
 	h.exec.runOnce = func(command string) (string, error) {
 		if hs.unreachable {
-			return "", fmt.Errorf("%w: ssh: connect to host jet01 port 22: Connection timed out", targets.ErrUnreachable)
+			return "", fmt.Errorf("%w: ssh: connect to host host-a port 22: Connection timed out", targets.ErrUnreachable)
 		}
 		if strings.Contains(command, router.HealthProbeTmuxPrefix) {
 			hs.probes++
@@ -140,7 +140,7 @@ func TestDispatch_RecordedUnreachable_FailsFastWithReason(t *testing.T) {
 	if !errors.As(err, &unhealthy) || !errors.Is(err, targets.ErrUnreachable) {
 		t.Fatalf("Dispatch err = %v, want a TargetUnhealthyError wrapping ErrUnreachable", err)
 	}
-	if !strings.Contains(err.Error(), "jet01") || !strings.Contains(err.Error(), "Connection timed out") {
+	if !strings.Contains(err.Error(), "host-a") || !strings.Contains(err.Error(), "Connection timed out") {
 		t.Errorf("err = %q, want the target and the fresh probe's reason", err)
 	}
 	if got := router.ClassifyError(err); got != registry.ErrorClassTargetUnreachable {
@@ -258,7 +258,7 @@ func TestRunCommand_RecordedUnreachable_FailsFast(t *testing.T) {
 	h.scriptHealth(&healthScript{unreachable: true})
 	h.decide(router.Decision{Action: router.ActionRunCommand, TargetID: h.target.ID, Command: "uptime"})
 
-	_, err := h.r.Dispatch(context.Background(), "conv-1", "run `uptime` on jet01")
+	_, err := h.r.Dispatch(context.Background(), "conv-1", "run `uptime` on host-a")
 	var unhealthy *router.TargetUnhealthyError
 	if !errors.As(err, &unhealthy) {
 		t.Fatalf("Dispatch err = %v, want a TargetUnhealthyError", err)

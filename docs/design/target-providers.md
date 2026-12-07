@@ -1,8 +1,8 @@
 # Target providers as plugins: dedicated agent machines on demand (LOOM-178)
 
 **Status:** revised draft for approval, 2026-10-08 (revision 2: a plugin system, per the user's feedback
-through command-center; revision 1 is in this file's history) · **Ticket:** LOOM-178 (Vikunja Loomux #145 /
-id 1475), the first step of epic LOOM-177 (Loomux #144) · **Sub-issues it must leave startable:** LOOM-179
+through the orchestration workspace; revision 1 is in this file's history) · **Ticket:** LOOM-178,
+the first step of epic LOOM-177 · **Sub-issues it must leave startable:** LOOM-179
 Kubernetes plugin (#146), LOOM-180 Docker plugin (#147)
 **Builds on:** LOOM-138 managed SSH keys, pins and the in-process agent (`docs/design/target-onboarding.md`,
 merged as #280, #294, #301); LOOM-141 local targets off in the image; LOOM-114 host-key pinning; LOOM-89/90
@@ -26,7 +26,7 @@ A target is a machine Loomux runs agents on. There are two ways to get one:
 
 This document designs the plugin system (§1), what a created machine is and how it becomes a target (§2),
 the agent image that runs in it (§3), the threat model (§4), the API and UI (§5–§7), the two first-party
-plugins (§8, §9), what theWyseKube needs (§10), the PR plan and tests (§11, §12), and the open questions
+plugins (§8, §9), what the cluster needs (§10), the PR plan and tests (§11, §12), and the open questions
 with recommendations (§13, §14).
 
 ## What main has today (read at `397632d`, rebased onto `f1f7b74`)
@@ -35,7 +35,7 @@ with recommendations (§13, §14).
   (`targets/remote.go`), in one of two modes: `config` (the mounted `~/.ssh/config`) or **managed** (LOOM-138:
   a Loomux-generated ed25519 key served by a read-only in-process agent, `-F /dev/null`, a pin required before
   any connection, `LOOMUX_SSH_PROXY` relayed by loomuxd itself unless `ssh_proxy: none`). TEST already runs
-  managed targets (wyzer, jet01).
+  managed targets (host-b, host-a).
 - **Workspaces** are directories under a target's `workspace_root` (`$HOME/loomux-workspaces` by default),
   provisioned by a Go-built POSIX script that confines the resolved path to the root (LOOM-90, LOOM-153).
 - **Agents** are launched per turn with everything on the command line (`agents/`, `router.launchAgent`);
@@ -51,11 +51,11 @@ with recommendations (§13, §14).
 - **Signed artifacts**: LOOM-118 verifies the web bundle's GitHub build-provenance attestation against
   Sigstore's trust root (`webbundle/attest.go`, `sigstore-go`), pinned to one workflow identity. The same
   verifier applies to plugin artifacts.
-- **The image** (`Dockerfile`, Alpine, uid 10001) is deployed by theWyseKube's manifests
+- **The image** (`Dockerfile`, Alpine, uid 10001) is deployed by the cluster's manifests
   (`services/base/loomux`, `loomux-prod`): one Deployment with a userspace Tailscale sidecar (SOCKS5 on
   `127.0.0.1:1055`), a Ceph RBD PVC for the database, `fsGroup: 10001`, seccomp `RuntimeDefault`, no
   ServiceAccount of its own. The cluster is Talos Linux, Kubernetes v1.33, Ceph RBD (`ceph-rbd-sc`), Flux.
-  theWyseKube is checking which CNI it runs and whether NetworkPolicy is enforced; command-center forwards
+  The cluster is checking which CNI it runs and whether NetworkPolicy is enforced; the orchestration workspace forwards
   the answer (it affects §4 and recommendation 12).
 - **The API v1 contract** is additions-only from 1.0 (`api/testdata/api-v1-contract.txt`); `GET
   /targets/{id}` and `POST /workspaces` are listed as addable later (freeze review, section E).
@@ -122,7 +122,7 @@ plugins ship three ways from the same build: bundled as binaries in the loomuxd 
 or bare-binary deployment installs them from the UI with no deployment change), as signed release assets
 (for a bare binary that wants a newer plugin than its image), and as their own container images
 (`ghcr.io/loomux/plugin-kubernetes`, `ghcr.io/loomux/plugin-docker`) for the sidecar form. **On Kubernetes the
-sidecar form is the recommended production shape**, and the one theWyseKube should use (§10): it is the only
+sidecar form is the recommended production shape**, and the one the cluster should use (§10): it is the only
 form in which loomuxd's container never holds the ServiceAccount token, so a compromise of loomuxd's HTTP
 surface cannot be turned into arbitrary Kubernetes API calls, only into the protocol's own operations, which
 the plugin confines to its labelled objects.
@@ -309,7 +309,7 @@ explicit, why permissions are shown, and why first-party plugins are the ones bu
 CREATE TABLE plugins (
   id             TEXT PRIMARY KEY,
   name           TEXT NOT NULL,                 -- manifest name ("kubernetes")
-  label          TEXT NOT NULL UNIQUE,          -- the instance's name ("wysekube", "jet01")
+  label          TEXT NOT NULL UNIQUE,          -- the instance's name ("cluster-a", "host-a")
   version        TEXT NOT NULL,                 -- installed manifest version
   protocol       TEXT NOT NULL,                 -- "loomux-plugin/1"
   source         TEXT NOT NULL CHECK (source IN ('bundled','dir','socket')),
@@ -587,9 +587,9 @@ below join the "admin-only once there are roles" list the freeze review keeps (s
 | **The docker socket inside an agent container** | never mounted; the plugin talks to the engine from its own process, and the agent image has no docker client. Agent containers get `--cap-drop ALL`, `--security-opt no-new-privileges`, a non-root user, `--read-only`, `--pids-limit` |
 | **An agent reaching loomuxd** (its API, its database PVC, its SOCKS sidecar) or the cluster | agents live in **another namespace** (`loomux-agents`) with a default-deny ingress NetworkPolicy (only loomuxd's pod may reach 2222) and an egress policy that allows kube-dns and the internet but **denies the cluster CIDRs, RFC 1918, the Tailscale CGNAT range, link-local and loopback** (`ipBlock` with `except`), so a pod can't reach the API server, loomuxd, Ceph, the LAN or the tailnet. Egress `none` cuts the internet too. **This depends on a policy engine** (next row) |
 | **A trusted machine** (egress `trusted`, LOOM-226) reaching the LAN, the nodes and the tailnet | by design, for the machines an admin names: off unless the cluster has policy (e) (§10 item 6) **and** the plugin's `trusted_machines` lists the target's name **and** the create asks for it; never a default; logged by the host and the plugin; withdrawn by taking the name out (the machine turns `error`, can't start) or, at once, by deleting (e). Still no ServiceAccount token, no other pods or Services, no metadata address. Its agent can do on the LAN what the LAN lets anyone do, so a trusted machine should run only what you would run on a LAN host |
-| **NetworkPolicy not enforced** (theWyseKube today: Talos-default Flannel v0.27.4 with no policy controller; a deny-all policy was proven to block nothing) | the Kubernetes plugin's `check` **tests enforcement** (§8): it runs a short canary pod labelled `egress=none` that tries to reach the API server's ClusterIP and an external address and exits with the result, read from the pod's status (no exec). Not enforced ⇒ a warning on the plugin and on every machine it makes ("Network isolation is not enforced on this cluster: agents can reach cluster services, the LAN and the tailnet"), the `egress` choice is withdrawn from `targets.describe` (so the UI can't offer `none` and the user can't believe a machine is confined), and the plugin's setting `require_network_policy` (default `false`) decides whether machines may be created at all; **set it to `true` for production** (§10). An engine (theWyseKube's first choice is kube-network-policies, a policy-only nftables DaemonSet) makes the warning go away on the next `check` |
+| **NetworkPolicy not enforced** (the cluster today: Talos-default Flannel v0.27.4 with no policy controller; a deny-all policy was proven to block nothing) | the Kubernetes plugin's `check` **tests enforcement** (§8): it runs a short canary pod labelled `egress=none` that tries to reach the API server's ClusterIP and an external address and exits with the result, read from the pod's status (no exec). Not enforced ⇒ a warning on the plugin and on every machine it makes ("Network isolation is not enforced on this cluster: agents can reach cluster services, the LAN and the tailnet"), the `egress` choice is withdrawn from `targets.describe` (so the UI can't offer `none` and the user can't believe a machine is confined), and the plugin's setting `require_network_policy` (default `false`) decides whether machines may be created at all; **set it to `true` for production** (§10). An engine (the cluster's first choice is kube-network-policies, a policy-only nftables DaemonSet) makes the warning go away on the next `check` |
 | **An agent reaching another agent's machine** | default-deny ingress between pods in the namespace; `enable_icc=false` on Docker |
-| **An agent escaping the container** | Pod Security Admission `restricted` on the namespace: `runAsNonRoot`, seccomp `RuntimeDefault`, all capabilities dropped, no privilege escalation, read-only root, no host namespaces or host paths; the plugin's pod spec is written to pass `restricted` and CI asserts it. A sandboxed runtime (gVisor/Kata `RuntimeClass`) isn't in theWyseKube today and is left as a later plugin setting (open question 14) |
+| **An agent escaping the container** | Pod Security Admission `restricted` on the namespace: `runAsNonRoot`, seccomp `RuntimeDefault`, all capabilities dropped, no privilege escalation, read-only root, no host namespaces or host paths; the plugin's pod spec is written to pass `restricted` and CI asserts it. A sandboxed runtime (gVisor/Kata `RuntimeClass`) isn't in the cluster today and is left as a later plugin setting (open question 14) |
 | **Resource exhaustion** (a runaway build, a fork bomb, a full disk) | requests and limits from the chosen size, `pids` limit, PVC size; a `ResourceQuota` and `LimitRange` on the namespace cap the total; `max_environments` per plugin instance caps the count, enforced by the host's atomic admission of the environment row (§1.9; each plugin also counts, per process, which also catches the machines the host has no row for); the 1 GiB free rule keeps provisioning off a full volume |
 | **Secret exposure** | the managed private key stays in the host (in-process agent, LOOM-138); the machine's host private key is stored encrypted in the registry and placed in the machine via a Secret only the plugin's Role can read, mounted into only that pod; the `authorized_keys` line is public material. Plugin secrets are write-only through the API, and **text a plugin produces is scrubbed of the plugin's own configured secret values** before it is stored, shown or logged: its stderr lines, RPC error messages and check problems reach `status_reason`, `instance_reason`, `check.problems` and the log only after that pass (the LOOM-156/157 redaction, applied with the plugin's secrets). Vault values reach the pane's environment at launch, as on every target, and are visible to that agent by design, never written to the volume by Loomux. Pod names, labels and annotations carry ids and the target name, never hosts, users or key material |
 | **A compromised agent image** (supply chain of three npm packages) | exact version pins, `DISABLE_AUTOUPDATER`, the image rebuilt only by a reviewed PR, pinned by digest in the plugin's configuration, scanned in CI (`trivy`, fail on critical) |
@@ -706,7 +706,7 @@ two-way choice:
   progress strip driven by `GET /targets/{id}`: Creating → Starting → Ready, or an error with the plugin's
   reason and a **Retry** (recreate) button.
 
-A created machine's card carries a badge **Created by Kubernetes · wysekube** (`plugin.label`), `medium ·
+A created machine's card carries a badge **Created by Kubernetes · cluster-a** (`plugin.label`), `medium ·
 keeps data`, the usual health line, its warnings, and actions **Stop**/**Start** (with `targets.stop_start`),
 **Update** (only when `update_available`, with the configured image named), **Delete** (a confirmation
 listing the workspaces and saying the data goes with it; for a detached machine, that the machine itself must
@@ -844,7 +844,7 @@ reconciles on every probe already, there are no `apps` RBAC verbs to grant, and 
 would still need the same volume and address handling (open question 9).
 
 **The network-isolation check.** NetworkPolicy is only as real as the cluster's policy engine, and
-theWyseKube has none today (Talos-default Flannel, no policy controller: a deny-all policy was proven to
+the cluster has none today (Talos-default Flannel, no policy controller: a deny-all policy was proven to
 block nothing). So `plugin.check` **tests enforcement rather than assuming it**: it creates a short-lived
 canary pod `lx-netcheck-<rand>` from the agent image, labelled `loomux.io/role=agent` and
 `loomux.io/egress=none` (which the §10 policies confine to kube-dns only), restricted-compliant like every
@@ -854,7 +854,7 @@ so no outside firewall can stand in for the engine), the link-local metadata add
 (exit 13) and the internet (`1.1.1.1:443`, `github.com:443`: exit 11), else exits 0; the plugin reads the
 exit code from the pod's status and deletes it. A target that answers is tried again, up to
 15 times a second apart, and decides only if it still answers: a policy engine confines a new pod only once
-it has learned its address, and kube-network-policies on theWyseKube left new pods unconfined for about
+it has learned its address, and kube-network-policies on the cluster left new pods unconfined for about
 2 s (measured 2026-10-13), which made a single try read an enforcing cluster as not enforced. Exit 0 means all were blocked (enforced);
 10, 14, 13 or 11 means a `none` pod could reach the cluster, the metadata address or the internet (not enforced). It
 runs at install, after a configuration change, on `POST /plugins/{id}/check`, and once every six hours.
@@ -931,7 +931,7 @@ policy opened to the host refusing the machine: up to a minute plus the host's r
 notification would cut the second part, but the SDK can't send one yet.
 
 **Egress `trusted` (LOOM-226).** An opt-in third class for the machines an admin designates, such as a
-hub (command-center) that reaches the LAN's VIP and hosts and the tailnet. It is never the default and takes
+hub (the orchestration workspace) that reaches the LAN's VIP and hosts and the tailnet. It is never the default and takes
 three locks, each an admin's: the cluster's own NetworkPolicy (e) of §10 item 6 (the plugin makes no
 NetworkPolicy, its Role can't), the plugin's setting `trusted_machines` (target names, comma-separated; in a GitOps deployment kept in `LOOMUX_PLUGINS_SEED`, which restores it at every start; empty by
 default) and `egress: trusted` asked for at create. `targets.describe` offers `trusted` only while
@@ -947,7 +947,7 @@ canaries are `none`'s alone. When `trusted_machines` names any machine and no po
 machine lets it out beyond kube-dns, check reports `trusted_egress_policy_missing` (warning): such a machine
 reaches kube-dns only. The machine shows `egress: trusted` wherever its plugin object does. What (e) opens, the
 tradeoff the designation accepts: the internet; all of RFC 1918 but the pod and service CIDRs, so the LAN, its
-VIP `192.168.0.26`, the Proxmox, odroid and seedbox hosts, and the **cluster's nodes**, with the API server's
+VIP and other LAN hosts, and the **cluster's nodes**, with the API server's
 6443 and the kubelets' 10250 (an agent pod mounts no ServiceAccount token, but anything those ports grant
 anonymously is the machine's); and the tailnet's `100.64.0.0/10`, which a pod reaches only if its node routes it
 (a subnet router, or the node on the tailnet). It stays closed to other pods (loomuxd, Ceph, other machines),
@@ -967,8 +967,8 @@ Not enforced:
 **Sizes with requests below limits (LOOM-241).** A size is `{cpu, memory, disk}`, the pod's limits, and
 requests the same (QoS Guaranteed), unless it gives `cpu_request` and/or `memory_request`, at most the limits:
 then the pod is Burstable, placed by what it requests and allowed up to its limits. This is for a cluster
-whose nodes' memory is mostly requested already (theWyseKube 2026-10-23: 80-88 % on every node, 0.8 to 2.0 GiB
-free), where a 4 GiB Guaranteed machine fits no node: the command-center hub is
+whose nodes' memory is mostly requested already (the cluster on 2026-10-23: 80-88 % on every node, 0.8 to 2.0 GiB
+free), where a 4 GiB Guaranteed machine fits no node: the orchestration hub is
 `{"cc": {"cpu": "2", "memory": "4Gi", "disk": "40Gi", "memory_request": "1536Mi"}}`. The tradeoff, which
 the size's owner accepts: the scheduler counts only the request, so the node can be overcommitted; under node
 memory pressure the kubelet evicts pods using more than their request first (a Burstable machine above its
@@ -1001,7 +1001,7 @@ hint.
 watch, delete), `pods/log` (get), `persistentvolumeclaims` (create, get, list, delete), `secrets` (create,
 get, list, update, delete; update carries a recreate's new spec), `events` (list), `services` (get: `check`
 warns when the headless Service is missing, or when it can't tell), `networking.k8s.io` `networkpolicies` (list:
-the deny-all check, LOOM-201). theWyseKube's manifests (its PR #25) grant all but `networkpolicies list`,
+the deny-all check, LOOM-201). The cluster's manifests grant all but `networkpolicies list`,
 which they must gain before a plugin with the deny-all check is deployed (without it `none` is withdrawn and
 check reports `network_policy_check_failed`). The kind Role CI runs the plugin under (`deploy/test/kind/`)
 grants exactly this, so a verb it needs and the Role lacks fails the integration test.
@@ -1095,7 +1095,7 @@ at all, there is no `egress: none` either: the plugin offers no egress choice), 
 limits (so `max_environments` matters more), no PSA (the plugin asserts its own flags instead, and a test pins
 them), and the docker host's own security is the user's.
 
-## 10. What theWyseKube would need (handoff to command-center; nothing edited here)
+## 10. What the cluster would need (handoff to the orchestration workspace; nothing edited here)
 
 For the TEST instance (`services/base/loomux`), mirrored later for `loomux-prod` with its own namespace. The
 recommended form is the **sidecar**: loomuxd's container never holds a Kubernetes credential.
@@ -1120,7 +1120,7 @@ recommended form is the **sidecar**: loomuxd's container never holds a Kubernete
 4. **Headless Service** `loomux-agents` in `loomux-agents`: `clusterIP: None`, selector
    `loomux.io/role: agent`, port 2222; `publishNotReadyAddresses: true` so the name resolves while sshd starts.
 5. **A policy engine**, because NetworkPolicy is not enforced today (Flannel v0.27.4, no controller, proven
-   with a deny-all test). theWyseKube's first choice, **kube-network-policies** (a policy-only nftables
+   with a deny-all test). The cluster's first choice, **kube-network-policies** (a policy-only nftables
    DaemonSet, the smallest change), is the one this design recommends; Calico policy-only on Flannel
    (Canal) or kube-router firewall-only would do the same; a Cilium migration is not worth it for this. Until
    one is installed, the plugin reports `network_policy_not_enforced`, offers no egress choice, and TEST runs
@@ -1169,7 +1169,7 @@ recommended form is the **sidecar**: loomuxd's container never holds a Kubernete
 | **4. Kubernetes plugin** (LOOM-179) | `plugins/kubernetes` module, client-go, objects, pod spec, the enforcement check, `--listen` form; a `kind`-based CI job; the §10 handoff | PR 1, 2, 3 |
 | **5. Docker plugin** (LOOM-180) | `plugins/docker` module: ssh dial-stdio and socket transports, objects, archive upload, host-key scan-and-pin; CI against the runner's docker | PR 1, 2, 3 |
 | **6. Web** (loomux/web) | Plugins page, the Machines page with its two Add flows, created-machine cards, warnings, attach commands, update badge | PR 1, 2 (fake plugin for dev) |
-| **7. Deploy** | theWyseKube changes landed by command-center (sidecar, policy engine); TEST installs the plugin from the UI, creates its first machine, a dispatch round-trip; then the user decides about prod | PR 4, §10 |
+| **7. Deploy** | Cluster changes landed by the orchestration workspace (sidecar, policy engine); TEST installs the plugin from the UI, creates its first machine, a dispatch round-trip; then the user decides about prod | PR 4, §10 |
 | later | `provision_target` routing action; per-workspace machines; a sandboxed runtime class; registry fetch at install; VM/VPS plugins (Proxmox, libvirt, a cloud provider) against the same protocol | use |
 
 PR 1 ships with no capability but `plugin.*` and changes nothing for a deployment that installs no plugin;
@@ -1215,7 +1215,7 @@ root (no `go.work` is committed: the root's tooling stays in module mode), and C
   host key pinned, tmux, stop and start at the same port, recreate at the same port, destroy leaving nothing),
   and the same through SSH to the runner itself (`targets/sshtest`, whose shell runs the real `docker system
   dial-stdio`). The ssh dial-stdio transport's unit tests use `sshtest`'s `Exec` hook piping to the fake
-  engine. The first real run against jet01 by hand is pending the user's go.
+  engine. The first real run against host-a by hand is pending the user's go.
 - **Agent image.** The workflow builds it, runs `claude --version`, `codex --version`, `opencode --version`
   (above the floors), `tmux -V`, `sshd -t`, checks the user is 10002 and `/` is read-only, generates a key,
   starts the container with it and logs in over ssh, runs the folder-trust Python script once, runs the
@@ -1257,14 +1257,14 @@ root (no `go.work` is committed: the root's tooling stays in module mode), and C
 12. **Egress and the policy engine** — internet allowed, cluster, RFC 1918, CGNAT, link-local and loopback
     denied once a policy engine exists; until then the plugin tests enforcement, warns, withdraws the egress
     choice and `require_network_policy` (default `false`, `true` for prod) decides whether machines may be
-    made at all; theWyseKube installs kube-network-policies *(recommended)* vs refusing to create any
+    made at all; the cluster installs kube-network-policies *(recommended)* vs refusing to create any
     machine on an unenforced cluster (safe, but TEST couldn't exercise the plugin while the engine is
     decided), or ignoring enforcement (rejected). §4, §8, §10.
 13. **Docker credentials and transport** — the plugin's own SSH key and pinned host key, the Engine API over
     `docker system dial-stdio` *(recommended)* vs a TLS TCP endpoint with client certs, or sharing loomuxd's
     managed key (rejected: the plugin must not reach the host's keys). §9.
 14. **Sandboxed runtime** — not in v1 *(recommended)*; a `runtime_class` plugin setting is a one-line
-    addition when theWyseKube has gVisor or Kata.
+    addition when the cluster has gVisor or Kata.
 15. **Router creating machines** — not in v1 *(recommended)*; `provision_target` behind a confirmation later.
     §7.
 16. **Deleting a created machine** — cascade (workspaces, tasks, credentials, data) in one `DELETE`
@@ -1292,7 +1292,7 @@ in the image and offered as sidecar images, with no registry fetch yet (1–3); 
 explicit destroy-or-keep on uninstall (5); sshd in the machine on the managed executor (6); machine per
 target with one `/data` volume (7); a separate PSA-restricted namespace and bare pods (8, 9); the image as in
 §3 (10); vault target scope plus persistent home (11); enforcement-tested egress with
-`require_network_policy` and kube-network-policies on theWyseKube (12); the Docker plugin's own SSH key over
+`require_network_policy` and kube-network-policies on the cluster (12); the Docker plugin's own SSH key over
 dial-stdio (13); no sandbox runtime, no router-made machines (14, 15); cascading delete (16); no PVC backups
 (17); client-go in the plugin (18); plugin configuration in the database (19). Anything decided differently is
-changed here before PR 1 starts, and the change is sent back to command-center as a handoff.
+changed here before PR 1 starts, and the change is sent back to the orchestration workspace as a handoff.

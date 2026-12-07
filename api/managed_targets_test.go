@@ -93,7 +93,7 @@ var testMasterKey = bytes.Repeat([]byte("k"), 32)
 func TestManagedTarget_CreateWithGeneratedKey(t *testing.T) {
 	base, token, store, _ := managedServer(t, testMasterKey)
 	status, body := doJSON(t, "POST", base+"/api/v1/targets", token, map[string]any{
-		"name": "wyzer box", "kind": "remote", "host": "wyzer.tail1234.ts.net", "user": "orski", "generate_ssh_key": true,
+		"name": "host-b box", "kind": "remote", "host": "host-b.example.invalid", "user": "orski", "generate_ssh_key": true,
 	})
 	if status != http.StatusCreated {
 		t.Fatalf("create: %d %s", status, body)
@@ -262,7 +262,7 @@ func TestManagedTarget_AddressChangeDropsPin(t *testing.T) {
 
 func TestConfigTarget_Fields(t *testing.T) {
 	base, token, _, _ := managedServer(t, testMasterKey)
-	status, body := doJSON(t, "POST", base+"/api/v1/targets", token, map[string]any{"name": "a", "kind": "remote", "host": "wyzer", "user": "u"})
+	status, body := doJSON(t, "POST", base+"/api/v1/targets", token, map[string]any{"name": "a", "kind": "remote", "host": "host-b", "user": "u"})
 	got := decodeTarget(t, body)
 	if status != http.StatusCreated || got.SSHMode != "config" || got.SSHKey != nil || got.SSHProxy != "default" || !strings.Contains(body, `"ssh_key":null`) {
 		t.Errorf("config-mode target = %d %s", status, body)

@@ -14,7 +14,7 @@ import (
 )
 
 // commandHarness: a router whose model always decides run_command on
-// jet01 with the given command, and a fake pane that "runs" each command
+// host-a with the given command, and a fake pane that "runs" each command
 // by answering from outputs (exit 0 unless listed in codes).
 type commandHarness struct {
 	*availabilityHarness
@@ -69,13 +69,13 @@ func (h *commandHarness) commandTasks(t *testing.T) []*registry.Task {
 func TestDispatch_RunCommand_VerbatimRunsAtOnce(t *testing.T) {
 	h := newCommandHarness(t)
 	h.decideCommand("hostname && uptime")
-	h.outputs["hostname && uptime"] = "jet01\n 22:21:59 up 12 days,  load average: 0.10"
+	h.outputs["hostname && uptime"] = "host-a\n 22:21:59 up 12 days,  load average: 0.10"
 
-	reply, err := h.r.Dispatch(context.Background(), "conv-1", "run `hostname && uptime` on jet01")
+	reply, err := h.r.Dispatch(context.Background(), "conv-1", "run `hostname && uptime` on host-a")
 	if err != nil {
 		t.Fatalf("Dispatch: %v", err)
 	}
-	for _, want := range []string{"hostname && uptime", "jet01", "exit 0", "up 12 days"} {
+	for _, want := range []string{"hostname && uptime", "host-a", "exit 0", "up 12 days"} {
 		if !strings.Contains(reply, want) {
 			t.Errorf("reply missing %q:\n%s", want, reply)
 		}
@@ -98,21 +98,21 @@ func TestDispatch_RunCommand_VerbatimRunsAtOnce(t *testing.T) {
 // to the routing model.
 func TestDispatch_RunCommand_NotVerbatim_AsksFirst(t *testing.T) {
 	for _, message := range []string{
-		"how long has jet01 been up?",           // no command at all
-		"run hostname && uptime on jet01",       // not delimited
-		"run `hostname` on jet01",               // model "completed" the command
+		"how long has host-a been up?",          // no command at all
+		"run hostname && uptime on host-a",      // not delimited
+		"run `hostname` on host-a",              // model "completed" the command
 		"run ```uptime``` and `hostname` there", // model joined two spans
 	} {
 		t.Run(message, func(t *testing.T) {
 			h := newCommandHarness(t)
 			h.decideCommand("hostname && uptime")
-			h.outputs["hostname && uptime"] = "jet01"
+			h.outputs["hostname && uptime"] = "host-a"
 
 			reply, err := h.r.Dispatch(context.Background(), "conv-1", message)
 			if err != nil {
 				t.Fatalf("Dispatch: %v", err)
 			}
-			if !strings.Contains(reply, "hostname && uptime") || !strings.Contains(reply, "jet01") || !strings.Contains(reply, `"yes"`) {
+			if !strings.Contains(reply, "hostname && uptime") || !strings.Contains(reply, "host-a") || !strings.Contains(reply, `"yes"`) {
 				t.Errorf("reply is not a confirmation showing the exact command:\n%s", reply)
 			}
 			if cmds := h.exec.launchedCommands(); len(cmds) != 0 {
@@ -140,7 +140,7 @@ func TestDispatch_RunCommand_NotVerbatim_AsksFirst(t *testing.T) {
 func TestDispatch_RunCommand_DeclinedNeverRuns(t *testing.T) {
 	h := newCommandHarness(t)
 	h.decideCommand("rm -rf /tmp/scratch")
-	if _, err := h.r.Dispatch(context.Background(), "conv-1", "clean up the scratch dir on jet01"); err != nil {
+	if _, err := h.r.Dispatch(context.Background(), "conv-1", "clean up the scratch dir on host-a"); err != nil {
 		t.Fatalf("Dispatch: %v", err)
 	}
 	h.decide(router.Decision{Action: router.ActionAnswerDirectly, DirectAnswer: "ok"})
@@ -173,7 +173,7 @@ func TestDispatch_RunCommand_OutputCappedAndRedacted(t *testing.T) {
 	h.outputs["env; false"] = b.String()
 	h.codes["env; false"] = 1
 
-	reply, err := h.r.Dispatch(context.Background(), "conv-1", "run `env; false` on jet01")
+	reply, err := h.r.Dispatch(context.Background(), "conv-1", "run `env; false` on host-a")
 	if err != nil {
 		t.Fatalf("Dispatch: %v", err)
 	}
@@ -199,7 +199,7 @@ func TestDispatch_RunCommand_ShellWorkspaceReusedAndHidden(t *testing.T) {
 	h.decideCommand("uptime")
 	h.outputs["uptime"] = "up"
 	for i := 0; i < 2; i++ {
-		if _, err := h.r.Dispatch(context.Background(), "conv-1", "run `uptime` on jet01"); err != nil {
+		if _, err := h.r.Dispatch(context.Background(), "conv-1", "run `uptime` on host-a"); err != nil {
 			t.Fatalf("Dispatch %d: %v", i, err)
 		}
 	}
@@ -236,7 +236,7 @@ func TestDispatch_RunCommand_StillRunningAtLimit(t *testing.T) {
 	h := newCommandHarness(t, router.WithCommandTimeout(200*time.Millisecond))
 	h.decideCommand("sleep 600")
 
-	reply, err := h.r.Dispatch(context.Background(), "conv-1", "run `sleep 600` on jet01")
+	reply, err := h.r.Dispatch(context.Background(), "conv-1", "run `sleep 600` on host-a")
 	if err != nil {
 		t.Fatalf("Dispatch: %v", err)
 	}
@@ -261,7 +261,7 @@ func TestDispatch_RunCommand_TargetMustBeNamedByUser(t *testing.T) {
 	if err := h.store.CreateTarget(context.Background(), other); err != nil {
 		t.Fatalf("CreateTarget: %v", err)
 	}
-	h.decideCommand("uptime") // the model picks jet01
+	h.decideCommand("uptime") // the model picks host-a
 	h.outputs["uptime"] = "up"
 
 	reply, err := h.r.Dispatch(context.Background(), "conv-1", "run `uptime` on bigbox")
@@ -271,30 +271,30 @@ func TestDispatch_RunCommand_TargetMustBeNamedByUser(t *testing.T) {
 	if cmds := h.exec.launchedCommands(); len(cmds) != 0 {
 		t.Fatalf("ran %v on a target the user didn't name", cmds)
 	}
-	if !strings.Contains(reply, "jet01") || !strings.Contains(reply, `"yes"`) {
+	if !strings.Contains(reply, "host-a") || !strings.Contains(reply, `"yes"`) {
 		t.Errorf("reply = %q, want a confirmation naming the target it would actually run on", reply)
 	}
 }
 
 // Re-review 3: target names are case-sensitive (targets.name is UNIQUE
-// as written), so "JET01" doesn't name the target "jet01": confirm first.
+// as written), so "HOST-A" doesn't name the target "host-a": confirm first.
 func TestDispatch_RunCommand_TargetNameIsCaseSensitive(t *testing.T) {
 	h := newCommandHarness(t)
-	h.decideCommand("uptime") // the harness target is "jet01"
+	h.decideCommand("uptime") // the harness target is "host-a"
 	h.outputs["uptime"] = "up"
 
-	reply, err := h.r.Dispatch(context.Background(), "conv-1", "run `uptime` on JET01")
+	reply, err := h.r.Dispatch(context.Background(), "conv-1", "run `uptime` on HOST-A")
 	if err != nil {
 		t.Fatalf("Dispatch: %v", err)
 	}
 	if cmds := h.exec.launchedCommands(); len(cmds) != 0 {
-		t.Fatalf("ran %v on jet01 for a message naming JET01", cmds)
+		t.Fatalf("ran %v on host-a for a message naming HOST-A", cmds)
 	}
-	if !strings.Contains(reply, `"yes"`) || !strings.Contains(reply, "jet01") {
-		t.Errorf("reply = %q, want a confirmation naming jet01", reply)
+	if !strings.Contains(reply, `"yes"`) || !strings.Contains(reply, "host-a") {
+		t.Errorf("reply = %q, want a confirmation naming host-a", reply)
 	}
 
-	if _, err := h.r.Dispatch(context.Background(), "conv-2", "run `uptime` on jet01"); err != nil {
+	if _, err := h.r.Dispatch(context.Background(), "conv-2", "run `uptime` on host-a"); err != nil {
 		t.Fatalf("Dispatch: %v", err)
 	}
 	if cmds := h.exec.launchedCommands(); len(cmds) != 1 {
@@ -309,7 +309,7 @@ func TestDispatch_RunCommand_OutputPatternRedacted(t *testing.T) {
 	h := newCommandHarness(t)
 	h.decideCommand("cat ~/.config/gh/hosts.yml")
 	h.outputs["cat ~/.config/gh/hosts.yml"] = "github.com:\n  oauth_token: ghp_1234567890abcdefghijABCDEFGHIJ123456\n"
-	reply, err := h.r.Dispatch(context.Background(), "conv-1", "run `cat ~/.config/gh/hosts.yml` on jet01")
+	reply, err := h.r.Dispatch(context.Background(), "conv-1", "run `cat ~/.config/gh/hosts.yml` on host-a")
 	if err != nil {
 		t.Fatalf("Dispatch: %v", err)
 	}

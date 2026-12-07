@@ -8,7 +8,7 @@ Rule for every adapter: whatever the agent needs from Loomux is passed
 **per launch** (CLI flags, plus the `LOOMUX_*` env vars `router.launchAgent`
 sets). Never edit the target's own agent config (`~/.claude/settings.json`,
 `~/.claude.json`, `~/.codex/config.toml`). Targets can be shared work hosts
-(sc1 is one), and that config belongs to the person who uses them.
+(workhost is one), and that config belongs to the person who uses them.
 
 ## Completion hooks (LOOM-75)
 
@@ -38,7 +38,7 @@ fails the dispatch before any task is created, with the error
 `agent version too old for completion hooks (…)`. The floors are the
 oldest releases on which a real turn was verified to write its marker
 (2026-10-02): claude **2.1.0** (verified 2.1.287), codex **0.150.0**
-(verified 0.150.1). sc1 had claude 2.1.287 and codex 0.159.3/0.154.0 on
+(verified 0.150.1). workhost had claude 2.1.287 and codex 0.159.3/0.154.0 on
 that date. Only lower a floor after verifying an older release.
 
 The check runs `claude --version` / `codex --version` on the target's

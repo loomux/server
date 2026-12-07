@@ -34,7 +34,7 @@ func decodeAgents(t *testing.T, resp *http.Response) []targetAgentJSON {
 func TestListTargetAgents(t *testing.T) {
 	srv, _, store := newTestServer(t)
 	token, _ := login(t, srv.URL, testPassword)
-	target := &registry.Target{ID: "t1", Name: "jet01", Kind: registry.TargetKindLocal}
+	target := &registry.Target{ID: "t1", Name: "host-a", Kind: registry.TargetKindLocal}
 	if err := store.CreateTarget(context.Background(), target); err != nil {
 		t.Fatalf("CreateTarget: %v", err)
 	}

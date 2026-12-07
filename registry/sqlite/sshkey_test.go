@@ -105,7 +105,7 @@ func TestMigration23ClearsDeadSSHKeyRef(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := db.ExecContext(ctx, `INSERT INTO targets (id, name, kind, host, user, ssh_key_ref, created_at, updated_at)
-		VALUES ('t1', 'wyzer', 'remote', 'wyzer', 'orski', 'vault:old-key', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`); err != nil {
+		VALUES ('t1', 'host-b', 'remote', 'host-b', 'orski', 'vault:old-key', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`); err != nil {
 		t.Fatal(err)
 	}
 	db.Close()
@@ -119,7 +119,7 @@ func TestMigration23ClearsDeadSSHKeyRef(t *testing.T) {
 	if err != nil || got.SSHKeyRef != "" {
 		t.Fatalf("target after migration = %+v, %v; want ssh_key_ref cleared", got, err)
 	}
-	got.Name = "wyzer-renamed"
+	got.Name = "host-b-renamed"
 	if err := s.UpdateTarget(ctx, got); err != nil {
 		t.Fatalf("UpdateTarget after migration: %v", err)
 	}

@@ -192,4 +192,4 @@ fake: create a machine through the API, see it `running` with a pinned host key)
 ### Task 9: Final pass
 
 `gofmt -l .`, `go vet ./...`, `go test -race -shuffle=on ./...` (twice), `sh deploy/changelog.sh check`,
-push, PR "LOOM-178: target-provider capability (PR 2)" with the design link and the Vikunja/Plane footer.
+push, PR "LOOM-178: target-provider capability (PR 2)" with the design link and the tracking footer.

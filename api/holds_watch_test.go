@@ -111,7 +111,7 @@ func TestTakeover_Watch(t *testing.T) {
 		t.Errorf("watch hold = %+v", hold)
 	}
 	if out.Attach == nil || out.Attach.TaskID != "t1" || out.Attach.TmuxSession != "loomux-t1" || out.Attach.TmuxSocket != "loomux-test" ||
-		out.Attach.Target.Name != "jet01" {
+		out.Attach.Target.Name != "host-a" {
 		t.Errorf("watch attach = %+v", out.Attach)
 	}
 	// attach shows the task's holds as they now are: nobody drives it,
@@ -237,7 +237,7 @@ func watchServer(t *testing.T) (*holdServer, *stubMachines) {
 	stub.envs["remote-1"] = &registry.Environment{ID: "abc", TargetID: "remote-1"}
 	h.task("t-machine", registry.TaskStatusAwaitingInput, "")
 	for id, target := range map[string]*registry.Target{
-		"plain": {ID: "plain-1", Name: "jet02", Kind: registry.TargetKindRemote, Host: "jet02.example.com", User: "orski", SSHPort: 2222},
+		"plain": {ID: "plain-1", Name: "host-c", Kind: registry.TargetKindRemote, Host: "host-c.example.com", User: "orski", SSHPort: 2222},
 		"local": {ID: "local-1", Name: "here", Kind: registry.TargetKindLocal},
 	} {
 		if err := h.store.CreateTarget(ctx, target); err != nil {
@@ -264,12 +264,12 @@ func TestTakeover_WatchCommandsAreReadOnly(t *testing.T) {
 		"t-machine": {
 			{Via: "kubectl", Command: "kubectl exec -it lx-abc -- tmux -L loomux attach -r -t loomux-t-machine",
 				Argv: []string{"kubectl", "exec", "-it", "lx-abc", "--", "tmux", "-L", "loomux", "attach", "-r", "-t", "loomux-t-machine"}},
-			{Via: "ssh", Command: "ssh orski@jet01.example.com -t 'tmux -L loomux-test attach -r -t loomux-t-machine'",
-				Argv: []string{"ssh", "orski@jet01.example.com", "-t", "tmux -L loomux-test attach -r -t loomux-t-machine"}},
+			{Via: "ssh", Command: "ssh orski@host-a.example.com -t 'tmux -L loomux-test attach -r -t loomux-t-machine'",
+				Argv: []string{"ssh", "orski@host-a.example.com", "-t", "tmux -L loomux-test attach -r -t loomux-t-machine"}},
 		},
 		"t-plain": {
-			{Via: "ssh", Command: "ssh -p 2222 orski@jet02.example.com -t 'tmux -L loomux-test attach -r -t loomux-t-plain'",
-				Argv: []string{"ssh", "-p", "2222", "orski@jet02.example.com", "-t", "tmux -L loomux-test attach -r -t loomux-t-plain"}},
+			{Via: "ssh", Command: "ssh -p 2222 orski@host-c.example.com -t 'tmux -L loomux-test attach -r -t loomux-t-plain'",
+				Argv: []string{"ssh", "-p", "2222", "orski@host-c.example.com", "-t", "tmux -L loomux-test attach -r -t loomux-t-plain"}},
 		},
 		"t-local": {},
 	} {
@@ -549,7 +549,7 @@ func TestConversation_TasksCarryTheirWatchHolds(t *testing.T) {
 func TestConversation_WatchHoldsWithoutHolds(t *testing.T) {
 	srv, _, store := newTestServer(t)
 	ctx := context.Background()
-	target := &registry.Target{ID: "r1", Name: "jet01", Kind: registry.TargetKindRemote, Host: "jet01.example.com", User: "orski"}
+	target := &registry.Target{ID: "r1", Name: "host-a", Kind: registry.TargetKindRemote, Host: "host-a.example.com", User: "orski"}
 	if err := store.CreateTarget(ctx, target); err != nil {
 		t.Fatal(err)
 	}
@@ -768,7 +768,7 @@ func TestTakeover_WatchNeverAnsweredWithADriveHold(t *testing.T) {
 		return []api.Option{api.WithTaskHolds(driveForWatch{orchestrator.New(s, factory, nil)}), api.WithTmuxSocket("loomux-test")}
 	})
 	ctx := context.Background()
-	if err := store.CreateTarget(ctx, &registry.Target{ID: "remote-1", Name: "jet01", Kind: registry.TargetKindRemote, Host: "jet01.example.com", User: "orski"}); err != nil {
+	if err := store.CreateTarget(ctx, &registry.Target{ID: "remote-1", Name: "host-a", Kind: registry.TargetKindRemote, Host: "host-a.example.com", User: "orski"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.CreateWorkspace(ctx, &registry.Workspace{ID: "ws-1", Name: "ws-1", Path: "/srv/app", TargetID: "remote-1", Status: registry.WorkspaceStatusActive}); err != nil {

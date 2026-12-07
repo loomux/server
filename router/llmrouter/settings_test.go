@@ -534,7 +534,7 @@ func TestCheckBaseURL(t *testing.T) {
 		"http://127.0.0.1:8000/v1":       true,
 		"http://[::1]:8000/v1":           true,
 		"http://api.groq.com/openai/v1":  false,
-		"http://192.168.1.10:11434/v1":   false,
+		"http://192.0.2.10:11434/v1":     false,
 		"http://169.254.169.254/latest":  false,
 		"https://u:p@api.example/v1":     false,
 		"ftp://api.example/v1":           false,

@@ -256,7 +256,7 @@ func TestDispatch_NoOpenTask_LastWorkspacePassed(t *testing.T) {
 func TestApplyAffinity_StructuredActionsLeaveOpenTask(t *testing.T) {
 	open := &router.OpenTaskSnapshot{WorkspaceID: "ws-1", AgentType: "claude-code"}
 	for _, d := range []router.Decision{
-		{Action: router.ActionRunCommand, TargetID: "t-jet01", Command: "uptime"},
+		{Action: router.ActionRunCommand, TargetID: "t-host-a", Command: "uptime"},
 		{Action: router.ActionProvisionWorkspace, AgentType: "claude-code", NewWorkspace: router.ProvisionSpec{Name: "x"}},
 	} {
 		got, from := router.ApplyAffinity(d, open)

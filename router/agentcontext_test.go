@@ -183,9 +183,9 @@ func (h *availabilityHarness) startHere(t *testing.T, message string) string {
 	return h.sentToAgent(t, "claude-code", h.target.ID)
 }
 
-// Command-center decision (2026-10-05, option B): a new agent only hears
+// Design decision (2026-10-05, option B): a new agent only hears
 // about earlier turns that ran on targets of its own purpose, so work
-// context (sc1) and personal context never reach each other's agents —
+// context (workhost) and personal context never reach each other's agents —
 // the user's requests as well as the replies, and offers made about the
 // other target too. Turns that touched no target (the router's own
 // answers) are kept.
@@ -230,7 +230,7 @@ func TestDispatch_EarlierConversationDeletedWorkspaceStaysWithinPurpose(t *testi
 	h := newAvailabilityHarness(t)
 	h.probes.install("claude")
 	h.recordAgents(t, map[string]bool{"claude-code": true})
-	_, ws := h.otherTarget(t, "sc1", registry.TargetPurposeWork)
+	_, ws := h.otherTarget(t, "workhost", registry.TargetPurposeWork)
 	h.jobTurn(t, "check the payroll export", router.Decision{
 		Action: router.ActionUseWorkspace, WorkspaceID: ws.ID, AgentType: "claude-code"})
 	if err := h.store.DeleteWorkspaceAndTasks(context.Background(), ws.ID); err != nil {

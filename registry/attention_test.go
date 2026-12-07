@@ -11,10 +11,10 @@ import (
 // (item 11); an attention stored before, under "resets_at", still reads.
 func TestAttentionResetsKey(t *testing.T) {
 	var old registry.Attention
-	if err := json.Unmarshal([]byte(`{"kind":"usage_limit","resets_at":"5pm (Europe/Istanbul)","selected":0}`), &old); err != nil {
+	if err := json.Unmarshal([]byte(`{"kind":"usage_limit","resets_at":"5pm (Europe/Berlin)","selected":0}`), &old); err != nil {
 		t.Fatal(err)
 	}
-	if old.Kind != registry.AttentionUsageLimit || old.Resets != "5pm (Europe/Istanbul)" {
+	if old.Kind != registry.AttentionUsageLimit || old.Resets != "5pm (Europe/Berlin)" {
 		t.Fatalf("stored attention = %+v, want its reset text kept", old)
 	}
 	var both registry.Attention

@@ -103,7 +103,7 @@ or the path of a file with it (a mounted ConfigMap):
   "prune": false,
   "plugins": [
     {
-      "label": "wysekube",
+      "label": "cluster-a",
       "plugin": "kubernetes",
       "source": "socket",
       "config": {"namespace": "loomux-agents", "storage_class": "ceph-rbd-sc-delete"},
@@ -111,7 +111,7 @@ or the path of a file with it (a mounted ConfigMap):
     }
   ],
   "machines": [
-    {"name": "cc", "plugin": "wysekube", "size": "large", "persistent": true, "egress": "internet",
+    {"name": "cc", "plugin": "cluster-a", "size": "large", "persistent": true, "egress": "internet",
      "require_confirmation": true, "relay": "last_message", "keep_idle_sessions": true}
   ]
 }

@@ -62,7 +62,7 @@ func withSignIn(types router.AgentTypeRegistry) {
 	types["claude-code"] = at
 }
 
-// signInHarness: claude-code installed on jet01 and signed out.
+// signInHarness: claude-code installed on host-a and signed out.
 func signInHarness(t *testing.T, opts ...router.Option) *availabilityHarness {
 	t.Helper()
 	h := newAvailabilityHarnessOpts(t, withSignIn, opts...)
@@ -497,14 +497,14 @@ func TestProbe_AuthDetailsAreShortWordsOnly(t *testing.T) {
 func TestDispatch_SignedOutAgentOpensItsSignInInsteadOfLaunching(t *testing.T) {
 	h := signInHarness(t)
 	h.decide(h.provisionDecision("claude-code"))
-	_, err := h.r.Dispatch(context.Background(), "conv-1", "run hostname on jet01")
+	_, err := h.r.Dispatch(context.Background(), "conv-1", "run hostname on host-a")
 	if err == nil {
 		t.Fatal("Dispatch: nil error for a signed-out agent")
 	}
 	if got := router.ClassifyError(err); got != registry.ErrorClassLoginRequired {
 		t.Errorf("ClassifyError = %q, want login_required", got)
 	}
-	for _, want := range []string{"isn't signed in", "jet01", "tmux -L loomux attach -t " + signInSession, "ANTHROPIC_API_KEY"} {
+	for _, want := range []string{"isn't signed in", "host-a", "tmux -L loomux attach -t " + signInSession, "ANTHROPIC_API_KEY"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error missing %q: %v", want, err)
 		}
@@ -530,7 +530,7 @@ func TestDispatch_VaultKeyBypassesTheSignInGate(t *testing.T) {
 		t.Fatalf("CreateCredential: %v", err)
 	}
 	h.decide(h.provisionDecision("claude-code"))
-	if _, err := h.r.Dispatch(context.Background(), "conv-1", "run hostname on jet01"); err != nil {
+	if _, err := h.r.Dispatch(context.Background(), "conv-1", "run hostname on host-a"); err != nil {
 		t.Fatalf("Dispatch: %v", err)
 	}
 	if s := h.exec.sessionFor(signInSession); s != nil {
@@ -555,7 +555,7 @@ func TestDispatch_OtherVaultCredentialsDontBypassTheGate(t *testing.T) {
 		t.Fatalf("CreateCredential: %v", err)
 	}
 	h.decide(h.provisionDecision("claude-code"))
-	_, err := h.r.Dispatch(context.Background(), "conv-1", "run hostname on jet01")
+	_, err := h.r.Dispatch(context.Background(), "conv-1", "run hostname on host-a")
 	if got := router.ClassifyError(err); got != registry.ErrorClassLoginRequired {
 		t.Fatalf("ClassifyError = %q (err %v), want login_required", got, err)
 	}
@@ -645,7 +645,7 @@ func TestDispatch_UsageLimitIsRecordedUntilATurnFinishes(t *testing.T) {
 		t.Fatalf("Dispatch: err %v, want agent_rate_limited", err)
 	}
 	rec := agentRow(t, store, ws)
-	if rec.LimitedAt == nil || rec.LimitResets != "5pm (Europe/Istanbul)" {
+	if rec.LimitedAt == nil || rec.LimitResets != "5pm (Europe/Berlin)" {
 		t.Fatalf("rate limit = %v %q, want it recorded with its reset", rec.LimitedAt, rec.LimitResets)
 	}
 
@@ -690,7 +690,7 @@ func TestDispatch_SignInGateForAnAgentNoKeySignsIn(t *testing.T) {
 		t.Fatalf("CreateCredential: %v", err)
 	}
 	h.decide(h.provisionDecision("claude-code"))
-	_, err := h.r.Dispatch(context.Background(), "conv-1", "run hostname on jet01")
+	_, err := h.r.Dispatch(context.Background(), "conv-1", "run hostname on host-a")
 	if got := router.ClassifyError(err); got != registry.ErrorClassLoginRequired {
 		t.Fatalf("ClassifyError = %q (err %v), want login_required", got, err)
 	}

@@ -36,7 +36,7 @@ func TestConversation_Confirmations(t *testing.T) {
 	now := time.Now().UTC()
 	for _, c := range []*registry.Confirmation{
 		{ID: "conf-live", ConversationID: "c1", DispatchID: out.DispatchID, Kind: registry.ConfirmationRunCommand,
-			TargetName: "jet01", Command: "df -h", ExpiresAt: now.Add(10 * time.Minute)},
+			TargetName: "host-a", Command: "df -h", ExpiresAt: now.Add(10 * time.Minute)},
 		{ID: "conf-old", ConversationID: "c1", Kind: registry.ConfirmationCloneRemote, Workspace: "my-app",
 			GitRemote: "https://example.com/r.git", ExpiresAt: now.Add(-time.Minute)},
 	} {
@@ -58,7 +58,7 @@ func TestConversation_Confirmations(t *testing.T) {
 	}
 	live, old := conv.Confirmations[0], conv.Confirmations[1]
 	if live["id"] != "conf-live" || live["status"] != "pending" || live["command"] != "df -h" ||
-		live["target_name"] != "jet01" || live["dispatch_id"] != out.DispatchID || live["kind"] != "run_command" {
+		live["target_name"] != "host-a" || live["dispatch_id"] != out.DispatchID || live["kind"] != "run_command" {
 		t.Errorf("live = %v", live)
 	}
 	if old["status"] != "expired" || old["git_remote"] != "https://example.com/r.git" {

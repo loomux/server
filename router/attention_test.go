@@ -44,7 +44,7 @@ func attentionHarnessWith(t *testing.T, adjust func(*fakeExecutor, router.AgentT
 			return &registry.Attention{Kind: registry.AttentionLogin, Title: "Sign-in required", Detail: "Select login method:"}
 		case "LIMIT":
 			return &registry.Attention{Kind: registry.AttentionUsageLimit, Title: "Usage limit reached",
-				Detail: "5-hour limit reached ∙ resets 5pm (Europe/Istanbul)", Resets: "5pm (Europe/Istanbul)"}
+				Detail: "5-hour limit reached ∙ resets 5pm (Europe/Berlin)", Resets: "5pm (Europe/Berlin)"}
 		case "APIERR":
 			return &registry.Attention{Kind: registry.AttentionAPIError, Title: "Agent API error",
 				Detail: "API Error: Claude Opus 5.5's safeguards flagged this session"}
@@ -240,7 +240,7 @@ func TestDispatch_UsageLimit(t *testing.T) {
 	if err == nil {
 		t.Fatal("Dispatch: nil error for an agent at its usage limit")
 	}
-	for _, want := range []string{"hit its usage limit", "resets 5pm (Europe/Istanbul)"} {
+	for _, want := range []string{"hit its usage limit", "resets 5pm (Europe/Berlin)"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error missing %q: %v", want, err)
 		}
@@ -249,7 +249,7 @@ func TestDispatch_UsageLimit(t *testing.T) {
 		t.Errorf("ClassifyError = %q, want agent_rate_limited for the dispatch job", got)
 	}
 	task := onlyTask(t, store, ws.ID)
-	assertFailed(t, task, registry.ErrorClassAgentRateLimited, "resets 5pm (Europe/Istanbul)")
+	assertFailed(t, task, registry.ErrorClassAgentRateLimited, "resets 5pm (Europe/Berlin)")
 }
 
 // LOOM-253: an agent that stops on an API error, with no completion

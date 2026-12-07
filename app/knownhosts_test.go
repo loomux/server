@@ -36,7 +36,7 @@ func TestBuild_KnownHostsPerInstance(t *testing.T) {
 		if err := inst.app.Store().CreateTarget(ctx, tgt); err != nil {
 			t.Fatalf("CreateTarget: %v", err)
 		}
-		tgt.HostKeys = "pinned.invalid ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl"
+		tgt.HostKeys = "pinned.invalid ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIArlU4rW+gZlxqktY2omeGHYgpNEedW5vhIQX2fVI9W1"
 		if _, err := inst.app.newExecutor(tgt); err != nil {
 			t.Fatalf("newExecutor: %v", err)
 		}

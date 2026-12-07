@@ -47,8 +47,8 @@ func setupManagedArgs(t *testing.T, proxy string) (*registry.Target, ExecutorOpt
 		t.Fatal(err)
 	}
 	t.Setenv("TMPDIR", dir) // pins go under the default known_hosts dir
-	return &registry.Target{ID: "t-args", Name: "args", Kind: registry.TargetKindRemote, Host: "wyzer.example", User: "orski",
-			SSHPort: 2222, SSHKeyRef: key.ID, HostKeys: "[wyzer.example]:2222 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl"},
+	return &registry.Target{ID: "t-args", Name: "args", Kind: registry.TargetKindRemote, Host: "host-b.example", User: "orski",
+			SSHPort: 2222, SSHKeyRef: key.ID, HostKeys: "[host-b.example]:2222 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIArlU4rW+gZlxqktY2omeGHYgpNEedW5vhIQX2fVI9W1"},
 		ExecutorOptions{Managed: m}
 }
 
@@ -100,8 +100,8 @@ func TestManagedArgs(t *testing.T) {
 		t.Errorf("-i file = %q, %v; want the public key only", data, err)
 	}
 	dd := slices.Index(got, "--")
-	if dd < 0 || got[dd+1] != "orski@wyzer.example" || got[dd+2] != "/bin/sh" || len(got) != dd+3 {
-		t.Errorf("destination isn't `-- orski@wyzer.example /bin/sh` at the end: %q", got[max(dd, 0):])
+	if dd < 0 || got[dd+1] != "orski@host-b.example" || got[dd+2] != "/bin/sh" || len(got) != dd+3 {
+		t.Errorf("destination isn't `-- orski@host-b.example /bin/sh` at the end: %q", got[max(dd, 0):])
 	}
 	if p := slices.Index(got, "-p"); p < 0 || got[p+1] != "2222" {
 		t.Errorf("port not passed: %q", got)
@@ -154,7 +154,7 @@ func TestManagedArgs_OwnControlPath(t *testing.T) {
 		t.Errorf("two keys share ControlPath %s", managed)
 	}
 	repinned := *tgt
-	repinned.HostKeys = "[wyzer.example]:2222 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleExampleExampleExampleExampleExampl"
+	repinned.HostKeys = "[host-b.example]:2222 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleExampleExampleExampleExampleExampl"
 	if run(&repinned) == managed {
 		t.Errorf("a re-pinned target keeps the master verified against its old pin: %s", managed)
 	}

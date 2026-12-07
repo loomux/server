@@ -1,7 +1,7 @@
 # Container image (LOOM-50)
 
 `Dockerfile` at the repo root builds the `loomuxd` image published as
-**`ghcr.io/loomux/server`**. That name is fixed: theWyseKube's manifests pin
+**`ghcr.io/loomux/server`**. That name is fixed: the cluster's manifests pin
 it. Don't rename the image without coordinating that change. Its tags
 (`X.Y.Z`, `sha-<short>`, `main`, and the legacy bare `<short>`), labels
 and attestation are in `docs/release/versioning.md`, "Images".
@@ -97,7 +97,7 @@ the Alpine mirrors.
    does not support it).
 2. **It destroys reproducibility.** Cloning `main` means the same source
    commit of this repo produces a different image tomorrow. For an image
-   theWyseKube pins by SHA, that defeats the point of pinning.
+   the cluster pins by SHA, that defeats the point of pinning.
 
 ### Where CI gets the bundle: a `loomux/web` release (LOOM-58)
 

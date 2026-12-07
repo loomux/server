@@ -1,6 +1,6 @@
 # The policies of design §10 item 6. They do nothing until a policy
 # engine enforces them. kind's own CNI, kindnetd, does (CI's canary
-# says "enforced", LOOMUX_KIND_ENFORCED=1); theWyseKube's Flannel
+# says "enforced", LOOMUX_KIND_ENFORCED=1); the production cluster's Flannel
 # didn't before kube-network-policies was installed, which is why the
 # plugin tests enforcement with a canary instead of assuming it. The plugin also
 # reads them (LOOM-201): egress "none" is offered only while every
@@ -94,7 +94,7 @@ spec:
 # plugin's trusted_machines names, such as a hub that ssh-es to the
 # LAN's hosts. The internet, the rest of RFC 1918 (the LAN, its VIP and
 # hosts, and the nodes) and the tailnet's 100.64.0.0/10; not the pod
-# and service CIDRs (kind's and theWyseKube's defaults), the link-local
+# and service CIDRs (kind's and the production cluster's defaults), the link-local
 # metadata address or loopback. Never selects egress=none pods.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

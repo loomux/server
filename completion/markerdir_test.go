@@ -27,7 +27,7 @@ func (e *countingExecutor) RunOnce(ctx context.Context, command string) (string,
 
 // The default marker dir (LOOMUX_MARKER_DIR unset) is per target user,
 // created 0700 on the target itself: a shared /tmp/loomux path could be
-// pre-created by another user of the target (sc1 is shared), making
+// pre-created by another user of the target (workhost is shared), making
 // mkdir fail or letting them plant markers that end turns early.
 func TestResolveMarkerDir_DefaultIsPerUser0700(t *testing.T) {
 	home := t.TempDir()

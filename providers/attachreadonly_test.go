@@ -63,7 +63,7 @@ func TestReadOnlyAttachCommands(t *testing.T) {
 	}
 
 	// A target no plugin made has no plugin command of either kind.
-	plain := &registry.Target{ID: "plain-1", Name: "jet01", Kind: registry.TargetKindRemote, Host: "jet01.example.com", User: "orski"}
+	plain := &registry.Target{ID: "plain-1", Name: "host-a", Kind: registry.TargetKindRemote, Host: "host-a.example.com", User: "orski"}
 	if err := h.store.CreateTarget(ctx, plain); err != nil {
 		t.Fatal(err)
 	}

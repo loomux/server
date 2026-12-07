@@ -431,4 +431,4 @@ stopped. Metrics: `PluginsByStatus` gauge (`loomux_plugins{plugin,status}`), `Pl
 - [ ] **Step 1: Write the suite and its test. Step 2: PASS. Step 3:** `gofmt -l .`, `go vet ./...`,
   `go test -race -shuffle=on ./...`, `sh deploy/changelog.sh check`. **Step 4: Commit**
   `LOOM-178: plugintest conformance suite`. **Step 5:** push, open the PR titled "LOOM-178: plugin
-  framework (PR 1)" with the design link and "Tracked in Vikunja Loomux #145, Plane LOOM-178".
+  framework (PR 1)" with the design link and the tracking footer.

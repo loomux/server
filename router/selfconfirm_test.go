@@ -12,11 +12,11 @@ import (
 func TestAsksForConfirmation(t *testing.T) {
 	asks := []string{
 		// F8 in the LOOM-234 readiness run, as the routing model wrote it.
-		`Please confirm starting new work in api-server on jet01. Reply yes to go ahead.`,
+		`Please confirm starting new work in api-server on host-a. Reply yes to go ahead.`,
 		// Loomux's own offers, which it copied.
-		`jet01 asks for confirmation before new work starts there. I would start codex.` + "\n\n" +
+		`host-a asks for confirmation before new work starts there. I would start codex.` + "\n\n" +
 			`Reply "yes" to go ahead. Any other reply cancels.`,
-		`I'd run this on jet01:` + "\n\n    uptime\n\n" + `Reply "yes" to run it. Any other reply cancels.`,
+		`I'd run this on host-a:` + "\n\n    uptime\n\n" + `Reply "yes" to run it. Any other reply cancels.`,
 		"Confirm and I'll start.",
 		"Can you confirm you want a new workspace?",
 		"Once you confirm, I'll clone it.",
@@ -33,7 +33,7 @@ func TestAsksForConfirmation(t *testing.T) {
 	}
 	plain := []string{
 		"Workspace names use dashes. Try e2e-loom56?",
-		"Confirmed: the build passed on jet01.",
+		"Confirmed: the build passed on host-a.",
 		"I can't confirm the disk is healthy from here; ask me to run df on it.",
 		"The answer is yes: Loomux can run codex there.",
 		"Which workspace should it go in, api-server or billing?",
@@ -41,7 +41,7 @@ func TestAsksForConfirmation(t *testing.T) {
 		"Could you confirm which workspace you mean: api-server or billing?",
 		"Please confirm the repository URL, and I'll set it up.",
 		"If you confirm the branch name, I can route it.",
-		"Confirm your SSH key is added to jet01, then ask again.",
+		"Confirm your SSH key is added to host-a, then ask again.",
 		"Type yes in the terminal to accept the host key.",
 		// Loomux's own direct answers.
 		router.NoTargetsReply,
@@ -62,7 +62,7 @@ func TestAsksForConfirmation(t *testing.T) {
 func TestDispatch_ModelAuthoredConfirmationIsTakenOut(t *testing.T) {
 	h := newRouterHarness(t)
 	h.model.DecideFunc = func(ctx context.Context, message string, workspaces []router.WorkspaceSnapshot) (router.Decision, error) {
-		return router.Decision{Action: router.ActionAnswerDirectly, DirectAnswer: "I'd start new work in api-server on jet01. " +
+		return router.Decision{Action: router.ActionAnswerDirectly, DirectAnswer: "I'd start new work in api-server on host-a. " +
 			"Please confirm starting new work there.\n\nReply \"yes\" to go ahead. Any other reply cancels."}, nil
 	}
 	ctx := context.Background()
@@ -73,7 +73,7 @@ func TestDispatch_ModelAuthoredConfirmationIsTakenOut(t *testing.T) {
 	if router.AsksForConfirmation(reply) {
 		t.Errorf("reply = %q, still asks for a yes", reply)
 	}
-	if !strings.Contains(reply, "I'd start new work in api-server on jet01.") || !strings.Contains(reply, "nothing is waiting for a yes") {
+	if !strings.Contains(reply, "I'd start new work in api-server on host-a.") || !strings.Contains(reply, "nothing is waiting for a yes") {
 		t.Errorf("reply = %q, want the answer, saying nothing is waiting for a yes", reply)
 	}
 	events, err := h.store.ListDispatchEventsByConversation(ctx, "conv-1")

@@ -388,7 +388,7 @@ func TestDispatch_EnvFileWriteUnreachableLeaksNoSecret(t *testing.T) {
 	}
 	exec.runOnce = func(command string) (string, error) {
 		if strings.Contains(command, ".loomux/env/") && strings.Contains(command, "cat >") {
-			return "", &targets.UnreachableError{Host: "jet01", Failure: targets.SSHOther, Detail: "fish: unknown command: MY_TOKEN='sk-PROBE-secret-value-123'"}
+			return "", &targets.UnreachableError{Host: "host-a", Failure: targets.SSHOther, Detail: "fish: unknown command: MY_TOKEN='sk-PROBE-secret-value-123'"}
 		}
 		return "", nil
 	}

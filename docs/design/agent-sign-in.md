@@ -1,8 +1,8 @@
 # Agent sign-in: prepared login and auth status (LOOM-316)
 
 **Status:** implemented in the PR for #555, for review; the pane size and login-URL parts (LOOM-317)
-extended in the PR for #566 · **Ticket:** LOOM-316 (Vikunja Loomux #283 / id 2714, GitHub #555),
-LOOM-317 (Vikunja Loomux #2724, GitHub #566)
+extended in the PR for #566 · **Ticket:** LOOM-316 (GitHub #555),
+LOOM-317 (GitHub #566)
 **Builds on:** LOOM-86 (agent probe with its auth check), LOOM-97/109 (the sign-in and usage-limit
 detectors), LOOM-71 (install offers), LOOM-93 (the orphan sweep).
 
@@ -153,7 +153,7 @@ All behind the existing session auth. Additive only (API v1).
       "sign_in": {
         "tmux_session": "loomux-signin-claude-code", "started_at": "…",
         "attach_command": "tmux -L loomux attach -t loomux-signin-claude-code",
-        "attach_commands": [{"via": "ssh", "command": "ssh dev@jet01 -t 'tmux …'", "argv": ["…"]}],
+        "attach_commands": [{"via": "ssh", "command": "ssh dev@host-a -t 'tmux …'", "argv": ["…"]}],
         "capture_command": "tmux -L loomux capture-pane -p -J -S - -t loomux-signin-claude-code",
         "login_url": "https://claude.ai/oauth/authorize?code=true&…"
       }

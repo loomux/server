@@ -16,7 +16,7 @@ import (
 
 func testConfig(t *testing.T) Config {
 	t.Helper()
-	cfg, err := parseConfig(map[string]any{"engine": "unix:///var/run/docker.sock", "bind_address": "100.64.0.5", "agent_image": "ghcr.io/loomux/agent:test", "timezone": "Europe/Warsaw"})
+	cfg, err := parseConfig(map[string]any{"engine": "unix:///var/run/docker.sock", "bind_address": "192.0.2.5", "agent_image": "ghcr.io/loomux/agent:test", "timezone": "Europe/Warsaw"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,7 +53,7 @@ func TestContainerConfig(t *testing.T) {
 	if h.NetworkMode != "loomux-agents" || h.RestartPolicy.Name != "unless-stopped" || !h.ReadonlyRootfs || h.Init == nil || !*h.Init {
 		t.Errorf("network/restart/readonly/init = %q %q %v %v", h.NetworkMode, h.RestartPolicy.Name, h.ReadonlyRootfs, h.Init)
 	}
-	if pb := h.PortBindings["2222/tcp"]; len(pb) != 1 || pb[0].HostIP != "100.64.0.5" || pb[0].HostPort != "32768" || len(h.PortBindings) != 1 {
+	if pb := h.PortBindings["2222/tcp"]; len(pb) != 1 || pb[0].HostIP != "192.0.2.5" || pb[0].HostPort != "32768" || len(h.PortBindings) != 1 {
 		t.Errorf("port bindings = %v", h.PortBindings)
 	}
 	if h.Tmpfs["/tmp"] != "size=1g,mode=1777" || h.Tmpfs["/run/loomux"] != "size=1m,mode=1777" || len(h.Tmpfs) != 2 {
@@ -127,7 +127,7 @@ func TestHelperConfig(t *testing.T) {
 		}
 	}
 	probe := helperFor(sp.ID, sp.Image, cfg, testInstance, helperProbe)
-	if pb := probe.HostConfig.PortBindings["2222/tcp"]; len(pb) != 1 || pb[0].HostIP != "100.64.0.5" || pb[0].HostPort != "0" {
+	if pb := probe.HostConfig.PortBindings["2222/tcp"]; len(pb) != 1 || pb[0].HostIP != "192.0.2.5" || pb[0].HostPort != "0" {
 		t.Errorf("probe bindings = %v", probe.HostConfig.PortBindings)
 	}
 	if len(probe.HostConfig.Mounts) != 0 {

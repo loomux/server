@@ -116,7 +116,7 @@ func TestSeedsShowThroughTheAPI(t *testing.T) {
 	task := srv.SeedConversation("conv-chat", "fix the build", "done: it was a missing import")
 	prompt := srv.SeedPrompt("conv-prompt", registry.Attention{})
 	failed := srv.SeedFailedTask("conv-failed", registry.ErrorClassLoginRequired, "the agent asked to be signed in")
-	offer := srv.SeedOffer(registry.Confirmation{ConversationID: "conv-chat", TargetName: "jet01", Command: "make test"})
+	offer := srv.SeedOffer(registry.Confirmation{ConversationID: "conv-chat", TargetName: "host-a", Command: "make test"})
 	srv.SeedTurn(task, "fix the build", "done", "$ make\nok")
 
 	status, out := call(t, srv, token, "GET", "/conversations", nil)

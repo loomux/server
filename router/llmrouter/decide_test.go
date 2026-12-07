@@ -119,7 +119,7 @@ func TestDecide_ProvisionWorkspace(t *testing.T) {
 		t.Fatalf("New: %v", err)
 	}
 
-	dec, err := m.Decide(context.Background(), "start a new project", nil, []router.TargetSnapshot{{ID: "target-1", Name: "jet01", Kind: "local"}})
+	dec, err := m.Decide(context.Background(), "start a new project", nil, []router.TargetSnapshot{{ID: "target-1", Name: "host-a", Kind: "local"}})
 	if err != nil {
 		t.Fatalf("Decide: %v", err)
 	}
@@ -361,7 +361,7 @@ func TestDecide_TargetsAppearInPrompt(t *testing.T) {
 	}
 
 	targets := []router.TargetSnapshot{
-		{ID: "target-local", Name: "jet01", Kind: "local"},
+		{ID: "target-local", Name: "host-a", Kind: "local"},
 		{ID: "target-remote", Name: "bigbox", Kind: "remote"},
 	}
 	if _, err := m.Decide(context.Background(), "hi", nil, targets); err != nil {
@@ -369,7 +369,7 @@ func TestDecide_TargetsAppearInPrompt(t *testing.T) {
 	}
 
 	body := string(gotBody)
-	for _, want := range []string{"target-local", "jet01", "local", "target-remote", "bigbox", "remote"} {
+	for _, want := range []string{"target-local", "host-a", "local", "target-remote", "bigbox", "remote"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("request body does not mention %q: %s", want, body)
 		}
@@ -391,7 +391,7 @@ func TestDecide_UnknownTargetID_EscalatesAsValidationFailure(t *testing.T) {
 		"new_workspace": map[string]any{
 			"name":      "new-ws",
 			"kind":      "empty",
-			"target_id": "sc1",
+			"target_id": "workhost",
 		},
 	}))
 	escalationSrv, _ := newFakeServer(t, toolCallHandler(t, decideToolName, map[string]any{
@@ -405,7 +405,7 @@ func TestDecide_UnknownTargetID_EscalatesAsValidationFailure(t *testing.T) {
 		t.Fatalf("New: %v", err)
 	}
 
-	targets := []router.TargetSnapshot{{ID: "target-1", Name: "jet01", Kind: "local"}}
+	targets := []router.TargetSnapshot{{ID: "target-1", Name: "host-a", Kind: "local"}}
 	dec, err := m.Decide(context.Background(), "start a new project", nil, targets)
 	if err != nil {
 		t.Fatalf("Decide: %v", err)
@@ -435,7 +435,7 @@ func TestDecide_EmptyTargetID_EscalatesAsValidationFailure(t *testing.T) {
 		t.Fatalf("New: %v", err)
 	}
 
-	targets := []router.TargetSnapshot{{ID: "target-1", Name: "jet01", Kind: "local"}}
+	targets := []router.TargetSnapshot{{ID: "target-1", Name: "host-a", Kind: "local"}}
 	dec, err := m.Decide(context.Background(), "start a new project", nil, targets)
 	if err != nil {
 		t.Fatalf("Decide: %v", err)
@@ -451,7 +451,7 @@ func TestDecide_EmptyTargetID_EscalatesAsValidationFailure(t *testing.T) {
 // system prompt tells the model what to do with it.
 func TestDecideUserPrompt_TargetAgentAvailability(t *testing.T) {
 	prompt := decideUserPrompt("hi", nil, []router.TargetSnapshot{
-		{ID: "t1", Name: "jet01", Kind: "remote", Agents: map[string]bool{"codex": false, "claude-code": true}},
+		{ID: "t1", Name: "host-a", Kind: "remote", Agents: map[string]bool{"codex": false, "claude-code": true}},
 		{ID: "t2", Name: "bigbox", Kind: "remote"},
 	}, router.DispatchOptions{})
 
@@ -464,7 +464,7 @@ func TestDecideUserPrompt_TargetAgentAvailability(t *testing.T) {
 		}
 	}
 	if strings.Index(prompt, "claude-code: available") > strings.Index(prompt, "bigbox") {
-		t.Errorf("jet01's agents rendered under the wrong target:\n%s", prompt)
+		t.Errorf("host-a's agents rendered under the wrong target:\n%s", prompt)
 	}
 	for _, want := range []string{"not installed", "offer to install"} {
 		if !strings.Contains(decideSystemPrompt, want) {
@@ -495,7 +495,7 @@ func TestDecide_ProvisionSpecValidated(t *testing.T) {
 		if err != nil {
 			t.Fatalf("New: %v", err)
 		}
-		dec, err := m.Decide(context.Background(), "go", nil, []router.TargetSnapshot{{ID: "target-1", Name: "jet01", Kind: "remote"}})
+		dec, err := m.Decide(context.Background(), "go", nil, []router.TargetSnapshot{{ID: "target-1", Name: "host-a", Kind: "remote"}})
 		if err != nil {
 			t.Fatalf("Decide: %v", err)
 		}
@@ -525,8 +525,8 @@ func TestDecide_RunCommand(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	dec, err := m.Decide(context.Background(), "run `hostname && uptime` on jet01", nil,
-		[]router.TargetSnapshot{{ID: "target-1", Name: "jet01", Kind: "remote"}})
+	dec, err := m.Decide(context.Background(), "run `hostname && uptime` on host-a", nil,
+		[]router.TargetSnapshot{{ID: "target-1", Name: "host-a", Kind: "remote"}})
 	if err != nil {
 		t.Fatalf("Decide: %v", err)
 	}
@@ -541,7 +541,7 @@ func TestDecide_RunCommand(t *testing.T) {
 // validation failure — escalated, never acted on.
 func TestDecide_RunCommand_Invalid_Escalates(t *testing.T) {
 	for _, args := range []map[string]any{
-		{"action": "run_command", "target_id": "sc1", "command": "uptime"},
+		{"action": "run_command", "target_id": "workhost", "command": "uptime"},
 		{"action": "run_command", "target_id": "target-1", "command": "  "},
 	} {
 		primarySrv, _ := newFakeServer(t, toolCallHandler(t, decideToolName, args))
@@ -553,7 +553,7 @@ func TestDecide_RunCommand_Invalid_Escalates(t *testing.T) {
 		if err != nil {
 			t.Fatalf("New: %v", err)
 		}
-		dec, err := m.Decide(context.Background(), "run it", nil, []router.TargetSnapshot{{ID: "target-1", Name: "jet01", Kind: "remote"}})
+		dec, err := m.Decide(context.Background(), "run it", nil, []router.TargetSnapshot{{ID: "target-1", Name: "host-a", Kind: "remote"}})
 		if err != nil {
 			t.Fatalf("Decide: %v", err)
 		}
@@ -634,7 +634,7 @@ func TestDecideUserPrompt_NoTargets_SaysToRegisterOne(t *testing.T) {
 			t.Errorf("prompt missing %q:\n%s", want, prompt)
 		}
 	}
-	if withTarget := decideUserPrompt("hi", nil, []router.TargetSnapshot{{ID: "t1", Name: "jet01", Kind: "local"}}, router.DispatchOptions{}); strings.Contains(withTarget, "No targets are registered") {
+	if withTarget := decideUserPrompt("hi", nil, []router.TargetSnapshot{{ID: "t1", Name: "host-a", Kind: "local"}}, router.DispatchOptions{}); strings.Contains(withTarget, "No targets are registered") {
 		t.Errorf("prompt with a target still says none are registered:\n%s", withTarget)
 	}
 }

@@ -83,11 +83,11 @@ func TestCreateTarget_Remote_PersistsAndReadsBack(t *testing.T) {
 	token, _ := login(t, srv.URL, testPassword)
 
 	created, status := createTarget(t, srv.URL, token, map[string]any{
-		"name":        "sc1",
+		"name":        "workhost",
 		"kind":        "remote",
-		"host":        "sc1.example.net",
+		"host":        "workhost.example.net",
 		"user":        "loomux",
-		"ssh_key_ref": "vault:sc1-key",
+		"ssh_key_ref": "vault:workhost-key",
 	})
 	if status != http.StatusCreated {
 		t.Fatalf("status = %d, want 201", status)
@@ -95,7 +95,7 @@ func TestCreateTarget_Remote_PersistsAndReadsBack(t *testing.T) {
 	if created.ID == "" {
 		t.Error("id is empty, want a server-generated id")
 	}
-	if created.Name != "sc1" || created.Kind != "remote" || created.Host != "sc1.example.net" || created.User != "loomux" {
+	if created.Name != "workhost" || created.Kind != "remote" || created.Host != "workhost.example.net" || created.User != "loomux" {
 		t.Errorf("created = %+v, want the submitted field values", created)
 	}
 	// ssh_key_ref is no longer part of the API (freeze review item 1): a
@@ -108,7 +108,7 @@ func TestCreateTarget_Remote_PersistsAndReadsBack(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetTarget(%q): %v", created.ID, err)
 	}
-	if stored.Name != "sc1" || stored.Kind != registry.TargetKindRemote {
+	if stored.Name != "workhost" || stored.Kind != registry.TargetKindRemote {
 		t.Errorf("stored = %+v, want the created target", stored)
 	}
 
@@ -315,11 +315,11 @@ func TestUpdateTarget_ChangesStoredFields(t *testing.T) {
 	token, _ := login(t, srv.URL, testPassword)
 
 	created, _ := createTarget(t, srv.URL, token, map[string]any{
-		"name": "sc1", "kind": "remote", "host": "old.example.net", "user": "olduser",
+		"name": "workhost", "kind": "remote", "host": "old.example.net", "user": "olduser",
 	})
 
 	body, _ := json.Marshal(map[string]any{
-		"name": "sc1", "kind": "remote", "host": "new.example.net", "user": "newuser",
+		"name": "workhost", "kind": "remote", "host": "new.example.net", "user": "newuser",
 	})
 	resp := authedRequest(t, http.MethodPut, srv.URL+"/api/v1/targets/"+created.ID, token, body)
 	defer resp.Body.Close()
@@ -475,7 +475,7 @@ func TestCreateTarget_WorkspaceRoot(t *testing.T) {
 	token, _ := login(t, srv.URL, testPassword)
 
 	resp := authedRequest(t, http.MethodPost, srv.URL+"/api/v1/targets", token,
-		[]byte(`{"name":"jet01","kind":"local","workspace_root":"/srv/loomux"}`))
+		[]byte(`{"name":"host-a","kind":"local","workspace_root":"/srv/loomux"}`))
 	defer resp.Body.Close()
 	var created struct {
 		WorkspaceRoot string `json:"workspace_root"`
@@ -503,7 +503,7 @@ func TestUpdateTarget_OmittedOptionalFieldsKept(t *testing.T) {
 	srv, _, store := newTestServer(t)
 	token, _ := login(t, srv.URL, testPassword)
 	created, _ := createTarget(t, srv.URL, token, map[string]any{
-		"name": "jet01", "kind": "remote", "host": "jet01.example.net", "user": "orski",
+		"name": "host-a", "kind": "remote", "host": "host-a.example.net", "user": "orski",
 		"workspace_root": "/srv/work",
 	})
 
@@ -522,11 +522,11 @@ func TestUpdateTarget_OmittedOptionalFieldsKept(t *testing.T) {
 		return stored
 	}
 
-	got := put(map[string]any{"name": "jet01", "kind": "remote", "host": "jet01.example.net", "user": "orski2"})
+	got := put(map[string]any{"name": "host-a", "kind": "remote", "host": "host-a.example.net", "user": "orski2"})
 	if got.User != "orski2" || got.WorkspaceRoot != "/srv/work" {
 		t.Errorf("after a PUT omitting it: workspace_root=%q user=%q, want kept", got.WorkspaceRoot, got.User)
 	}
-	got = put(map[string]any{"name": "jet01", "kind": "remote", "host": "jet01.example.net", "user": "orski2",
+	got = put(map[string]any{"name": "host-a", "kind": "remote", "host": "host-a.example.net", "user": "orski2",
 		"workspace_root": ""})
 	if got.WorkspaceRoot != "" {
 		t.Errorf("after a PUT with \"\": workspace_root=%q, want cleared", got.WorkspaceRoot)
@@ -534,7 +534,7 @@ func TestUpdateTarget_OmittedOptionalFieldsKept(t *testing.T) {
 	// Name, kind, host and user too (LOOM-256): a one-field PUT needs
 	// nothing else.
 	got = put(map[string]any{"workspace_root": "/srv/other"})
-	if got.Name != "jet01" || got.Kind != registry.TargetKindRemote || got.Host != "jet01.example.net" ||
+	if got.Name != "host-a" || got.Kind != registry.TargetKindRemote || got.Host != "host-a.example.net" ||
 		got.User != "orski2" || got.WorkspaceRoot != "/srv/other" {
 		t.Errorf("after a one-field PUT: %+v, want only workspace_root changed", got)
 	}

@@ -168,7 +168,7 @@ there is one).
 
 ### 11. `attention.resets_at`
 
-**Today.** Free text as the agent printed it ("5pm (Europe/Istanbul)"),
+**Today.** Free text as the agent printed it ("5pm (Europe/Berlin)"),
 but every other `*_at` is an RFC 3339 timestamp.
 **Proposal.** Rename it to `resets` (text); add `resets_at` as a real
 timestamp later, when it can be parsed.

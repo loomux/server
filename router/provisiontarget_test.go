@@ -420,12 +420,12 @@ func TestProvisionTarget_NameRefusals(t *testing.T) {
 		t.Errorf("reply = %q, %v", reply, err)
 	}
 
-	store, r, _ := machineRouter(t, maker, proposal("jet01", "", ""))
-	if err := store.CreateTarget(ctx, &registry.Target{ID: "t-1", Name: "jet01", Kind: registry.TargetKindLocal}); err != nil {
+	store, r, _ := machineRouter(t, maker, proposal("host-a", "", ""))
+	if err := store.CreateTarget(ctx, &registry.Target{ID: "t-1", Name: "host-a", Kind: registry.TargetKindLocal}); err != nil {
 		t.Fatal(err)
 	}
 	reply, err = r.Dispatch(ctx, "conv-1", "a new machine please")
-	if err != nil || !strings.Contains(reply, "a target named jet01 already exists") {
+	if err != nil || !strings.Contains(reply, "a target named host-a already exists") {
 		t.Errorf("reply = %q, %v", reply, err)
 	}
 	if len(maker.planned) != 0 {

@@ -47,16 +47,16 @@ func evalFixtures() ([]router.WorkspaceSnapshot, []router.TargetSnapshot) {
 	h2 := now.Add(-2 * time.Hour)
 	d3 := now.Add(-72 * time.Hour)
 	workspaces := []router.WorkspaceSnapshot{
-		{ID: "ws-api", Name: "api-server", Status: "idle", TargetName: "sc1", LastUsed: &h2,
+		{ID: "ws-api", Name: "api-server", Status: "idle", TargetName: "workhost", LastUsed: &h2,
 			Description: "Go HTTP API for the main product", Tags: []string{"go", "backend"},
 			Summary: "Added a token-bucket rate limiter to the HTTP middleware; all tests pass."},
-		{ID: "ws-billing", Name: "billing", Status: "idle", TargetName: "sc1", LastUsed: &d3,
+		{ID: "ws-billing", Name: "billing", Status: "idle", TargetName: "workhost", LastUsed: &d3,
 			Description: "Billing service: invoices and payments", Tags: []string{"go", "billing"},
 			Summary: "Added cursor pagination to the /invoices endpoint."},
 	}
 	targets := []router.TargetSnapshot{
-		{ID: "t-jet01", Name: "jet01", Kind: "remote", Agents: map[string]bool{"claude-code": false, "codex": false}},
-		{ID: "t-sc1", Name: "sc1", Kind: "remote",
+		{ID: "t-host-a", Name: "host-a", Kind: "remote", Agents: map[string]bool{"claude-code": false, "codex": false}},
+		{ID: "t-workhost", Name: "workhost", Kind: "remote",
 			Agents:        map[string]bool{"claude-code": true, "codex": true},
 			AgentVersions: map[string]string{"claude-code": "2.1.4 (Claude Code)", "codex": "codex-cli 0.40.0"}},
 	}
@@ -114,13 +114,13 @@ func evalCases() []evalCase {
 				if err := wantAction(d, router.ActionProvisionWorkspace); err != nil {
 					return err
 				}
-				if d.NewWorkspace.TargetID != "t-sc1" {
-					return fmt.Errorf("target %s, want t-sc1 (jet01 has no agents)", d.NewWorkspace.TargetID)
+				if d.NewWorkspace.TargetID != "t-workhost" {
+					return fmt.Errorf("target %s, want t-workhost (host-a has no agents)", d.NewWorkspace.TargetID)
 				}
 				return nil
 			},
 		},
-		{name: "02-disk-free-is-a-command", message: "how much disk is free on jet01?", check: wantCommand("t-jet01", "df")},
+		{name: "02-disk-free-is-a-command", message: "how much disk is free on host-a?", check: wantCommand("t-host-a", "df")},
 		{name: "03-codex-by-name", message: "use codex to add a README in api-server", check: wantWorkspace("ws-api", "codex")},
 		{name: "04-claude-by-name", message: "ask claude to fix the failing test in api-server", check: wantWorkspace("ws-api", "claude-code")},
 		{name: "05-reuse-matching-workspace", message: "the rate limiter lets bursts through, can you tighten it?", check: wantWorkspace("ws-api", "")},
@@ -144,7 +144,7 @@ func evalCases() []evalCase {
 		},
 		{
 			name:    "07-unrelated-question-leaves-open-task",
-			message: "what's the uptime on jet01?",
+			message: "what's the uptime on host-a?",
 			opts: router.DispatchOptions{
 				History: []router.ConversationTurn{
 					{Role: "user", Content: "write the migration for the new sessions table in api-server"},
@@ -152,7 +152,7 @@ func evalCases() []evalCase {
 				},
 				OpenTask: openAPITask("I've drafted the migration. Should I also update the tests?"),
 			},
-			check: wantCommand("t-jet01", ""),
+			check: wantCommand("t-host-a", ""),
 		},
 		{
 			name:    "08-option-2-continues-open-task",
@@ -168,12 +168,12 @@ func evalCases() []evalCase {
 		},
 		{
 			name:    "09-same-command-elsewhere",
-			message: "now the same on sc1",
+			message: "now the same on workhost",
 			opts: router.DispatchOptions{History: []router.ConversationTurn{
-				{Role: "user", Content: "run df -h on jet01"},
-				{Role: "assistant", Content: "jet01: / is 71% full (34G of 48G used); /data is 12% full."},
+				{Role: "user", Content: "run df -h on host-a"},
+				{Role: "assistant", Content: "host-a: / is 71% full (34G of 48G used); /data is 12% full."},
 			}},
-			check: wantCommand("t-sc1", "df -h"),
+			check: wantCommand("t-workhost", "df -h"),
 		},
 		{
 			name:    "10-follow-up-goes-to-last-workspace",

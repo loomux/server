@@ -176,16 +176,16 @@ func TestLifecycle(t *testing.T) {
 }
 
 func TestAttachCommandForSSHEngine(t *testing.T) {
-	cfg, err := parseConfig(map[string]any{"engine": "ssh://docker@jet01.example:2200", "ssh_private_key": firstTestKey(t), "bind_address": "100.64.0.5", "agent_image": "x"})
+	cfg, err := parseConfig(map[string]any{"engine": "ssh://docker@host-a.example:2200", "ssh_private_key": firstTestKey(t), "bind_address": "192.0.2.5", "agent_image": "x"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	got := attachCommand(cfg, "k7f3q2", "loomux-x", "loomux-b", false)
-	if strings.Join(got, " ") != "docker -H ssh://docker@jet01.example:2200 exec -it lx-k7f3q2 tmux -L loomux-b attach -t loomux-x" {
+	if strings.Join(got, " ") != "docker -H ssh://docker@host-a.example:2200 exec -it lx-k7f3q2 tmux -L loomux-b attach -t loomux-x" {
 		t.Errorf("attach = %q", got)
 	}
 	// The engine address is one argument of its own (LOOM-269).
-	if len(got) < 3 || got[1] != "-H" || got[2] != "ssh://docker@jet01.example:2200" {
+	if len(got) < 3 || got[1] != "-H" || got[2] != "ssh://docker@host-a.example:2200" {
 		t.Errorf("attach argv = %q", got)
 	}
 }

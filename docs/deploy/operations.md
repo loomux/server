@@ -153,8 +153,8 @@ context.
 - **Exempt one target** with its `keep_idle_sessions` (`PUT
   /api/v1/targets/{id}`, LOOM-227). None of its sessions is closed for
   waiting, whatever the threshold. This is for a hub whose own
-  conversation waits days for its next message, such as a
-  command-center machine. Every session on that target is kept, so
+  conversation waits days for its next message, such as an
+  orchestration machine. Every session on that target is kept, so
   dispatch short-lived work to other targets, or close it yourself.
   While a sweep can't read a workspace's target, it keeps that
   workspace's sessions too.

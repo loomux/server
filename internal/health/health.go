@@ -261,5 +261,5 @@ type targetDetail struct {
 }
 
 // DefaultSidecarAddr is the production Tailscale sidecar SOCKS5 address
-// as configured in theWyseKube's services/base/loomux/30-loomuxd.yaml.
+// as configured in the cluster's loomuxd manifest.
 const DefaultSidecarAddr = "127.0.0.1:1055"

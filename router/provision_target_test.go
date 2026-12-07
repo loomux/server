@@ -51,7 +51,7 @@ func TestDispatch_ProvisionUnknownTarget_WritesNoWorkspaceRow(t *testing.T) {
 		name     string
 		targetID string
 	}{
-		{name: "unknown", targetID: "sc1"},
+		{name: "unknown", targetID: "workhost"},
 		{name: "empty", targetID: ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

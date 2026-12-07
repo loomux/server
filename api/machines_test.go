@@ -37,7 +37,7 @@ func (s *stubMachines) view(id string) (*providers.MachineView, error) {
 	if !ok {
 		return nil, providers.ErrNotMachine
 	}
-	return &providers.MachineView{Environment: *env, PluginLabel: "wysekube", UpdateAvailable: env.Image == "old", Progress: s.progress[id],
+	return &providers.MachineView{Environment: *env, PluginLabel: "cluster-a", UpdateAvailable: env.Image == "old", Progress: s.progress[id],
 		Warnings: []protocol.Problem{{Code: "network_policy_not_enforced", Message: "no engine", Severity: "warning"}}}, nil
 }
 func (s *stubMachines) View(ctx context.Context, id string) (*providers.MachineView, error) {
@@ -164,7 +164,7 @@ func TestMachines_CreateViaTargets(t *testing.T) {
 	if resp.Kind != "remote" || resp.Host != "lx-abc.fake.invalid" || resp.User != "agent" || resp.SSHPort != 2222 {
 		t.Errorf("target = %+v", resp)
 	}
-	if resp.Plugin == nil || resp.Plugin.ID != "p1" || resp.Plugin.Label != "wysekube" || resp.Plugin.Status != "creating" || resp.Plugin.Size != "medium" || len(resp.Plugin.Warnings) != 1 {
+	if resp.Plugin == nil || resp.Plugin.ID != "p1" || resp.Plugin.Label != "cluster-a" || resp.Plugin.Status != "creating" || resp.Plugin.Size != "medium" || len(resp.Plugin.Warnings) != 1 {
 		t.Errorf("plugin = %+v", resp.Plugin)
 	}
 	if stub.lastReq.PluginID != "p1" || stub.lastReq.Size != "medium" || stub.lastReq.Target.Name != "builds" || stub.lastReq.Target.Policy.Purpose != "work" {
@@ -441,7 +441,7 @@ func TestAttachInfo_Argv(t *testing.T) {
 		t.Fatal(err)
 	}
 	stub.envs[target.ID] = &registry.Environment{ID: "abc", TargetID: target.ID}
-	plain := &registry.Target{ID: "r1", Name: "jet01", Kind: registry.TargetKindRemote, Host: "jet01.example.com", User: "orski"}
+	plain := &registry.Target{ID: "r1", Name: "host-a", Kind: registry.TargetKindRemote, Host: "host-a.example.com", User: "orski"}
 	if err := store.CreateTarget(ctx, plain); err != nil {
 		t.Fatal(err)
 	}
@@ -494,8 +494,8 @@ func TestAttachInfo_Argv(t *testing.T) {
 	}
 
 	got = get("t-r1")
-	if len(got) != 1 || !slices.Equal(got[0].Argv, []string{"ssh", "orski@jet01.example.com", "-t", "tmux -L loomux attach -t loomux-r1"}) ||
-		got[0].Command != "ssh orski@jet01.example.com -t 'tmux -L loomux attach -t loomux-r1'" {
+	if len(got) != 1 || !slices.Equal(got[0].Argv, []string{"ssh", "orski@host-a.example.com", "-t", "tmux -L loomux attach -t loomux-r1"}) ||
+		got[0].Command != "ssh orski@host-a.example.com -t 'tmux -L loomux attach -t loomux-r1'" {
 		t.Errorf("ssh on the default port = %+v", got)
 	}
 	if got := get("t-l1"); len(got) != 0 {
