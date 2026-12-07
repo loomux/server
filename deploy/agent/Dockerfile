@@ -22,6 +22,15 @@ ARG CLAUDE_CODE_VERSION=2.1.295
 ARG CODEX_VERSION=0.162.0
 ARG OPENCODE_VERSION=1.18.35
 
+# The global npm, pinned too (LOOM-346): the base image's npm 10.9.9
+# bundles cross-spawn 7.0.6 (CVE-2026-137199, fixed in 7.1.0) at
+# /usr/local/lib/node_modules/npm/node_modules/cross-spawn, where no
+# overrides entry reaches, and the newest npm 10 (10.9.11) still does.
+# npm 11.21.3 bundles no cross-spawn at all and supports this Node
+# (engines: ^20.17.0 || >=22.9.0). Drop the pin once the base image's
+# own npm is past it.
+ARG NPM_VERSION=11.21.3
+
 # openssh-server: sshd. tmux: what Loomux drives. git, python3 (the
 # folder-trust script Loomux runs before a Claude Code launch), ripgrep,
 # jq, curl, procps: what agents reach for. /run/sshd: sshd's privilege
@@ -32,7 +41,8 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/* \
  && mkdir -p /run/sshd
 
-RUN npm install -g --no-fund --no-audit \
+RUN npm install -g --no-fund --no-audit "npm@${NPM_VERSION}" \
+ && npm install -g --no-fund --no-audit \
         "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
         "@openai/codex@${CODEX_VERSION}" \
         "opencode-ai@${OPENCODE_VERSION}" \

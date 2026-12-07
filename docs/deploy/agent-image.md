@@ -11,6 +11,7 @@ the cluster's manifests pin the server image; an update is a recreate.
 | | |
 |---|---|
 | Base | `node:22-bookworm-slim` (Claude Code requires Node 22 or later; the CLIs ship native binaries, so glibc) |
+| npm | Pinned in the Dockerfile's `NPM_VERSION` (11.21.3), above the base image's own: npm 10 bundles cross-spawn 7.0.6 (CVE-2026-137199), which the scan rejects (LOOM-346) |
 | Agent CLIs | `@anthropic-ai/claude-code`, `@openai/codex`, `opencode-ai`, each pinned to an exact version in the Dockerfile's `ARG`s, above the floors in `agents/README.md`; `DISABLE_AUTOUPDATER=1`, so what runs is what was tested |
 | Tools | `tmux`, `openssh-server`, `git`, `python3` (the folder-trust script Loomux runs before a Claude Code launch), `ripgrep`, `jq`, `curl`, `procps`, CA certificates, tzdata |
 | Not in it | Loomux itself, any `LOOMUX_*` variable, Docker or cloud CLIs, compilers. An agent that needs one asks in chat and the install offer runs in its pane |
