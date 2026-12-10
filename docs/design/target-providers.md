@@ -1171,28 +1171,41 @@ extra. `check` reads `GET /version` and refuses a Proxmox VE older than the mini
 | `template_pool` | the pool holding the VM templates, `loomux-templates` by default. A VM template is found by its name, `loomux-agent-<template_version>`: one on shared storage, or one copy per node |
 | `template_storage` | the storage holding the container template, the volume `vztmpl/loomux-agent-<template_version>.tar.zst`, looked up on each node (`GET /nodes/{node}/storage/{storage}/content`) |
 | `kinds` | `vm`, `lxc` or both: which kinds this instance offers; a kind whose template no allowed node has is withdrawn and `check` says why |
+| `vmid_range` | the VMIDs this instance may give its guests, `9100-9131` say: at least `max_environments` + 1, reserved for it (9a.2) |
 | `storage` | where the guests' disks go |
 | `network` | bridge or VNet, VLAN tag, and the addressing (open question 7) |
 | `ssh_proxy` | `none` or `default`: how the host reaches the guests, as in §9 |
 | `sizes`, `max_environments` | as for Docker, plus each size's `kind` (`vm` or `lxc`) |
 | `attach_authorized_keys` | optional public keys a person attaches with (open question 10) |
 
-**Objects per machine.** One guest, named `lx-<id>` (guest names take the `dns-name` format, which `lx-<id>` meets).
-It is a member of `pool`, and its **marker** is the first line of its description,
-`loomux:i=<instance id>,e=<environment id>,a=<address>`. The marker goes in with the call that makes the guest, as do
-the pool and the name: the clone and the container create both take `pool`, `name`/`hostname` and `description`. So
-no guest of the plugin's exists, even for a moment, without them. The guest also carries the tags `loomux`,
-`loomux-i-<instance id>` and `loomux-e-<environment id>`, for people and for filtering in the Proxmox UI. They go in
-with the create for a container and one call later for a VM, so ownership never depends on them. The rest of the
-description is `Loomux machine <target name>` (text only: no host, user or key material). Two disks:
+**Objects per machine.** One guest, named `lx-<id>` (guest names take the `dns-name` format, which `lx-<id>`
+meets). It is a member of `pool`, and its **marker** is the first line of its description, `loomux:i=<instance
+id>,e=<environment id>` (plus `,r=next` on a recreate's new guest, below). The marker goes in with the call that
+makes the guest, as do the pool and the name: the clone and the container create both take `pool`,
+`name`/`hostname` and `description`. So no guest of the plugin's exists, even for a moment, without them. The guest
+also carries the tags `loomux`, `loomux-i-<instance id>` and `loomux-e-<environment id>`, for people and for
+filtering in the Proxmox UI. They go in with the create for a container and one call later for a VM, so ownership
+never depends on them. The rest of the description is `Loomux machine <target name>` (text only: no host, user or
+key material). Two disks:
 
 - the root disk, from the template;
-- for `persistent: true`, a separate data disk mounted at `/data` (a VM's `scsi1`, a container's `mp0`), sized by
-  the size's `disk`.
+- for `persistent: true` only, a separate data disk mounted at `/data` (a VM's `scsi1`, a container's `mp0`),
+  sized by the size's `disk`.
 
 Unlike a pod, a Proxmox guest's root disk survives a stop. So the split exists for `recreate`, which replaces the
-root disk and keeps `/data`. `persistent: false` gives no data disk: `/data` is a directory on the root disk, gone
-with the guest. The host already refuses `stop` for an ephemeral machine, which keeps "a stop is a destroy" true.
+root disk and keeps `/data`. `persistent: false` gives no data disk: `/data` is a directory on the root disk, owned
+by `agent` in the template, and gone with the guest. The host already refuses `stop` for an ephemeral machine, which
+keeps "a stop is a destroy" true. A persistent guest's data disk is made empty. A VM's arrives as a raw block
+device, so the template's first-boot unit makes a filesystem on it only if it has none, and mounts it at `/data`. A
+container's `mp0` comes with a filesystem, mounted by Proxmox. In both, the unit then creates `/data/work` and
+`/data/home` owned by `agent` if they are missing, before sshd starts.
+
+**VMIDs.** The plugin makes guests only with VMIDs from its own `vmid_range` (`9100-9131`, say), reserved for this
+instance: at least `max_environments` + 1 ids, the spare for a recreate. It doesn't use `GET /cluster/nextid`. A
+clone or create onto a VMID that exists fails, and Proxmox makes that check for the whole cluster. So a VMID is a
+claim no two processes can both win, and guests themselves record which ids are taken. The plugin tries the lowest
+id in its range that its pool's guests don't hold, and moves on to the next when the call fails because the id
+exists. Under question 7's recommendation, the address comes from the VMID, so it is claimed by the same call.
 
 **Ownership checks.** Proxmox reuses VMIDs. Tags and descriptions are "only meta information" (`qm.conf`), which
 anyone with `VM.Config.Options` on the guest can change. So the plugin keeps the VMID only as a hint. Before any
@@ -1210,11 +1223,11 @@ onto another node only from shared storage ("Target node. Only allowed if the or
 (`template_pool`), using one on shared storage or the copy on the chosen node. It looks for the container template on
 `template_storage` as each node sees it, and `check` names the nodes that have neither at `template_version`.
 
-**Following HA moves.** The plugin finds each guest by its name and marker in `/cluster/resources` on every `get`, `list` and
-`health`, so a guest that HA recovered on another node is found there. Its address is unchanged under static
-addressing; under DHCP it is read again, and the host re-pins a changed address (`providers/manager.go`, `apply`).
-The plugin **doesn't make guests HA resources**: `POST /cluster/ha/resources` needs `Sys.Console` on `/`, far
-beyond its pool. An operator who wants HA for agent machines adds them by hand or by rule. The README says so,
+**Following HA moves.** The plugin finds each guest by its name and marker in `/cluster/resources` on every `get`,
+`list` and `health`, so a guest that HA recovered on another node is found there. Its address is unchanged under
+static addressing; under DHCP it is read again, and the host re-pins a changed address (`providers/manager.go`,
+`apply`). The plugin **doesn't make guests HA resources**: `POST /cluster/ha/resources` needs `Sys.Console` on `/`,
+far beyond its pool. An operator who wants HA for agent machines adds them by hand or by rule. The README says so,
 since decision 6 assumed HA would just happen.
 
 ### 9a.3 The templates and the bootstrap
@@ -1246,26 +1259,29 @@ custom user-data (`cicustom`) must be a snippet file on a snippets storage, whil
 - **VM: the guest agent writes the files.** After `start`, the plugin waits for `POST
   /nodes/{node}/qemu/{vmid}/agent/ping`, then writes `/etc/loomux/ssh-src/host_ed25519` and `authorized_keys` with
   `POST /nodes/{node}/qemu/{vmid}/agent/file-write` (privilege `VM.GuestAgent.FileWrite` on `/vms/{vmid}`). A
-  systemd path unit in the template copies them to `/run/loomux/ssh` at 0600 and starts sshd. The key material never
-  enters Proxmox's configuration.
+  systemd path unit in the template starts the copy below, then sshd. The key material never enters Proxmox's
+  configuration.
 - **Container: see open question 12** for the options. The recommendation is the container's runtime environment
   (`env` on `POST /nodes/{node}/lxc`), which the template's init writes to `/etc/loomux/ssh-src` on first boot and
   the plugin then removes from the configuration.
 
-**Every boot after the first**, for both kinds, starts from `/etc/loomux/ssh-src`: root-owned, 0600, on the guest's
-root disk. A boot unit copies the two files from there to `/run/loomux/ssh` (a tmpfs) before sshd starts, so a stop
-and start, a reboot or an HA recovery needs nothing from the plugin. A recreate makes a new root disk and bootstraps
-again from the host's spec, which carries the same host key.
+**Every boot**, for both kinds, starts from `/etc/loomux/ssh-src`: a root-owned 0700 directory on the guest's root
+disk, holding the files at 0600, readable by root alone. A boot unit, run as root, copies them into
+`/run/loomux/ssh` (a tmpfs): the directory is `agent`'s at 0700, and the files are `agent`'s at 0600. sshd runs as
+`agent` (§3), so it needs to own what it reads, and sshd refuses a private host key that others can read. The same
+modes satisfy `StrictModes` for `authorized_keys`. Then the unit starts sshd. That is §3's entrypoint, split into a
+root step and an `agent` step. So a stop and start, a reboot or an HA recovery needs nothing from the plugin. A
+recreate makes a new root disk and bootstraps again from the host's spec, which carries the same host key.
 
 ### 9a.4 Lifecycle mapping
 
 | Operation | VM | Container |
 |---|---|---|
-| `create` | pick a node and an address (question 7); `GET /cluster/nextid` (asserting the id); clone the template with `pool`, `name` `lx-<id>` and the marker in `description`, in one call (`POST /nodes/{node}/qemu/{vmid}/clone`, linked when the storage allows); then set cores, memory, tags, `protection`, `net0`, `ipconfig0` and the data disk (`POST /nodes/{node}/qemu/{vmid}/config`); start; bootstrap; `running` | pick a node and an address; `nextid`; one `POST /nodes/{node}/lxc` with the template, `unprivileged=1`, `pool`, `hostname`, the marker, tags, cores, memory, root disk, `mp0` (`/data`), `net0` and the bootstrap; start; `running` once the bootstrap is cleared (question 12) |
-| idempotency | each step is get-or-set, resumed from what the guest shows. A crash before the clone's task starts leaves nothing. A crash at any point after it leaves a guest in the pool with name and marker, which the retry finds and completes: config, start and bootstrap are each repeated only if missing. A clone task that failed leaves a guest (if any) that the retry destroys and makes again. A lost race for a VMID is retried with the next id | the same, with one call to resume from instead of two |
+| `create` | pick a node; claim a VMID from `vmid_range` (9a.2), which under question 7 A is also the address; clone the template with `pool`, `name` `lx-<id>` and the marker in `description`, in one call (`POST /nodes/{node}/qemu/{vmid}/clone`, linked when the storage allows); then set cores, memory, tags, `protection`, `net0`, `ipconfig0` and, if persistent, the data disk (`POST /nodes/{node}/qemu/{vmid}/config`); start; bootstrap; `running` | pick a node; claim a VMID; one `POST /nodes/{node}/lxc` with the template, `unprivileged=1`, `pool`, `hostname`, the marker, tags, cores, memory, root disk, `mp0` (`/data`, if persistent), `net0` and the bootstrap; start; `running` once the bootstrap is cleared (question 12) |
+| idempotency | each step is get-or-set, resumed from what the guest shows. A crash before the clone's task starts leaves nothing. A crash at any point after it leaves a guest in the pool with name and marker, which the retry finds and completes: config, start and bootstrap are each repeated only if missing. A clone task that failed leaves a guest (if any) that the retry destroys and makes again. A VMID that turns out to exist is retried with the next free one | the same, with one call to resume from instead of two |
 | `stop` | `status/shutdown` with a timeout, then `status/stop` | the same on `/lxc` |
 | `start` | `status/start`. The host key is already on the disk | the same |
-| `recreate`: new template version | new guest from the new template, on the old one's node, with the old one's marker; the data disk moved to it (`POST /nodes/{node}/qemu/{vmid}/move_disk` with `target-vmid`); bootstrap with the same host key; the old guest destroyed. Same name, address and pin; new VMID. While both exist, the plugin acts on the old one until the disk has moved, and on the new one after | the same with `POST /nodes/{node}/lxc/{vmid}/move_volume` |
+| `recreate`: new template version | persistent: (1) a new guest from the new template, on the old one's node, with a VMID of its own and the marker `r=next`; a guest marked `next` is never started. (2) The old guest stopped, and its data disk moved to the new one (`POST /nodes/{node}/qemu/{vmid}/move_disk` with `target-vmid` and `delete=1`). The volume is renamed for its new VMID, so (4)'s `destroy-unreferenced-disks` can't reach it, which the end-to-end test asserts. (3) `r=next` dropped from the new guest. (4) The old guest destroyed. (5) The new guest configured for its own address, started and bootstrapped with the same host key. The host follows the new address and re-pins it with the same key (`apply`). *Recovery* reads where the data disk is, the one fact a single Proxmox task changes: the guest holding it is the machine, and the other one of the pair is a leftover, destroyed only once it no longer holds the disk. The plugin reports the machine `recreating` until one guest is left. Ephemeral: the old guest destroyed, then a new one made, so the two never overlap | the same with `POST /nodes/{node}/lxc/{vmid}/move_volume` (`target-vmid`, `delete=1`) |
 | `recreate`: another size | **of the same kind:** in place. Cores and memory are set in the config, then the guest reboots. A larger `disk` grows the data disk (`PUT /nodes/{node}/qemu/{vmid}/resize`), and a smaller one is refused, since Proxmox only extends volumes ("Extend volume size"). **Of the other kind (VM ↔ container):** refused (`invalid_params`, "a machine's kind can't change; make a new machine"). A VM disk and a container volume aren't interchangeable, and the host's recreate offers no way to carry `/data` across | the same, with `PUT /nodes/{node}/lxc/{vmid}/resize` |
 | `destroy` | clear `protection`; stop; `DELETE /nodes/{node}/qemu/{vmid}` with `purge=1` ("Remove VMID from configurations, like backup & replication jobs and HA") and `destroy-unreferenced-disks=1`, so the guest and all its disks go | `DELETE /nodes/{node}/lxc/{vmid}` with `purge=1` and `destroy-unreferenced-disks=1` |
 | `get` / `list` | `GET /cluster/resources`: the pool's guests named `lx-*`, each one's marker read from its config; status, node, uptime | the same |
@@ -1273,10 +1289,10 @@ again from the host's spec, which carries the same host key.
 | orphans | guests with this instance's marker and no row, destroyed after 24 h (§1.9). A guest without the marker, or outside the pool, is never touched | the same |
 
 **Ready signal.** The plugin's `running` means the guest runs and its bootstrap is done; it says nothing about SSH.
-Reachability is the host's to verify, as for every plugin (§1.9, step 3). After `running`, the target probe (`ssh` +
-`tmux -V`) runs, and the target's `ready` ("the target's latest probe, newer than its last change, reached it and ran
-tmux", `api/server.go`) is true only once it passes. A guest that is running but refuses the key shows `auth` failed in the
-`test` steps, with "the guest's journal" in the hint.
+Reachability is the host's to verify, as for every plugin (§1.9, step 3). After `running`, the target probe (`ssh`
++ `tmux -V`) runs, and the target's `ready` ("the target's latest probe, newer than its last change, reached it and
+ran tmux", `api/server.go`) is true only once it passes. A guest that is running but refuses the key shows `auth`
+failed in the `test` steps, with "the guest's journal" in the hint.
 
 **Capabilities declared:** `targets.create`, `targets.stop_start`, `targets.recreate`, `targets.persistent`,
 `targets.ephemeral`. Not `targets.egress_policy` (out of v1, as for Docker). `targets.attach_commands` and
@@ -1322,7 +1338,10 @@ is the `permissions` check the API schema gives for the calls of 9a.4:
 - **C: an administrator token on `/`.** Rejected: one leak is the whole cluster.
 
 Either way, the token may use the templates but not change or delete them: the VM template sits outside the
-machines' pool, and the container template is a storage volume the token can only read.
+machines' pool, and the container template is a storage volume. Removing a volume takes `Datastore.Allocate` on its
+storage, and uploading a template takes `Datastore.AllocateTemplate` (the API schema's checks for `DELETE
+/nodes/{node}/storage/{storage}/content/{volume}` and `.../upload`). The role has neither, so the template is
+read-only to the token even on the storage where it allocates disks.
 An OpenID Connect realm for people logging in to Proxmox doesn't change any of this: the token belongs to the
 service user.
 
@@ -1351,24 +1370,23 @@ There is no "skip verification" option in any variant.
 
 **7. Network and addressing.** Where guests attach, how they get an address, how loomuxd reaches them.
 
-- **A (recommended): static addresses from a range reserved for this instance** (`ip_range:
-  192.0.2.32-192.0.2.63/24`, `gateway`, `nameserver`), on a network reserved for agent machines: a VLAN (a bridge
-  and a tag) or an SDN VNet (below). The address is set at create: `ipconfig0` for a VM, through Proxmox's own
-  cloud-init with no snippet, and `net0: ip=<cidr>,gw=<gw>` for a container. It stays the same across stop, start,
-  recreate and HA moves, and needs no guest agent to read back. The cost is a range kept out of the network's DHCP
-  pool and out of every other instance's range. *Allocation:*
-  - **The claim is part of the guest.** The address is written in the marker (`a=`) by the call that makes the guest
-    (9a.2), so a guest never exists without its claim. A crash leaves the claim on a guest that is either resumed or,
-    as an orphan, destroyed, which releases it. The plugin keeps no state of its own.
-  - **Picking.** Under one lock per plugin process, the plugin reads the claims of every guest in the pool and takes
-    the lowest address in the range that none of them holds.
-  - **Two processes of one instance** (a rollout's old and new sidecar) can still pick the same address. So after
-    making a guest, and before starting it, the plugin reads the claims again. Of two guests claiming one address,
-    the one with the higher VMID (VMIDs are unique in the cluster) gives way: it picks again and rewrites its marker
-    and network before it starts.
-  - **Sharing a range.** A claim in the range by another instance's guest in the pool makes `check` report
-    `ip_range_shared` (an error): ranges must not overlap. Hosts outside Loomux in the range are the operator's to
-    keep out. The plugin can't see them, and a stranger answering at a claimed address is still refused by the pin.
+- **A (recommended): static addresses tied to the VMIDs**: an `ip_range` the same size as `vmid_range`
+  (`192.0.2.32-192.0.2.63/24` beside `9100-9131`, with `gateway` and `nameserver`), both reserved for this instance,
+  on a network reserved for agent machines: a VLAN (a bridge and a tag) or an SDN VNet (below). The guest with VMID
+  `9100 + n` gets address `192.0.2.32 + n`. It is set at create: `ipconfig0` for a VM, through Proxmox's own
+  cloud-init with no snippet, and `net0: ip=<cidr>,gw=<gw>` for a container.
+  - **The VMID is the claim** (9a.2). Proxmox refuses a second guest with an existing VMID across the whole cluster,
+    so two creates, two processes of one instance (a rollout's old and new sidecar) or a crash can't hand out one
+    address twice. There is no lock and no state of the plugin's own. A crash leaves the claim on a guest, which is
+    either resumed or destroyed as an orphan, and that releases it.
+  - The address stays the same across stop, start and HA moves, and needs no guest agent to read back. A recreate
+    moves the machine to a new guest with a new VMID (9a.4), so its address changes then, and the host follows and
+    re-pins it.
+  - The cost is two ranges per instance: addresses kept out of the network's DHCP pool, and VMIDs kept out of
+    Proxmox's own numbering. `check` reports `range_shared` (an error) when another instance's guest holds a VMID in
+    the range, and `range_mismatch` when the two ranges differ in size. Hosts outside Loomux in the address range are
+    the operator's to keep out. The plugin can't see them, and a stranger answering at a claimed address is still
+    refused by the pin.
 - **B: DHCP, address read back.** A VM through `GET /nodes/{node}/qemu/{vmid}/agent/network-get-interfaces`
   (`VM.GuestAgent.Audit`), a container through `GET /nodes/{node}/lxc/{vmid}/interfaces` (`VM.Audit`). Nothing to
   reserve, but a lease can move. The host follows a moved address and the pin keeps a stranger who got the old lease
@@ -1377,7 +1395,8 @@ There is no "skip verification" option in any variant.
 - **C: an SDN Simple zone with Proxmox's own DHCP and IPAM.** Proxmox documents it as "in tech preview", so not
   for v1.
 
-Under A or B the address template is a placeholder that the address the plugin reports replaces. With a DNS
+Under A or B the address template is a placeholder, `lx-{id}.invalid`: it passes the host grammar, and `.invalid`
+resolves nowhere, so nothing is reached before the plugin reports the real address and the host re-pins it. With a DNS
 server that registers guests, `lx-{id}.<domain>` would be exact from the start; that is an extra setting, not an
 option of its own.
 
@@ -1414,6 +1433,13 @@ egress policy would work.
   - **A (recommended): set it on persistent guests.** It stops a slip in the Proxmox UI. The plugin clears it itself
     before `destroy` and around `recreate`'s disk move, so it guards against people, not against the plugin.
   - **B: don't set it.**
+
+  This matters more than on Kubernetes. A guest deleted in Proxmox takes its disks with it. So when a persistent
+  machine's guest is gone from `targets.list`, the host's reconcile makes it again (`reconcileMissing`: "machine
+  gone; making it again"), and it comes back from the template with the same name and host key but an **empty
+  `/data`**. Nothing is left to restart it from. That meets the card's criterion ("persistent: restarted") only in
+  letter. The protection flag makes such a delete take two deliberate steps in the Proxmox UI. Reporting it as
+  `lost` instead would need the plugin to remember machines outside Proxmox, which it doesn't (9a.2).
 - **Backups of persistent machines.**
   - **A (recommended): out of scope**, as §10 item 8 decided for the PVCs: git remotes are the backup. The README
     shows how to add the pool to a backup job for whoever wants one.
@@ -1430,8 +1456,11 @@ Options:
 - **A (recommended): ssh only.** No `targets.attach_commands`, so attach-info offers the ssh form and a watch gets
   its read-only form (`tmux -L <socket> attach -r -t <session>`). The host already serves both for a plugin without
   the capability (`ReadOnlyAttachCommands` answers nil for it). A person needs a key the guest accepts. So the
-  optional `attach_authorized_keys` (public keys) is appended to `authorized_keys` at create, with the same
-  `no-port-forwarding,…` restrictions.
+  optional `attach_authorized_keys` (public keys) is appended to `authorized_keys` at create, with exactly §2.2's
+  options, `no-port-forwarding,no-agent-forwarding,no-X11-forwarding`. That means no `command=` and no `no-pty`, so
+  an interactive tmux attach works. These keys are for people trusted to drive. `-r` is what a watch's command asks
+  tmux for, not an authorization: whoever holds such a key can run a writable attach. The same is true of a
+  registered host today. A key that can only watch would need a forced command and is not offered in v1.
 - **B: attach commands through the node** (`ssh root@node-a pct exec <vmid> -- …`). Rejected: it would hand people
   a root-on-the-node command.
 - **C: wait for server-proxied attach** (`tui-client-design.md`, decision 5, later tickets). With it no plugin needs
@@ -1455,8 +1484,8 @@ agent and no file-push endpoint.
 - **A (recommended): the container's runtime environment.** `POST /nodes/{node}/lxc` takes `env` ("The container
   runtime environment as NUL-separated list", Proxmox VE 9.1). The plugin passes the host key and
   `authorized_keys` base64-encoded. On first boot the template's init, as root, writes them to
-  `/etc/loomux/ssh-src` (0600; every later boot starts from there, 9a.3) and starts sshd as `agent`, which can't
-  read init's environment.
+  `/etc/loomux/ssh-src` (root's, 0600; every boot copies them from there to `agent`'s files in `/run/loomux/ssh`,
+  9a.3) and starts sshd as `agent`, which can't read init's environment.
   - *Removing it on every path, not only on success.* The plugin removes `env` (`PUT
     /nodes/{node}/lxc/{vmid}/config` with `delete=env`) from any guest of its own that still has it and has run for
     30 s (by its uptime), or that is stopped or failed. It checks on every `get`, `list` and `health`, so a crash
@@ -1499,7 +1528,8 @@ agent and no file-push endpoint.
 - **An opt-in end-to-end test** (`-tags proxmox`) against a real Proxmox VE, run by hand, once for a VM size and
   once for a container size. It goes through create, `running`, the target probe, a dispatched task completed, then
   stop and start (keeping `/data`, the address and the pin), recreate onto a new template version (the same), and
-  destroy (the guest and its disks gone). Plus a guest deleted by hand (persistent: started again; ephemeral:
+  destroy (the guest and its disks gone). Plus a guest deleted by hand (persistent: made again, with an empty
+  `/data`, question 9; ephemeral:
   lost), an orphan with this instance's marker destroyed after 24 h while an unmarked guest in the pool is left
   alone, a crash injected after each step of create (the retry completes it), and two creates at once getting
   different addresses.
@@ -1510,7 +1540,8 @@ agent and no file-push endpoint.
 
 Approving the recommendations means:
 
-- **4:** a least-privilege custom role on the pool, and the cluster CA as the TLS trust (or fingerprints as well).
+- **4:** a least-privilege custom role on the pool, and `tls_ca` (the cluster CA, or empty for public certificates)
+  as the only TLS trust. Fingerprint pinning comes in only if the owner picks "both" instead.
 - **5:** every guest is a target.
 - **7:** static addresses from a range reserved for the instance, on a VLAN or VNet reserved for agent machines, no
   egress policy.
