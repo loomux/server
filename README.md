@@ -71,7 +71,7 @@ printf 'Choose a Loomux password: '; stty -echo; read -r PW; stty echo; echo
 printf 'Router model API key: '; stty -echo; read -r KEY; stty echo; echo
 HASH=$(printf '%s\n' "$PW" | docker run --rm -i ghcr.io/loomux/server:$LOOMUX_VERSION -hash-password)
 umask 077
-cat > .env <<EOF
+[ -n "$HASH" ] && cat > .env <<EOF
 LOOMUX_VERSION=$LOOMUX_VERSION
 DOCKER_GID=$(stat -c %g /var/run/docker.sock)
 LOOMUX_AUTH_PASSWORD_HASH='$HASH'
@@ -80,6 +80,7 @@ LOOMUX_ROUTER_PRIMARY_PROVIDER=anthropic
 LOOMUX_ROUTER_PRIMARY_MODEL=claude-haiku-5-5
 LOOMUX_ROUTER_PRIMARY_API_KEY=$KEY
 EOF
+[ -n "$HASH" ] || echo 'No password hash, so no .env: the download above failed. Run these lines again.'
 unset PW KEY HASH
 docker compose up -d
 ```
