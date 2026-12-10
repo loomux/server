@@ -19,7 +19,7 @@ func TestNewExecutor(t *testing.T) {
 		t.Fatalf("NewExecutor(local) = %T, want *targets.LocalExecutor", local)
 	}
 
-	remote, err := targets.NewExecutor(&registry.Target{Kind: registry.TargetKindRemote, Host: "example.internal", User: "orski"})
+	remote, err := targets.NewExecutor(&registry.Target{Kind: registry.TargetKindRemote, Host: "example.internal", User: "dev"})
 	if err != nil {
 		t.Fatalf("NewExecutor(remote): %v", err)
 	}
@@ -37,7 +37,7 @@ func TestNewExecutor(t *testing.T) {
 // DefaultTmuxSocket, and a bad one is refused.
 func TestNewExecutorWith_TmuxSocket(t *testing.T) {
 	local := &registry.Target{Kind: registry.TargetKindLocal}
-	remote := &registry.Target{Kind: registry.TargetKindRemote, Host: "example.internal", User: "orski"}
+	remote := &registry.Target{Kind: registry.TargetKindRemote, Host: "example.internal", User: "dev"}
 	met := metrics.NewMetrics(prometheus.NewRegistry())
 	for _, tgt := range []*registry.Target{local, remote} {
 		for _, m := range []*metrics.Metrics{nil, met} {
