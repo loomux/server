@@ -152,8 +152,9 @@ for the terminal and other clients.
 Why a new route rather than a body on `/logout`: `/logout` answers `204` with no body, and the
 v1 contract records that. A new route is an addition.
 
-The stored ID token is not a Loomux credential (`requireAuth` never accepts one) and it has
-expired by the time it's used. It is only a hint telling the IdP which session to end. It is
+The stored ID token is not a Loomux credential (`requireAuth` never accepts one), and it has
+usually expired by the time it's used, which the spec allows for a hint. It only tells the IdP
+which session to end. It is
 kept in a new `sessions` column, deleted with the session, and never returned by the API.
 Without it, `client_id` alone is allowed by the spec, but most IdPs then ask "do you want to
 sign out?" first, which is acceptable as a fallback.
