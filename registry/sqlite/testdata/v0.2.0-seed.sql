@@ -7,9 +7,9 @@
 -- code (TestUpgradeFromV020).
 INSERT INTO targets (id, name, kind, host, user, ssh_key_ref, created_at, updated_at,
     workspace_root, permission_mode, purpose, allowed_agent_types, no_provision, no_shell, require_confirmation)
-VALUES ('t-host-a', 'host-a', 'remote', 'host-a', 'orski', '', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP,
+VALUES ('t-host-a', 'host-a', 'remote', 'host-a', 'dev', '', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP,
     '', 'auto', '', '[]', 0, 0, 0),
-       ('t-work', 'workhost', 'remote', 'workhost', 'orski', '', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP,
+       ('t-work', 'workhost', 'remote', 'workhost', 'dev', '', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP,
     '', '', 'work', '["claude-code"]', 0, 1, 1);
 INSERT INTO target_agents (target_id, agent_type, available, checked_at, path, version, auth_status)
 VALUES ('t-host-a', 'claude-code', 1, CURRENT_TIMESTAMP, '/home/dev/.local/bin/claude', '2.1.289 (Claude Code)', 'logged_in');

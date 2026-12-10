@@ -441,7 +441,7 @@ func TestAttachInfo_Argv(t *testing.T) {
 		t.Fatal(err)
 	}
 	stub.envs[target.ID] = &registry.Environment{ID: "abc", TargetID: target.ID}
-	plain := &registry.Target{ID: "r1", Name: "host-a", Kind: registry.TargetKindRemote, Host: "host-a.example.com", User: "orski"}
+	plain := &registry.Target{ID: "r1", Name: "host-a", Kind: registry.TargetKindRemote, Host: "host-a.example.com", User: "dev"}
 	if err := store.CreateTarget(ctx, plain); err != nil {
 		t.Fatal(err)
 	}
@@ -494,8 +494,8 @@ func TestAttachInfo_Argv(t *testing.T) {
 	}
 
 	got = get("t-r1")
-	if len(got) != 1 || !slices.Equal(got[0].Argv, []string{"ssh", "orski@host-a.example.com", "-t", "tmux -L loomux attach -t loomux-r1"}) ||
-		got[0].Command != "ssh orski@host-a.example.com -t 'tmux -L loomux attach -t loomux-r1'" {
+	if len(got) != 1 || !slices.Equal(got[0].Argv, []string{"ssh", "dev@host-a.example.com", "-t", "tmux -L loomux attach -t loomux-r1"}) ||
+		got[0].Command != "ssh dev@host-a.example.com -t 'tmux -L loomux attach -t loomux-r1'" {
 		t.Errorf("ssh on the default port = %+v", got)
 	}
 	if got := get("t-l1"); len(got) != 0 {
