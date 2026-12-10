@@ -186,8 +186,10 @@ refuses to start, as today.
    `id_token_hint` when the session has an ID token (an `oidc` session). Any web session gets
    the URL, whatever its origin: a browser that passed the forward-auth proxy holds an IdP
    session even if its Loomux session came from the password or a link, and the IdP ends the
-   session of the browser that visits it (with only `client_id`, most IdPs ask "sign out?"
-   first).
+   session of the browser that visits it. Without the hint, RP-Initiated Logout requires a
+   conforming IdP to ask the user to confirm, and it may return to `post_logout_redirect_uri`
+   only if it can check that URI some other way (here, `client_id` and the URI registered for
+   it). How the deployed IdP behaves without a hint is a check before building.
 2. The web clears its token and navigates to `end_session_url`. The IdP may ask "sign out?"
    first; the user may also decline, close the tab, or the IdP may fail.
 3. When the IdP comes back to `/signed-out`, the page compares the returned `state` with the one
@@ -235,8 +237,9 @@ and the IdP's access logs. That's a real disclosure, kept small on purpose:
 - Loomux stores it in a new `sessions` column, deletes it with the session, never logs it, and
   returns it only inside `end_session_url`, only to the session it belongs to, only at sign-out.
 
-The alternative is `client_id` alone (the spec allows it): nothing to disclose, but most IdPs
-then ask "do you want to sign out?" and can't tell which session to end. Recommendation: send
+The alternative is `client_id` alone (the spec allows it, and `password` and `link` sessions
+use it anyway): nothing to disclose, but the IdP must then ask "do you want to sign out?" and
+can't tell which session to end. Recommendation: send
 the hint. Choosing the alternative only means dropping the column and one URL parameter
 (decision 3).
 
@@ -536,10 +539,14 @@ that returns ID tokens built per case.
     proxy's session alive and once with it gone. There's no password form to fall back to at
     any point.
 13. The phone PWA: sign in and out once more, as in 9. On a platform using the linked-app
-    fallback instead: approve it from a browser signed in through the IdP, sign out from the
-    app, see it go through the IdP's sign-out (likely with a "sign out?" prompt) and come back
-    confirmed; then reopening the app makes the proxy ask for the IdP sign-in with MFA, and
-    Loomux needs a new approval.
+    fallback instead, approve it from a browser signed in through the IdP, then sign out from
+    the app: it goes through the IdP's sign-out with a "sign out?" prompt. Check, separately:
+    - the IdP session in the app ended (the IdP's own page, opened in the app, asks to sign in);
+    - Loomux needs a new approval to sign the app in again;
+    - with the proxy's session ended too, reopening the app makes the proxy ask for the IdP
+      sign-in with MFA, and the web claims nothing at `/signed-out`; with the proxy's session
+      still alive, the app loads without a proxy prompt and `/signed-out` confirms by the
+      `state` (or, with the optional `/signed-out` exception, it confirms in both cases).
 14. **The IdP unavailable**, then `loomuxd` restarted while it is still down (it starts):
     - a linked terminal and a bearer script keep working through the proxy;
     - an already open desktop tab whose proxy session is still alive keeps working, and its
@@ -562,6 +569,11 @@ that returns ID tokens built per case.
 - The IdP's `end_session_endpoint` ends the IdP session and honours `post_logout_redirect_uri`
   with `id_token_hint`. With Authentik this depends on the provider's invalidation flow;
   confirm on the test deployment.
+- The same **without** `id_token_hint` (`client_id` only), as a `password` or `link` session
+  sends it: the IdP asks for confirmation, ends the session on "yes", and returns to the
+  registered `post_logout_redirect_uri` with the `state`. If it won't return without a hint,
+  `/signed-out` can't confirm those sign-outs: the user stays on the IdP's page, and the
+  linked-app PWA fallback isn't accepted for the gate until that's resolved.
 - Whether the proxy's own session ends when the IdP session does. The design doesn't depend on
   it (see "The forward-auth proxy"); write down what happens.
 - The `sub` the IdP issues for the owner is stable (Authentik lets the provider choose the
