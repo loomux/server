@@ -93,7 +93,7 @@ var testMasterKey = bytes.Repeat([]byte("k"), 32)
 func TestManagedTarget_CreateWithGeneratedKey(t *testing.T) {
 	base, token, store, _ := managedServer(t, testMasterKey)
 	status, body := doJSON(t, "POST", base+"/api/v1/targets", token, map[string]any{
-		"name": "host-b box", "kind": "remote", "host": "host-b.example.invalid", "user": "orski", "generate_ssh_key": true,
+		"name": "host-b box", "kind": "remote", "host": "host-b.example.invalid", "user": "dev", "generate_ssh_key": true,
 	})
 	if status != http.StatusCreated {
 		t.Fatalf("create: %d %s", status, body)
@@ -128,7 +128,7 @@ func TestManagedTarget_CreateWithExistingKey(t *testing.T) {
 	var key sshKeyJSON
 	_ = json.Unmarshal([]byte(body), &key)
 	status, body := doJSON(t, "POST", base+"/api/v1/targets", token, map[string]any{
-		"name": "a", "kind": "remote", "host": "10.0.0.7", "user": "orski", "ssh_key_id": key.ID, "ssh_proxy": "none",
+		"name": "a", "kind": "remote", "host": "10.0.0.7", "user": "dev", "ssh_key_id": key.ID, "ssh_proxy": "none",
 	})
 	got := decodeTarget(t, body)
 	if status != http.StatusCreated || got.SSHKey == nil || got.SSHKey.ID != key.ID || got.SSHProxy != "none" {
@@ -139,7 +139,7 @@ func TestManagedTarget_CreateWithExistingKey(t *testing.T) {
 	}
 	// Back to the SSH config: ssh_proxy goes back to the config's with it.
 	status, body = doJSON(t, "PUT", base+"/api/v1/targets/"+got.ID, token, map[string]any{
-		"name": "a", "kind": "remote", "host": "10.0.0.7", "user": "orski", "ssh_key_id": "",
+		"name": "a", "kind": "remote", "host": "10.0.0.7", "user": "dev", "ssh_key_id": "",
 	})
 	if back := decodeTarget(t, body); status != http.StatusOK || back.SSHMode != "config" || back.SSHProxy != "default" {
 		t.Errorf("back to config mode: %d %s", status, body)

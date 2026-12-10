@@ -120,7 +120,7 @@ func TestSSHKeys_InUseByATarget(t *testing.T) {
 	_, body := doJSON(t, "POST", base+"/api/v1/ssh-keys", token, map[string]string{"name": "host-b"})
 	var created sshKeyJSON
 	_ = json.Unmarshal([]byte(body), &created)
-	target := &registry.Target{ID: "t-1", Name: "host-b", Kind: registry.TargetKindRemote, Host: "host-b", User: "orski", SSHKeyRef: created.ID}
+	target := &registry.Target{ID: "t-1", Name: "host-b", Kind: registry.TargetKindRemote, Host: "host-b", User: "dev", SSHKeyRef: created.ID}
 	if err := store.CreateTarget(context.Background(), target); err != nil {
 		t.Fatal(err)
 	}
