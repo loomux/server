@@ -30,8 +30,8 @@ curl -fsSLO https://raw.githubusercontent.com/Loomux/server/main/deploy/quicksta
 
 Pick the latest full release (0.4.0) from [Releases](https://github.com/Loomux/server/releases); patches are
 pre-releases. Then make the `.env` file beside `compose.yaml`. It asks for the password you'll log in with and
-for your router API key, and prints neither. Hashing the password downloads the server image; if that download
-fails, these lines say so and write no `.env` (run them again):
+for your router API key, and prints neither. Hashing the password downloads the server image; if that step
+fails, these lines say so and don't write `.env` (run them again):
 
 ```sh
 LOOMUX_VERSION=0.4.0
@@ -48,7 +48,7 @@ LOOMUX_ROUTER_PRIMARY_PROVIDER=anthropic
 LOOMUX_ROUTER_PRIMARY_MODEL=claude-haiku-5-5
 LOOMUX_ROUTER_PRIMARY_API_KEY=$KEY
 EOF
-[ -n "$HASH" ] || echo 'No password hash, so no .env: the download above failed. Run these lines again.'
+[ -n "$HASH" ] || echo 'No password hash, so .env was not written: see the error above, then run these lines again.'
 unset PW KEY HASH
 ```
 
@@ -154,7 +154,8 @@ again, empty. Take it out of `LOOMUX_PLUGINS_SEED` first to remove it for good.
 - **The health check gets no answer, and `docker compose ps` shows the server restarting**: `docker compose logs
   loomuxd` says why. `router config: … LOOMUX_ROUTER_PRIMARY_API_KEY is not set` means the key line in `.env`
   is empty: add the key and run `docker compose up -d` again. `LOOMUX_AUTH_PASSWORD_HASH is not set` means
-  `.env` has no password hash: run step 1 again, then `docker compose up -d`.
+  `.env` has no password hash. Start clean in the same directory: `docker compose down --volumes`, run the
+  `.env` lines of step 1 again (not the `mkdir`), then `docker compose up -d`.
 - **The Docker plugin is in `error`** (on **Plugins**, and in `docker compose logs loomuxd`) with `can't reach
   the docker engine … connect: permission denied`: `DOCKER_GID` in `.env` isn't the socket's group. Compare it
   with `stat -c %g /var/run/docker.sock`, fix it, and run `docker compose up -d` again.

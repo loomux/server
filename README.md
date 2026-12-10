@@ -80,7 +80,7 @@ LOOMUX_ROUTER_PRIMARY_PROVIDER=anthropic
 LOOMUX_ROUTER_PRIMARY_MODEL=claude-haiku-5-5
 LOOMUX_ROUTER_PRIMARY_API_KEY=$KEY
 EOF
-[ -n "$HASH" ] || echo 'No password hash, so no .env: the download above failed. Run these lines again.'
+[ -n "$HASH" ] || echo 'No password hash, so .env was not written: see the error above, then run these lines again.'
 unset PW KEY HASH
 docker compose up -d
 ```
