@@ -158,8 +158,15 @@ again, empty. Take it out of `LOOMUX_PLUGINS_SEED` first to remove it for good.
   machine, so start clean in the same directory: the four remove-it-all commands under
   [Stop, or remove everything](#stop-or-remove-everything) (mind its note on shared hosts), then the `.env`
   lines of step 1 again (not the `mkdir`), then `docker compose up -d`. On an install you've used, keep `.env`
-  and its `LOOMUX_MASTER_KEY`: only put a hash, from step 1's `-hash-password` line, back on the
-  `LOOMUX_AUTH_PASSWORD_HASH` line, inside its single quotes, then run `docker compose up -d`.
+  and its `LOOMUX_MASTER_KEY`, and only make a new hash:
+
+  ```sh
+  printf 'Loomux password: '; stty -echo; read -r PW; stty echo; echo
+  printf '%s\n' "$PW" | docker run --rm -i ghcr.io/loomux/server:0.4.0 -hash-password; unset PW
+  ```
+
+  Put the line it prints on the `LOOMUX_AUTH_PASSWORD_HASH` line, inside its single quotes, then run
+  `docker compose up -d`.
 - **The Docker plugin is in `error`** (on **Plugins**, and in `docker compose logs loomuxd`) with `can't reach
   the docker engine … connect: permission denied`: `DOCKER_GID` in `.env` isn't the socket's group. Compare it
   with `stat -c %g /var/run/docker.sock`, fix it, and run `docker compose up -d` again.
