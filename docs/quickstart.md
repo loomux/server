@@ -70,7 +70,9 @@ The health check answers `{"status":"healthy",…}` within a few seconds. Port 8
 
 At its first start Loomux installs the Docker plugin and creates one machine, `dev` (both are declared in
 `compose.yaml`). The machine's first start pulls the agent image, `ghcr.io/loomux/agent`, which carries
-Claude Code, Codex, tmux and git. That takes a few minutes.
+Claude Code, Codex, tmux and git. That takes a few minutes. Loomux gives a new machine 10 minutes, the
+download included, so on a connection slower than about 10 Mbit/s the machine goes to `error` with
+`unavailable: cancelled`: see [Troubleshooting](#troubleshooting).
 
 ## 3. Log in and wait for the machine
 
@@ -170,8 +172,18 @@ again, empty. Take it out of `LOOMUX_PLUGINS_SEED` first to remove it for good.
 - **The Docker plugin is in `error`** (on **Plugins**, and in `docker compose logs loomuxd`) with `can't reach
   the docker engine … connect: permission denied`: `DOCKER_GID` in `.env` isn't the socket's group. Compare it
   with `stat -c %g /var/run/docker.sock`, fix it, and run `docker compose up -d` again.
-- **The machine stays `error`**: its reason is on the Machines page; `docker compose logs loomuxd` has the
-  detail.
+- **The machine is in `error` with `unavailable: cancelled`**, about 10 minutes after the first start: the
+  agent image didn't finish downloading in the 10 minutes Loomux gives a new machine. Download it yourself,
+  with no time limit:
+
+  ```sh
+  docker pull "$(docker compose logs loomuxd | grep -o 'pulling ghcr.io/loomux/agent:[^"]*' | tail -1 | cut -d' ' -f2)"
+  ```
+
+  Then open `dev` in **Machines**, **Delete this machine**, and run `docker compose restart`: the start makes
+  `dev` again, from the image you downloaded. (**Retry** doesn't work here: the machine was never made.)
+- **The machine stays `error`** for another reason: its reason is on the Machines page; `docker compose logs
+  loomuxd` has the detail.
 - **macOS or Windows (Docker Desktop):** not tested. The compose file relies on host networking.
 
 ## Timings
@@ -187,4 +199,5 @@ Measured with release 0.3.155, on a Linux laptop with Docker 29.9, following thi
 | 5. Ask for something | not measured yet |
 
 That is about 10 minutes to a signed-in agent on a 50 Mbit/s connection. The downloads alone take about
-15 minutes at 5 Mbit/s.
+15 minutes at 5 Mbit/s, longer than the 10 minutes a new machine gets: at that speed, expect the
+`unavailable: cancelled` entry in [Troubleshooting](#troubleshooting).
