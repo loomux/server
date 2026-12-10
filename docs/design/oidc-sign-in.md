@@ -18,8 +18,10 @@ prompt. This was seen in a real deployment's upgrade check.
 The proxy and Loomux each keep a session, and neither knows about the other. The fix is to make
 the IdP the browser's sign-in: Loomux becomes an OpenID Connect relying party (RP), and its
 sign-out also ends the IdP session (OpenID Connect RP-Initiated Logout 1.0). The worked
-example is Authentik, but nothing below depends on it: any IdP with discovery, the
-authorization code flow, PKCE and an `end_session_endpoint` will do.
+example is Authentik, but nothing below depends on it. The IdP must offer discovery, the
+authorization code flow with PKCE, and `response_mode=fragment` or, failing that, the query
+fallback under "Configuration". An `end_session_endpoint` is needed for sign-out to reach the
+IdP; without one, Loomux signs out alone and says so.
 
 ## What main has today (read at `40227ea`)
 
@@ -54,7 +56,7 @@ authorization code flow, PKCE and an `end_session_endpoint` will do.
 | 2 | Who may sign in? | Exactly one IdP subject, pinned in config (`LOOMUX_OIDC_SUBJECT`), plus the IdP's own policy for the application. |
 | 3 | What does sign-out end? | The Loomux session first, then the IdP session through its `end_session_endpoint`, with the ID token as `id_token_hint` (returned to the browser in the logout URL: see "The ID token in the logout URL"). |
 | 4 | The password for browsers | Kept during the migration, then retired by unsetting the hash. Setting it again is the break-glass. Deployments without an IdP keep the password as today. |
-| 5 | The forward-auth proxy | Keep it in front for v1 (defence in depth). The sign-out fix doesn't depend on it either way. Dropping it is a separate, later decision. |
+| 5 | The forward-auth proxy | Keep it in front for v1 (defence in depth). The sign-out fix doesn't depend on it either way. Optionally let `/signed-out` and the static files through without forward auth, so the sign-out confirmation always shows. Dropping the proxy is a separate, later decision. |
 | 6 | The terminal (LOOM-281) | Unchanged: the link flow. An OIDC session may approve a link like a password session. |
 | 7 | Bearer-token API clients | Unchanged: a session token works with or without OIDC, and the proxy's bypass rule stays. |
 | 8 | IdP-side logout reaching Loomux (back-channel logout) | Deferred: not needed for this card. |
@@ -168,6 +170,7 @@ refuses to start otherwise, as it does for a bad password hash today).
 | `LOOMUX_OIDC_CLIENT_SECRET_FILE` | A file holding the client secret (a mounted secret). Never logged or returned. |
 | `LOOMUX_OIDC_SUBJECT` | The one `sub` allowed to sign in |
 | `LOOMUX_OIDC_NAME` | The button's label, e.g. `Authentik`; default `single sign-on` |
+| `LOOMUX_OIDC_RESPONSE_MODE` | `fragment` (the default) or `query`, for an IdP that can't return the code in the fragment. With `query` the code passes through the proxy's and any access log on its way to `/auth/callback`; the operator turns query-string logging off for that path. The code alone is still useless without the verifier. |
 | `LOOMUX_PUBLIC_URL` | Already exists (notification links). The redirect URI is `<public URL>/auth/callback`, the post-logout one `<public URL>/signed-out`. Required with OIDC. |
 
 `LOOMUX_AUTH_PASSWORD_HASH` becomes optional when OIDC is on. With neither set, `loomuxd`
@@ -202,9 +205,13 @@ the session wasn't made through OIDC, `end_session_url` is empty and the web say
 Loomux; your sign-in provider's session is still open". `POST /api/v1/logout` stays as it is
 for the terminal and other clients.
 
-If the forward-auth proxy's own session ended with the IdP's, the proxy intercepts
-`/signed-out` and shows the IdP's sign-in page instead. That page is itself the sign-out
-confirmed, so no proxy exception is needed for it.
+If the forward-auth proxy's own session has ended (with the IdP's, or on its own clock), the
+proxy intercepts `/signed-out` and shows the IdP's sign-in page instead. The web then never
+runs, can't check the `state`, and claims nothing; the user just sees the IdP asking them to
+sign in, which by itself proves nothing either way. Loomux's own sign-out happened in step 1
+regardless. An operator who wants the confirmation every time lets `/signed-out` and the
+web's static files (`/assets/*`, the public bundle) through the proxy without forward auth;
+nothing there needs a session. That exception is optional and listed under decision 5.
 
 Why a new route rather than a body on `/logout`: `/logout` answers `204` with no body, and the
 v1 contract records that. A new route is an addition.
@@ -214,8 +221,11 @@ it to the browser, and the browser sends it to the IdP in a URL. It lands in tha
 and the IdP's access logs. That's a real disclosure, kept small on purpose:
 - It goes back only to the IdP that issued it. `Referrer-Policy: no-referrer` (already on every
   response) keeps it out of any later request's `Referer`.
-- Loomux asks only for `scope=openid`, so the token carries `iss`, `sub`, `aud`, `exp`, `iat`,
-  `nonce` and maybe `auth_time` or `sid`: no name, no email.
+- Loomux asks only for `scope=openid`. That doesn't guarantee a small token: which claims an
+  ID token carries is the IdP's configuration, and some add a name, email or groups whatever
+  the scope. So the whole token counts as disclosed, and the IdP set-up (migration step 3)
+  includes looking at a real token and removing claims Loomux doesn't use (it needs `sub`,
+  plus the standard `iss`, `aud`, `exp`, `iat`, `nonce`).
 - It's not a Loomux credential: `requireAuth` never accepts one, and it has usually expired by
   the time it's used, which the spec allows for a hint.
 - Loomux stores it in a new `sessions` column, deletes it with the session, never logs it, and
@@ -278,7 +288,9 @@ browser that has already passed the proxy, so they need no bypass.
   Known devices (LOOM-151) only apply to the password, so their key simply isn't made.
 - **Break-glass:** if the IdP is down or misconfigured, existing sessions keep working (they never
   ask the IdP again, and their bearer header skips the proxy). To sign in a new browser, the
-  operator sets the hash again (`loomuxd -hash-password`) and restarts. While the proxy is in
+  operator sets the hash again (`loomuxd -hash-password`) and restarts. The restart works with
+  the IdP down, because discovery never blocks start-up (below); unsetting
+  `LOOMUX_OIDC_ISSUER` as well is allowed but not needed. While the proxy is in
   front, that alone isn't enough: with the IdP down, the proxy stops every request without a
   bearer header, the password form included. So the break-glass is a path that doesn't go
   through the proxy: the operator reaches `loomuxd` where the proxy forwards to (from the host,
@@ -286,14 +298,29 @@ browser that has already passed the proxy, so they need no bypass.
   token that sign-in returns then works through the proxy too, by the bypass rule. No proxy
   exception is added for it: the recovery path needs access to the host or its private
   network, which is the point. The test plan runs it.
-- **Deployments without an IdP** (the quickstart, a laptop on a tailnet) keep the password,
-  unchanged. OIDC is opt-in; nothing about it is required for v1.
+- **Deployments without an IdP** (the quickstart, a machine reached over a VPN) keep the
+  password, unchanged. OIDC is opt-in; nothing about it is required for v1.
 
-**The gate before retiring it:** the PWA signs in and out through the IdP on every phone
-platform the owner uses (see "The PWA"), or, where it can't, the linked-app fallback is built
-and tested on that platform, with a signed-in browser available to approve it. Until then the
+**The IdP unreachable.** Start-up checks only the configuration's own shape. Discovery (and the
+keys) are fetched in the background and retried with backoff until they succeed, then
+refreshed as the library does. Until the first success, `start` and `callback` answer `503` and
+`GET /api/v1/auth/methods` says `oidc: true` with `oidc_ready: false`, so the web can say
+"<IdP name> can't be reached" instead of failing silently. Password sign-in, when the hash is
+set, and every existing session work throughout.
+
+**The gate before retiring it:** on every phone platform the owner uses, the PWA signs in
+*and* out through the IdP (see "The PWA"), or, where it can't, the linked-app fallback is
+built and tested there, with a signed-in browser available to approve it. Until then the
 password stays, because it is the PWA's only other way in. The break-glass path above has also
 been run once on the test deployment.
+
+What the card needs is that **no new sign-in skips the IdP**, and that a browser's sign-out
+ends the IdP session that browser holds. A PWA on the fallback meets the first part: its only
+way in is an approval from a browser that signed in through the IdP. It holds no IdP session of
+its own, so its sign-out ends its Loomux session and there is nothing on that phone for it to
+end; the approving browser's IdP session is that browser's, ended by its own sign-out. The web
+says so on that sign-out screen ("signed out of Loomux; this app wasn't signed in to <IdP
+name>") rather than claiming more.
 
 Existing password sessions are not ended by the switch. They keep working until they expire or
 are revoked from **Settings → Devices**, where the owner can sign them out after the first
@@ -333,7 +360,9 @@ different is leaving the app for the IdP:
   `/link` on a browser that is signed in, approve (`client_kind: app`). The link flow already
   exists; the PWA would only need its half of it. It's built only if the check above fails,
   and then it must be built and tested before the password is retired (the gate under "The
-  password for browser clients"), since it needs a second, signed-in browser to approve.
+  password for browser clients"), since it needs a second, signed-in browser to approve. Its
+  session's origin is `link`, so it has no ID token and its sign-out is Loomux's alone, with
+  the limit said on screen (see that gate).
 - The service worker handles no requests and needs no change.
 
 ### The terminal (LOOM-281)
@@ -365,9 +394,9 @@ because a browser was.
 
 | Route | Auth | Request | Response |
 |---|---|---|---|
-| `GET /api/v1/auth/methods` | none | | `200 {password: bool, oidc: bool, oidc_name: string}` |
-| `POST /api/v1/auth/oidc/start` | none | `{code_challenge}` | `200 {authorization_url}`; `400` bad challenge; `404` OIDC off |
-| `POST /api/v1/auth/oidc/callback` | none | `{code, state, code_verifier}` | `200 {token}`; `400` bad, expired or used state, or a bad verifier; `403` wrong subject; `404` OIDC off; `502` the IdP failed |
+| `GET /api/v1/auth/methods` | none | | `200 {password: bool, oidc: bool, oidc_ready: bool, oidc_name: string}` |
+| `POST /api/v1/auth/oidc/start` | none | `{code_challenge}` | `200 {authorization_url}`; `400` bad challenge; `404` OIDC off; `503` IdP not reached yet |
+| `POST /api/v1/auth/oidc/callback` | none | `{code, state, code_verifier}` | `200 {token}`; `400` bad, expired or used state, or a bad verifier; `403` wrong subject; `404` OIDC off; `502` the IdP failed; `503` IdP not reached yet |
 | `POST /api/v1/auth/oidc/logout` | bearer | `{state}` | `200 {end_session_url}` (may be empty; carries the ID token, see sign-out); `400` bad state |
 | `POST /api/v1/login` | none | as today | adds `403 password_login_disabled` |
 | `GET /api/v1/sessions` | bearer | as today | each row adds `origin` (`login`, `link`, `oidc`) |
@@ -392,8 +421,9 @@ the terminal already does for `/version`.
 
 Each step is its own change and can stop there.
 
-1. **S1, server (this repo).** Config, discovery at start-up (a bad issuer fails start-up
-   loudly), the four routes, `origin: oidc`, the `id_token` column, link approval from `oidc`,
+1. **S1, server (this repo).** Config (a malformed or missing setting fails start-up, as a bad
+   password hash does), discovery that never blocks start-up (see "The IdP unreachable"),
+   the four routes, `origin: oidc`, the `id_token` column, link approval from `oidc`, and
    `/login`'s `403` when the hash is unset. Nothing changes for a deployment without
    `LOOMUX_OIDC_ISSUER`. Unit tests against a fake IdP (below); `api/README.md` and
    `docs/deploy/` describe the settings; a `changes/` fragment.
@@ -435,6 +465,11 @@ that returns ID tokens built per case.
   an `azp` that isn't `client_id`; wrong `nonce`; expired; `iat` in the future; a bad signature;
   `alg: none`; another `sub` (`403`, and the log line has `sub` but no token).
 - The token endpoint failing or timing out: `502`, no session.
+- Discovery failing at start-up: `loomuxd` starts, `auth/methods` says `oidc_ready: false`,
+  `start` and `callback` answer `503`, password sign-in (with a hash) works; discovery
+  succeeding later makes `oidc_ready: true` without a restart. A malformed issuer URL or a
+  missing variable still refuses to start.
+- `LOOMUX_OIDC_RESPONSE_MODE=query` puts `response_mode=query` in the authorization URL.
 - A flood: thousands of `start` calls, then the owner's own start → callback still succeeds
   (nothing was stored or evicted); thousands of refused callbacks, then the owner's own
   callback still succeeds (no shared backoff); a state tried once with a bad code is refused
@@ -460,8 +495,10 @@ that returns ID tokens built per case.
 2. Desktop browser, no IdP session: one MFA prompt, signed in, `Settings → Devices` shows an
    `oidc` web session.
 3. **The card's case, reversed:** sign out. The Loomux session is gone from the devices list,
-   `/signed-out` says both sessions ended, the IdP's own page asks to sign in, and signing in to
-   Loomux asks for MFA again. Repeat with the proxy's session still alive and with it gone.
+   the IdP's own page asks to sign in, and signing in to Loomux asks for MFA again. With the
+   proxy's session still alive, `/signed-out` shows and says both sessions ended. With it gone,
+   the proxy shows the IdP's sign-in page instead and the web claims nothing. If the optional
+   proxy exception for `/signed-out` is set up, the confirmation shows in both cases.
 4. Sign out and **decline** at the IdP's "sign out?" prompt (if it shows one), and once with the
    IdP unreachable mid-redirect: Loomux is signed out either way, and `/signed-out` (opened by
    hand) says it couldn't confirm the IdP's sign-out.
@@ -487,19 +524,25 @@ that returns ID tokens built per case.
     the IdP's own page asks to sign in, the next Loomux sign-in asks for MFA. Once with the
     proxy's session alive and once with it gone. There's no password form to fall back to at
     any point.
-13. The phone PWA: sign in and out once more, as in 9.
+13. The phone PWA: sign in and out once more, as in 9. On a platform using the linked-app
+    fallback instead: approve it from a browser signed in through the IdP, sign out, see the
+    "this app wasn't signed in to <IdP name>" wording, and check that signing in again needs a
+    new approval.
 14. **The IdP unavailable:** existing sessions (desktop, PWA, a linked terminal) keep working;
-    a new sign-in shows a clear error, not a blank page; the proxy stops a new browser.
-15. **The break-glass:** set the hash again, restart, reach `loomuxd` without the proxy (an SSH
-    tunnel to its listen address), sign in with the password, and use that token through the
-    proxy. Unset the hash again afterwards and restore the IdP.
+    restart `loomuxd` while the IdP is still down: it starts, `GET /api/v1/auth/methods` says
+    `oidc_ready: false`, and the sign-in page says the IdP can't be reached; the proxy stops a
+    new browser. Bring the IdP back: OIDC sign-in works again without a restart.
+15. **The break-glass,** with the IdP still down: set the hash again, restart (it starts), reach
+    `loomuxd` without the proxy (an SSH tunnel to its listen address), sign in with the
+    password, and use that token through the proxy. Unset the hash again afterwards and restore
+    the IdP.
 
 ## Checks before building (facts, not preferences)
 
 - The IdP honours `response_mode=fragment` for the code flow: confirm the redirect carries
-  `#code=…` on the test deployment. If it
-  can't, use the query string and make sure neither the proxy nor `loomuxd` logs query strings
-  for `/auth/callback`.
+  `#code=…` on the test deployment. If it doesn't, set `LOOMUX_OIDC_RESPONSE_MODE=query`, turn
+  off query-string logging for `/auth/callback` in the proxy, and run the sign-in tests again in
+  that mode. The web reads the code from wherever the configured mode puts it.
 - The IdP's `end_session_endpoint` ends the IdP session and honours `post_logout_redirect_uri`
   with `id_token_hint`. With Authentik this depends on the provider's invalidation flow;
   confirm on the test deployment.
