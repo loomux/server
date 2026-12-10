@@ -90,12 +90,12 @@ func TestCreateWorkspace_Worktree(t *testing.T) {
 	}}
 	base, token, _ := provisioningServer(t, stub)
 	resp := authedRequest(t, http.MethodPost, base+"/api/v1/workspaces", token,
-		[]byte(`{"target_id": "t-1", "name": "fix-1", "worktree": {"base": "server", "ref": " origin/main ", "branch": "orski/fix-1"}}`))
+		[]byte(`{"target_id": "t-1", "name": "fix-1", "worktree": {"base": "server", "ref": " origin/main ", "branch": "dev/fix-1"}}`))
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusAccepted {
 		t.Fatalf("status %d", resp.StatusCode)
 	}
-	if g := stub.got; g.Kind != "git_worktree" || g.Worktree != (api.WorktreeToAdd{Base: "server", Ref: "origin/main", Branch: "orski/fix-1"}) {
+	if g := stub.got; g.Kind != "git_worktree" || g.Worktree != (api.WorktreeToAdd{Base: "server", Ref: "origin/main", Branch: "dev/fix-1"}) {
 		t.Errorf("asked = %+v", g)
 	}
 	resp = authedRequest(t, http.MethodPost, base+"/api/v1/workspaces", token, []byte(`{"target_id": "t-1", "name": "fix-2", "kind": "git_worktree"}`))

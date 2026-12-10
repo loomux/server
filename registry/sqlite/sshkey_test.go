@@ -105,7 +105,7 @@ func TestMigration23ClearsDeadSSHKeyRef(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := db.ExecContext(ctx, `INSERT INTO targets (id, name, kind, host, user, ssh_key_ref, created_at, updated_at)
-		VALUES ('t1', 'host-b', 'remote', 'host-b', 'orski', 'vault:old-key', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`); err != nil {
+		VALUES ('t1', 'host-b', 'remote', 'host-b', 'dev', 'vault:old-key', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`); err != nil {
 		t.Fatal(err)
 	}
 	db.Close()

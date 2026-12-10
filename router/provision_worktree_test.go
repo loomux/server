@@ -87,12 +87,12 @@ func TestProvisioningRecipe_GitWorktree(t *testing.T) {
 		}
 	})
 	t.Run("a named branch from a ref", func(t *testing.T) {
-		out, code := runRecipe(t, target, worktree("fix-2", WorktreeSpec{Base: "server", Ref: "release", Branch: "orski/loom-228-x"}), t.TempDir())
+		out, code := runRecipe(t, target, worktree("fix-2", WorktreeSpec{Base: "server", Ref: "release", Branch: "dev/loom-228-x"}), t.TempDir())
 		if code != 0 {
 			t.Fatalf("exit %d: %s", code, out)
 		}
 		dir := filepath.Join(realRoot, "fix-2")
-		if b := gitIn(t, dir, "rev-parse", "--abbrev-ref", "HEAD"); b != "orski/loom-228-x" {
+		if b := gitIn(t, dir, "rev-parse", "--abbrev-ref", "HEAD"); b != "dev/loom-228-x" {
 			t.Errorf("branch = %q", b)
 		}
 		if head, rel := gitIn(t, dir, "rev-parse", "HEAD"), gitIn(t, base, "rev-parse", "release"); head != rel {
@@ -144,7 +144,7 @@ func TestProvisioningRecipe_GitWorktree(t *testing.T) {
 func TestProvisionSpecValidate_GitWorktree(t *testing.T) {
 	ok := []ProvisionSpec{
 		{Name: "fix-1", Kind: ProvisionGitWorktree, Worktree: WorktreeSpec{Base: "server"}},
-		{Name: "fix-2", Kind: ProvisionGitWorktree, Worktree: WorktreeSpec{Base: "server", Ref: "origin/main", Branch: "orski/loom-228-worktree"}},
+		{Name: "fix-2", Kind: ProvisionGitWorktree, Worktree: WorktreeSpec{Base: "server", Ref: "origin/main", Branch: "dev/loom-228-worktree"}},
 		{Name: "fix-3", Kind: ProvisionGitWorktree, Worktree: WorktreeSpec{Base: "server", Ref: "v0.3.89"}},
 		{Name: "fix-4", Kind: ProvisionGitWorktree, Worktree: WorktreeSpec{Base: "server", Ref: "9fc681a"}},
 	}
