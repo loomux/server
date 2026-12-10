@@ -159,7 +159,7 @@ again, empty. Take it out of `LOOMUX_PLUGINS_SEED` first to remove it for good.
   [Stop, or remove everything](#stop-or-remove-everything) (mind its note on shared hosts), then the `.env`
   lines of step 1 again (not the `mkdir`), then `docker compose up -d`. On an install you've used, keep `.env`
   and its `LOOMUX_MASTER_KEY`: only put a hash, from step 1's `-hash-password` line, back on the
-  `LOOMUX_AUTH_PASSWORD_HASH` line.
+  `LOOMUX_AUTH_PASSWORD_HASH` line, inside its single quotes, then run `docker compose up -d`.
 - **The Docker plugin is in `error`** (on **Plugins**, and in `docker compose logs loomuxd`) with `can't reach
   the docker engine … connect: permission denied`: `DOCKER_GID` in `.env` isn't the socket's group. Compare it
   with `stat -c %g /var/run/docker.sock`, fix it, and run `docker compose up -d` again.
