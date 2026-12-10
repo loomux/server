@@ -42,7 +42,7 @@ func migrationPlan(t *testing.T) *targets.SSHConfigPlan {
 		t.Fatal(err)
 	}
 	k.ID, k.Origin = "", registry.SSHKeyOriginImported
-	return &targets.SSHConfigPlan{Host: "host-b.example.invalid", Port: 22, User: "orski", KeyFile: "/home/loomux/.ssh/id_ed25519",
+	return &targets.SSHConfigPlan{Host: "host-b.example.invalid", Port: 22, User: "dev", KeyFile: "/home/loomux/.ssh/id_ed25519",
 		Key: k, HostKeys: "host-b.example.invalid " + strings.TrimPrefix(testHostKeyLine, strings.Fields(testHostKeyLine)[0]+" ")}
 }
 
@@ -83,7 +83,7 @@ func migrateServer(t *testing.T, plan *targets.SSHConfigPlan, prober api.TargetP
 	base, token, store, _ = managedServerWith(t, testMasterKey, func(s registry.Store) []api.Option {
 		return []api.Option{api.WithSSHMigration(resolve), api.WithTargetProber(prober), api.WithHostKeyPinning(nil, s)}
 	})
-	_, body := doJSON(t, "POST", base+"/api/v1/targets", token, map[string]any{"name": "host-b", "kind": "remote", "host": "host-b", "user": "orski"})
+	_, body := doJSON(t, "POST", base+"/api/v1/targets", token, map[string]any{"name": "host-b", "kind": "remote", "host": "host-b", "user": "dev"})
 	return base, token, store, decodeTarget(t, body).ID
 }
 
@@ -104,7 +104,7 @@ func TestMigrateSSH_DryRun(t *testing.T) {
 	plan := migrationPlan(t)
 	base, token, store, id := migrateServer(t, plan, &switchingProber{ok: true})
 	status, out, body := migrate(t, base, token, id, true)
-	if status != http.StatusOK || !out.CanApply || out.Applied || out.Plan.Host != plan.Host || out.Plan.User != "orski" ||
+	if status != http.StatusOK || !out.CanApply || out.Applied || out.Plan.Host != plan.Host || out.Plan.User != "dev" ||
 		out.Plan.SSHProxy != "default" || out.Plan.Key.Fingerprint != plan.Key.Fingerprint || out.Plan.Key.SourceFile != plan.KeyFile ||
 		len(out.Plan.HostKeys) != 1 {
 		t.Fatalf("dry run: %d %s", status, body)
@@ -145,7 +145,7 @@ func TestMigrateSSH_Apply(t *testing.T) {
 		t.Fatalf("apply: %d %s", status, body)
 	}
 	got, _ := store.GetTarget(ctx, id)
-	if !got.Managed() || got.HostKeys == "" || got.User != "orski" || got.SSHProxy != "" {
+	if !got.Managed() || got.HostKeys == "" || got.User != "dev" || got.SSHProxy != "" {
 		t.Errorf("stored = %+v", got)
 	}
 	k, err := store.GetSSHKey(ctx, got.SSHKeyRef)
@@ -153,7 +153,7 @@ func TestMigrateSSH_Apply(t *testing.T) {
 		t.Fatalf("imported key = %+v, %v", k, err)
 	}
 
-	_, body2 := doJSON(t, "POST", base+"/api/v1/targets", token, map[string]any{"name": "host-b2", "kind": "remote", "host": "host-b2", "user": "orski"})
+	_, body2 := doJSON(t, "POST", base+"/api/v1/targets", token, map[string]any{"name": "host-b2", "kind": "remote", "host": "host-b2", "user": "dev"})
 	id2 := decodeTarget(t, body2).ID
 	_, dry, _ := migrate(t, base, token, id2, true)
 	if dry.Plan.Key.ExistingKeyID != k.ID {
@@ -220,7 +220,7 @@ func TestMigrateSSH_PassesKeyFile(t *testing.T) {
 func TestMigrateSSH_OneAtATime(t *testing.T) {
 	prober := &switchingProber{ok: true}
 	base, token, _, id := migrateServer(t, migrationPlan(t), prober)
-	_, body := doJSON(t, "POST", base+"/api/v1/targets", token, map[string]any{"name": "other", "kind": "remote", "host": "other", "user": "orski"})
+	_, body := doJSON(t, "POST", base+"/api/v1/targets", token, map[string]any{"name": "other", "kind": "remote", "host": "other", "user": "dev"})
 	other := decodeTarget(t, body).ID
 	var second int
 	prober.during = func(probed string) {
@@ -266,7 +266,7 @@ func TestMigrateSSH_RollbackKeepsASharedKey(t *testing.T) {
 	if status, _, body := migrate(t, base, token, id, false); status != http.StatusOK {
 		t.Fatalf("first: %d %s", status, body)
 	}
-	_, body := doJSON(t, "POST", base+"/api/v1/targets", token, map[string]any{"name": "w2", "kind": "remote", "host": "w2", "user": "orski"})
+	_, body := doJSON(t, "POST", base+"/api/v1/targets", token, map[string]any{"name": "w2", "kind": "remote", "host": "w2", "user": "dev"})
 	id2 := decodeTarget(t, body).ID
 	prober.ok = false
 	if status, out, body := migrate(t, base, token, id2, false); status != http.StatusBadGateway || !out.RolledBack {

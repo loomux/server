@@ -503,7 +503,7 @@ func TestUpdateTarget_OmittedOptionalFieldsKept(t *testing.T) {
 	srv, _, store := newTestServer(t)
 	token, _ := login(t, srv.URL, testPassword)
 	created, _ := createTarget(t, srv.URL, token, map[string]any{
-		"name": "host-a", "kind": "remote", "host": "host-a.example.net", "user": "orski",
+		"name": "host-a", "kind": "remote", "host": "host-a.example.net", "user": "dev",
 		"workspace_root": "/srv/work",
 	})
 
@@ -522,11 +522,11 @@ func TestUpdateTarget_OmittedOptionalFieldsKept(t *testing.T) {
 		return stored
 	}
 
-	got := put(map[string]any{"name": "host-a", "kind": "remote", "host": "host-a.example.net", "user": "orski2"})
-	if got.User != "orski2" || got.WorkspaceRoot != "/srv/work" {
+	got := put(map[string]any{"name": "host-a", "kind": "remote", "host": "host-a.example.net", "user": "dev2"})
+	if got.User != "dev2" || got.WorkspaceRoot != "/srv/work" {
 		t.Errorf("after a PUT omitting it: workspace_root=%q user=%q, want kept", got.WorkspaceRoot, got.User)
 	}
-	got = put(map[string]any{"name": "host-a", "kind": "remote", "host": "host-a.example.net", "user": "orski2",
+	got = put(map[string]any{"name": "host-a", "kind": "remote", "host": "host-a.example.net", "user": "dev2",
 		"workspace_root": ""})
 	if got.WorkspaceRoot != "" {
 		t.Errorf("after a PUT with \"\": workspace_root=%q, want cleared", got.WorkspaceRoot)
@@ -535,7 +535,7 @@ func TestUpdateTarget_OmittedOptionalFieldsKept(t *testing.T) {
 	// nothing else.
 	got = put(map[string]any{"workspace_root": "/srv/other"})
 	if got.Name != "host-a" || got.Kind != registry.TargetKindRemote || got.Host != "host-a.example.net" ||
-		got.User != "orski2" || got.WorkspaceRoot != "/srv/other" {
+		got.User != "dev2" || got.WorkspaceRoot != "/srv/other" {
 		t.Errorf("after a one-field PUT: %+v, want only workspace_root changed", got)
 	}
 }

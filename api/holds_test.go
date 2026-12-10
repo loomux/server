@@ -120,7 +120,7 @@ func newHoldServer(t *testing.T, extra ...api.Option) *holdServer {
 		return append([]api.Option{api.WithTaskHolds(orchestrator.New(s, factory, nil)), api.WithTmuxSocket("loomux-test")}, extra...)
 	})
 	ctx := context.Background()
-	target := &registry.Target{ID: "remote-1", Name: "host-a", Kind: registry.TargetKindRemote, Host: "host-a.example.com", User: "orski"}
+	target := &registry.Target{ID: "remote-1", Name: "host-a", Kind: registry.TargetKindRemote, Host: "host-a.example.com", User: "dev"}
 	if err := store.CreateTarget(ctx, target); err != nil {
 		t.Fatalf("CreateTarget: %v", err)
 	}
@@ -798,7 +798,7 @@ func TestTakeover_SessionRevokedMeanwhile(t *testing.T) {
 		return []api.Option{api.WithTaskHolds(revokeDuringTakeover{orchestrator.New(s, factory, nil), s}), api.WithTmuxSocket("loomux-test")}
 	})
 	ctx := context.Background()
-	if err := store.CreateTarget(ctx, &registry.Target{ID: "remote-1", Name: "host-a", Kind: registry.TargetKindRemote, Host: "host-a.example.com", User: "orski"}); err != nil {
+	if err := store.CreateTarget(ctx, &registry.Target{ID: "remote-1", Name: "host-a", Kind: registry.TargetKindRemote, Host: "host-a.example.com", User: "dev"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.CreateWorkspace(ctx, &registry.Workspace{ID: "ws-1", Name: "ws-1", Path: "/srv/app", TargetID: "remote-1", Status: registry.WorkspaceStatusActive}); err != nil {

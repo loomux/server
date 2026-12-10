@@ -34,7 +34,7 @@ Host key verification failed.
 `, SSHHostKeyChanged, "Offending ED25519 key in /home/loomux/.ssh/known_hosts:3; Host key for host-a has changed and you have requested strict checking.; Host key verification failed."},
 		{"host key unknown", "No ED25519 host key is known for host-a and you have requested strict checking.\nHost key verification failed.\n", SSHHostKeyUnknown, ""},
 		{"auth", "loomux@host-a: Permission denied (publickey).\n", SSHAuthFailed, "loomux@host-a: Permission denied (publickey)."},
-		{"auth behind the pq banner", pqBanner + "orski@workhost: Permission denied (publickey,password).\n", SSHAuthFailed, "orski@workhost: Permission denied (publickey,password)."},
+		{"auth behind the pq banner", pqBanner + "dev@workhost: Permission denied (publickey,password).\n", SSHAuthFailed, "dev@workhost: Permission denied (publickey,password)."},
 		{"dns", "ssh: Could not resolve hostname nosuch: Name or service not known\n", SSHDNSFailed, ""},
 		{"socat proxy down", "2026/10/05 20:54:24 socat[370065] W connect(5, AF=2 127.0.0.1:1055, 16): Connection refused\n2026/10/05 20:54:24 socat[370065] E SOCKS5-CONNECT:127.0.0.1:1055:...: Connection refused\nConnection closed by UNKNOWN port 65535\n", SSHProxyUnreachable, ""},
 		{"nc proxy down", "Connection closed by UNKNOWN port 65535\n", SSHProxyUnreachable, ""},

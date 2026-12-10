@@ -47,7 +47,7 @@ func setupManagedArgs(t *testing.T, proxy string) (*registry.Target, ExecutorOpt
 		t.Fatal(err)
 	}
 	t.Setenv("TMPDIR", dir) // pins go under the default known_hosts dir
-	return &registry.Target{ID: "t-args", Name: "args", Kind: registry.TargetKindRemote, Host: "host-b.example", User: "orski",
+	return &registry.Target{ID: "t-args", Name: "args", Kind: registry.TargetKindRemote, Host: "host-b.example", User: "dev",
 			SSHPort: 2222, SSHKeyRef: key.ID, HostKeys: "[host-b.example]:2222 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIArlU4rW+gZlxqktY2omeGHYgpNEedW5vhIQX2fVI9W1"},
 		ExecutorOptions{Managed: m}
 }
@@ -100,8 +100,8 @@ func TestManagedArgs(t *testing.T) {
 		t.Errorf("-i file = %q, %v; want the public key only", data, err)
 	}
 	dd := slices.Index(got, "--")
-	if dd < 0 || got[dd+1] != "orski@host-b.example" || got[dd+2] != "/bin/sh" || len(got) != dd+3 {
-		t.Errorf("destination isn't `-- orski@host-b.example /bin/sh` at the end: %q", got[max(dd, 0):])
+	if dd < 0 || got[dd+1] != "dev@host-b.example" || got[dd+2] != "/bin/sh" || len(got) != dd+3 {
+		t.Errorf("destination isn't `-- dev@host-b.example /bin/sh` at the end: %q", got[max(dd, 0):])
 	}
 	if p := slices.Index(got, "-p"); p < 0 || got[p+1] != "2222" {
 		t.Errorf("port not passed: %q", got)
