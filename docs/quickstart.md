@@ -154,9 +154,12 @@ again, empty. Take it out of `LOOMUX_PLUGINS_SEED` first to remove it for good.
 - **The health check gets no answer, and `docker compose ps` shows the server restarting**: `docker compose logs
   loomuxd` says why. `router config: … LOOMUX_ROUTER_PRIMARY_API_KEY is not set` means the key line in `.env`
   is empty: add the key and run `docker compose up -d` again. `LOOMUX_AUTH_PASSWORD_HASH is not set` means
-  `.env` has no password hash, and the restarts may already have made a half-set-up server and machine.
-  Start clean, in the same directory: the commands under [Stop, or remove everything](#stop-or-remove-everything),
-  then the `.env` lines of step 1 again (not the `mkdir`), then `docker compose up -d`.
+  `.env` has no password hash. On a first try, the restarts may already have made a half-set-up server and
+  machine, so start clean in the same directory: the four remove-it-all commands under
+  [Stop, or remove everything](#stop-or-remove-everything) (mind its note on shared hosts), then the `.env`
+  lines of step 1 again (not the `mkdir`), then `docker compose up -d`. On an install you've used, keep `.env`
+  and its `LOOMUX_MASTER_KEY`: only put a hash, from step 1's `-hash-password` line, back on the
+  `LOOMUX_AUTH_PASSWORD_HASH` line.
 - **The Docker plugin is in `error`** (on **Plugins**, and in `docker compose logs loomuxd`) with `can't reach
   the docker engine … connect: permission denied`: `DOCKER_GID` in `.env` isn't the socket's group. Compare it
   with `stat -c %g /var/run/docker.sock`, fix it, and run `docker compose up -d` again.

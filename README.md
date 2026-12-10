@@ -81,8 +81,8 @@ LOOMUX_ROUTER_PRIMARY_MODEL=claude-haiku-5-5
 LOOMUX_ROUTER_PRIMARY_API_KEY=$KEY
 EOF
 [ -n "$HASH" ] || echo 'No password hash, so .env was not written: see the error above, then run these lines again.'
+[ -n "$HASH" ] && docker compose up -d
 unset PW KEY HASH
-docker compose up -d
 ```
 
 Loomux starts at <http://localhost:8080> and creates one machine, `dev`, pulling the 2 GB agent image. Once
