@@ -38,9 +38,9 @@ router-model vendor choice.
 
 ## Status
 
-**Pre-alpha** (`README.md` › Status): the packages exist and ship as 0.x
-releases (`CHANGELOG.md`, `docs/release/versioning.md`), and `/api/v1` may
-still change before 1.0. Each top-level package's `README.md` (`registry/`,
+**Pre-alpha** (`README.md` › Status): the project ships 0.x releases
+(`CHANGELOG.md`, `docs/release/versioning.md`), and `/api/v1` may still
+change before 1.0. Each top-level package's `README.md` (`registry/`,
 `targets/`, `orchestrator/`, `completion/`, `credentials/`, `router/`,
 `api/`, …) says what belongs in it and which spec section it implements.
 
