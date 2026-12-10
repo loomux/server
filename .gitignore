@@ -13,3 +13,6 @@ coverage.out
 
 # Locally materialised web bundle (see docs/deploy/container.md)
 /.web-dist/
+
+# Local agent-instruction overlay (see CLAUDE.md, "Local overlay")
+CLAUDE.local.md
