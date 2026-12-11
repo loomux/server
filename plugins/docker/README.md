@@ -123,7 +123,11 @@ by field, including the JSON the engine receives.
   the host's call deadline is nearer) and finishes when the pull ends;
   `get` reports the progress, in words and as `progress: image_pull`
   while the image pulls, so the host's deadline stands still meanwhile
-  (LOOM-221, as LOOM-203 for Kubernetes). A destroy or a recreate cancels a making
+  (LOOM-221, as LOOM-203 for Kubernetes). The plugin's own clock stands
+  still too (LOOM-347): a making gets 10 minutes, the pull left out, and
+  the pull 30 minutes of its own, as long as the host waits it out. A
+  pull that runs out fails the machine with "the agent image … didn't
+  finish downloading within 30m0s". A destroy or a recreate cancels a making
   in progress and waits for it, so nothing is made behind its back; a
   plugin restart drops it, and the host's reconcile resumes what it
   needs.

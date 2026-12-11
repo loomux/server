@@ -390,6 +390,95 @@ func TestCreatePullsImage(t *testing.T) {
 	})
 }
 
+// The image pull has a deadline of its own, PullTimeout, and doesn't
+// count toward CreateTimeout (LOOM-347): a cold pull on a slow link
+// outlasted the 10 minutes and failed as "cancelled".
+func TestPullOutsideCreateTimeout(t *testing.T) {
+	waitDone := func(t *testing.T, p *Plugin, id string) protocol.Environment {
+		t.Helper()
+		deadline := time.Now().Add(10 * time.Second)
+		for {
+			got, err := p.GetTarget(ctx, id)
+			if err != nil {
+				t.Fatalf("get = %v", err)
+			}
+			if got.Status != protocol.EnvCreating || time.Now().After(deadline) {
+				return got
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	t.Run("a pull longer than CreateTimeout finishes", func(t *testing.T) {
+		p, f := fakePlugin(t, map[string]any{"agent_image": "ghcr.io/loomux/agent:v9"})
+		p.CreateWait = 50 * time.Millisecond
+		p.CreateTimeout = 2 * time.Second
+		p.PullTimeout = 20 * time.Second
+		f.pullDelay = 3 * time.Second
+		if _, err := p.CreateTarget(ctx, specWithImage("slow1", "ghcr.io/loomux/agent:v9")); err != nil {
+			t.Fatal(err)
+		}
+		if got := waitDone(t, p, "slow1"); got.Status != protocol.EnvRunning || f.pulls != 1 {
+			t.Errorf("after a pull longer than CreateTimeout = %+v, pulls %d", got, f.pulls)
+		}
+	})
+	t.Run("a pull past PullTimeout says the download didn't finish", func(t *testing.T) {
+		p, f := fakePlugin(t, map[string]any{"agent_image": "ghcr.io/loomux/agent:v9"})
+		p.CreateWait = 50 * time.Millisecond
+		p.PullTimeout = 300 * time.Millisecond
+		f.pullDelay = time.Minute
+		if _, err := p.CreateTarget(ctx, specWithImage("slow2", "ghcr.io/loomux/agent:v9")); err != nil {
+			t.Fatal(err)
+		}
+		got := waitDone(t, p, "slow2")
+		want := "the agent image ghcr.io/loomux/agent:v9 didn't finish downloading within 300ms"
+		if got.Status != protocol.EnvError || !strings.Contains(got.Reason, want) || strings.Contains(got.Reason, "cancelled") || strings.Contains(got.Reason, "wasn't made within") {
+			t.Errorf("after the pull deadline = %+v, want the reason to say %q", got, want)
+		}
+		// Nothing was made, and a later create tries again.
+		if containers, volumes := f.names(); len(containers) != 0 || len(volumes) != 0 {
+			t.Errorf("a timed-out pull made: containers %v volumes %v", containers, volumes)
+		}
+		f.mu.Lock()
+		f.pullDelay = 0
+		f.mu.Unlock()
+		if _, err := p.CreateTarget(ctx, specWithImage("slow2", "ghcr.io/loomux/agent:v9")); err != nil {
+			t.Fatalf("retry = %v", err)
+		}
+		if got := waitDone(t, p, "slow2"); got.Status != protocol.EnvRunning {
+			t.Errorf("retry = %+v", got)
+		}
+	})
+	t.Run("a stalled image inspect is not a pull: CreateTimeout holds", func(t *testing.T) {
+		p, f := fakePlugin(t, map[string]any{"agent_image": "ghcr.io/loomux/agent:v9"})
+		p.CreateWait = 50 * time.Millisecond
+		p.CreateTimeout = 300 * time.Millisecond
+		p.PullTimeout = time.Minute
+		f.inspectDelay = time.Minute
+		if _, err := p.CreateTarget(ctx, specWithImage("slow4", "ghcr.io/loomux/agent:v9")); err != nil {
+			t.Fatal(err)
+		}
+		got := waitDone(t, p, "slow4")
+		want := "the machine wasn't made within 300ms"
+		if got.Status != protocol.EnvError || !strings.Contains(got.Reason, want) || f.pulls != 0 {
+			t.Errorf("after a stalled inspect = %+v, pulls %d, want the reason to say %q", got, f.pulls, want)
+		}
+	})
+	t.Run("the rest still has CreateTimeout, and says so", func(t *testing.T) {
+		p, f := fakePlugin(t, map[string]any{"agent_image": "ghcr.io/loomux/agent:v9"})
+		p.CreateWait = 50 * time.Millisecond
+		p.CreateTimeout = 300 * time.Millisecond
+		f.createDelay = time.Minute
+		if _, err := p.CreateTarget(ctx, specWithImage("slow3", "ghcr.io/loomux/agent:v9")); err != nil {
+			t.Fatal(err)
+		}
+		got := waitDone(t, p, "slow3")
+		want := "the machine wasn't made within 300ms, its image download not counted"
+		if got.Status != protocol.EnvError || !strings.Contains(got.Reason, want) {
+			t.Errorf("after the create deadline = %+v, want the reason to say %q", got, want)
+		}
+	})
+}
+
 func specWithImage(id, image string) protocol.EnvironmentSpec {
 	s := spec(id)
 	s.Image = image
