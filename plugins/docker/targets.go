@@ -241,6 +241,20 @@ func (p *Plugin) ensureImage(ctx context.Context, eng *engine, ref string, op *c
 	}
 }
 
+// pullImage is ensureImage on a deadline of its own, PullTimeout
+// (LOOM-347); ctx is the making's, which only a cancel ends. It returns
+// how long it took, which the making's deadline is moved back by.
+func (p *Plugin) pullImage(ctx context.Context, eng *engine, ref string, op *createOp) (time.Duration, error) {
+	start := time.Now()
+	pctx, cancel := context.WithTimeout(ctx, p.PullTimeout)
+	defer cancel()
+	err := p.ensureImage(pctx, eng, ref, op)
+	if err != nil && ctx.Err() == nil && errors.Is(pctx.Err(), context.DeadlineExceeded) {
+		err = &rpc.Error{Code: rpc.CodeUnavailable, Message: "the agent image " + ref + " didn't finish downloading within " + p.PullTimeout.String() + "; pull it on the docker host, then make the machine again"}
+	}
+	return time.Since(start), err
+}
+
 // probePort learns a free host port the way Docker allocates one: a
 // helper publishing sshd's port on an ephemeral host port (or on want,
 // when it isn't 0), read back from inspect, then removed. The port is
@@ -512,11 +526,17 @@ func (p *Plugin) build(ctx context.Context, eng *engine, cfg Config, host protoc
 }
 
 // runCreate is the making, in its own goroutine: the quota, the image,
-// the network, then build.
+// the network, then build. ctx ends only when the making is cancelled
+// (a destroy, a recreate, a reconfigure). The making has CreateTimeout,
+// and the image pull PullTimeout of its own, which isn't counted
+// against it (LOOM-347).
 func (p *Plugin) runCreate(ctx context.Context, cfg Config, eng *engine, host protocol.HostInfo, op *createOp) {
 	defer op.cancel()
+	deadline := time.Now().Add(p.CreateTimeout)
 	env, err := func() (protocol.Environment, error) {
-		recs, err := p.records(ctx, eng, host)
+		mctx, cancel := context.WithDeadline(ctx, deadline)
+		defer cancel()
+		recs, err := p.records(mctx, eng, host)
 		if err != nil {
 			return protocol.Environment{}, err
 		}
@@ -543,16 +563,24 @@ func (p *Plugin) runCreate(ctx context.Context, cfg Config, eng *engine, host pr
 		if image == "" {
 			image = cfg.AgentImage
 		}
-		if err := p.ensureImage(ctx, eng, image, op); err != nil {
+		took, err := p.pullImage(ctx, eng, image, op)
+		deadline = deadline.Add(took)
+		if err != nil {
 			return protocol.Environment{}, err
 		}
-		if err := p.ensureNetwork(ctx, eng, host); err != nil {
+		mctx, cancelRest := context.WithDeadline(ctx, deadline)
+		defer cancelRest()
+		if err := p.ensureNetwork(mctx, eng, host); err != nil {
 			return protocol.Environment{}, err
 		}
-		return p.build(ctx, eng, cfg, host, op.spec, op.port, op.created, op)
+		return p.build(mctx, eng, cfg, host, op.spec, op.port, op.created, op)
 	}()
-	if ctx.Err() != nil && err != nil {
+	switch {
+	case err == nil:
+	case ctx.Err() != nil:
 		err = &rpc.Error{Code: rpc.CodeUnavailable, Message: "cancelled"}
+	case !time.Now().Before(deadline):
+		err = &rpc.Error{Code: rpc.CodeUnavailable, Message: "the machine wasn't made within " + p.CreateTimeout.String() + ", its image download not counted: " + oneLine(err.Error())}
 	}
 	op.mu.Lock()
 	op.env, op.err, op.finished = env, err, p.Now()
@@ -611,7 +639,7 @@ func (p *Plugin) startOp(cfg Config, eng *engine, host protocol.HostInfo, spec p
 		<-op.done
 		p.mu.Lock()
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), p.CreateTimeout)
+	ctx, cancel := context.WithCancel(context.Background())
 	op := &createOp{spec: spec, port: port, created: created, status: status, ctx: ctx, cancel: cancel, done: make(chan struct{}), phase: "starting"}
 	p.ops[spec.ID] = op
 	go p.runCreate(ctx, cfg, eng, host, op)

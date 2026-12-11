@@ -30,8 +30,10 @@ type fakeEngine struct {
 	nextPort   int
 	taken      map[int]bool // ports something else holds
 	pullDelay  time.Duration
-	pullFails  map[string]string // reference → error
-	pulls      int
+	// createDelay holds every container create back this long.
+	createDelay time.Duration
+	pullFails   map[string]string // reference → error
+	pulls       int
 	// healthy says a started container is healthy at once; false keeps
 	// it "starting" until markHealthy.
 	healthy bool
@@ -274,6 +276,14 @@ func (f *fakeEngine) handler() http.Handler {
 		var cfg containerCreate
 		if err := json.NewDecoder(r.Body).Decode(&cfg); err != nil {
 			fail(w, 400, err.Error())
+			return
+		}
+		f.mu.Lock()
+		delay := f.createDelay
+		f.mu.Unlock()
+		select {
+		case <-time.After(delay):
+		case <-r.Context().Done():
 			return
 		}
 		name := r.URL.Query().Get("name")
