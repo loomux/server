@@ -30,10 +30,12 @@ type fakeEngine struct {
 	nextPort   int
 	taken      map[int]bool // ports something else holds
 	pullDelay  time.Duration
-	// createDelay holds every container create back this long.
-	createDelay time.Duration
-	pullFails   map[string]string // reference → error
-	pulls       int
+	// createDelay holds every container create back this long, and
+	// inspectDelay every image inspect.
+	createDelay  time.Duration
+	inspectDelay time.Duration
+	pullFails    map[string]string // reference → error
+	pulls        int
 	// healthy says a started container is healthy at once; false keeps
 	// it "starting" until markHealthy.
 	healthy bool
@@ -220,6 +222,14 @@ func (f *fakeEngine) handler() http.Handler {
 	})
 	mux.HandleFunc("GET "+p+"/images/{ref...}", func(w http.ResponseWriter, r *http.Request) {
 		ref := strings.TrimSuffix(r.PathValue("ref"), "/json")
+		f.mu.Lock()
+		delay := f.inspectDelay
+		f.mu.Unlock()
+		select {
+		case <-time.After(delay):
+		case <-r.Context().Done():
+			return
+		}
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		img, ok := f.images[ref]

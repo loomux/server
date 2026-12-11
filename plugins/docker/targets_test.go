@@ -441,8 +441,26 @@ func TestPullOutsideCreateTimeout(t *testing.T) {
 		f.mu.Lock()
 		f.pullDelay = 0
 		f.mu.Unlock()
-		if env, err := p.CreateTarget(ctx, specWithImage("slow2", "ghcr.io/loomux/agent:v9")); err != nil || env.Status != protocol.EnvRunning {
-			t.Errorf("retry = %+v, %v", env, err)
+		if _, err := p.CreateTarget(ctx, specWithImage("slow2", "ghcr.io/loomux/agent:v9")); err != nil {
+			t.Fatalf("retry = %v", err)
+		}
+		if got := waitDone(t, p, "slow2"); got.Status != protocol.EnvRunning {
+			t.Errorf("retry = %+v", got)
+		}
+	})
+	t.Run("a stalled image inspect is not a pull: CreateTimeout holds", func(t *testing.T) {
+		p, f := fakePlugin(t, map[string]any{"agent_image": "ghcr.io/loomux/agent:v9"})
+		p.CreateWait = 50 * time.Millisecond
+		p.CreateTimeout = 300 * time.Millisecond
+		p.PullTimeout = time.Minute
+		f.inspectDelay = time.Minute
+		if _, err := p.CreateTarget(ctx, specWithImage("slow4", "ghcr.io/loomux/agent:v9")); err != nil {
+			t.Fatal(err)
+		}
+		got := waitDone(t, p, "slow4")
+		want := "the machine wasn't made within 300ms"
+		if got.Status != protocol.EnvError || !strings.Contains(got.Reason, want) || f.pulls != 0 {
+			t.Errorf("after a stalled inspect = %+v, pulls %d, want the reason to say %q", got, f.pulls, want)
 		}
 	})
 	t.Run("the rest still has CreateTimeout, and says so", func(t *testing.T) {

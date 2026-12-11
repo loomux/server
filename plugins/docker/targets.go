@@ -208,17 +208,33 @@ func (p *Plugin) ensureNetwork(ctx context.Context, eng *engine, host protocol.H
 }
 
 // ensureImage pulls the image when the engine doesn't have it. The
-// pull's progress stream carries errors as objects of its own.
-func (p *Plugin) ensureImage(ctx context.Context, eng *engine, ref string, op *createOp) error {
+// inspect is on ctx, the making's deadline; the pull on a deadline of
+// its own, PullTimeout, from base, which only a cancel ends (LOOM-347).
+// It returns how long the pull took, which the making's deadline is
+// moved back by.
+func (p *Plugin) ensureImage(ctx, base context.Context, eng *engine, ref string, op *createOp) (time.Duration, error) {
 	err := eng.get(ctx, "/images/"+url.PathEscape(ref)+"/json", nil, nil)
 	if err == nil {
-		return nil
+		return 0, nil
 	}
 	if !isStatus(err, 404) {
-		return p.mapErr(err)
+		return 0, p.mapErr(err)
 	}
 	op.setStep("pulling the image "+ref, protocol.ProgressImagePull)
 	p.Logger.Printf("pulling %s", ref)
+	start := time.Now()
+	pctx, cancel := context.WithTimeout(base, p.PullTimeout)
+	defer cancel()
+	err = p.pull(pctx, eng, ref)
+	if err != nil && base.Err() == nil && errors.Is(pctx.Err(), context.DeadlineExceeded) {
+		err = &rpc.Error{Code: rpc.CodeUnavailable, Message: "the agent image " + ref + " didn't finish downloading within " + p.PullTimeout.String() + "; pull it on the docker host, then make the machine again"}
+	}
+	return time.Since(start), err
+}
+
+// pull pulls the image. The pull's progress stream carries errors as
+// objects of its own.
+func (p *Plugin) pull(ctx context.Context, eng *engine, ref string) error {
 	body, err := eng.stream(ctx, "POST", "/images/create", pullQuery(ref))
 	if err != nil {
 		return p.mapErr(err)
@@ -239,20 +255,6 @@ func (p *Plugin) ensureImage(ctx context.Context, eng *engine, ref string, op *c
 			return &rpc.Error{Code: rpc.CodeUnavailable, Message: "pulling " + ref + ": " + oneLine(msg.Error)}
 		}
 	}
-}
-
-// pullImage is ensureImage on a deadline of its own, PullTimeout
-// (LOOM-347); ctx is the making's, which only a cancel ends. It returns
-// how long it took, which the making's deadline is moved back by.
-func (p *Plugin) pullImage(ctx context.Context, eng *engine, ref string, op *createOp) (time.Duration, error) {
-	start := time.Now()
-	pctx, cancel := context.WithTimeout(ctx, p.PullTimeout)
-	defer cancel()
-	err := p.ensureImage(pctx, eng, ref, op)
-	if err != nil && ctx.Err() == nil && errors.Is(pctx.Err(), context.DeadlineExceeded) {
-		err = &rpc.Error{Code: rpc.CodeUnavailable, Message: "the agent image " + ref + " didn't finish downloading within " + p.PullTimeout.String() + "; pull it on the docker host, then make the machine again"}
-	}
-	return time.Since(start), err
 }
 
 // probePort learns a free host port the way Docker allocates one: a
@@ -563,7 +565,7 @@ func (p *Plugin) runCreate(ctx context.Context, cfg Config, eng *engine, host pr
 		if image == "" {
 			image = cfg.AgentImage
 		}
-		took, err := p.pullImage(ctx, eng, image, op)
+		took, err := p.ensureImage(mctx, ctx, eng, image, op)
 		deadline = deadline.Add(took)
 		if err != nil {
 			return protocol.Environment{}, err
