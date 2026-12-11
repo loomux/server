@@ -56,9 +56,14 @@ type Plugin struct {
 	// to be made before answering with its progress; 20 s, under the
 	// host's 30 s call deadline.
 	CreateWait time.Duration
-	// CreateTimeout bounds the creation itself, the image pull
-	// included; 10 min.
+	// CreateTimeout bounds the creation itself, the image pull left
+	// out; 10 min.
 	CreateTimeout time.Duration
+	// PullTimeout bounds the image pull (LOOM-347): 30 min, as long as
+	// the host waits out a pull in progress (providers.DefaultPullTimeout,
+	// LOOM-203), so a cold pull on a slow link isn't cut off here while
+	// the host would still wait for it.
+	PullTimeout time.Duration
 	// OpTTL is how long a finished creation's outcome (its error) is
 	// kept for targets.get; 5 min.
 	OpTTL time.Duration
@@ -84,6 +89,7 @@ func New() *Plugin {
 		Now:           time.Now,
 		CreateWait:    20 * time.Second,
 		CreateTimeout: 10 * time.Minute,
+		PullTimeout:   30 * time.Minute,
 		OpTTL:         5 * time.Minute,
 		ops:           map[string]*createOp{},
 		digests:       map[string]string{},

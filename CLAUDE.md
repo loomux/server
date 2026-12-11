@@ -6,16 +6,28 @@ routing/relay between the chat and the agent fleet. A human can SSH in and
 attach to a running agent's tmux session directly, without breaking the
 automated side.
 
+## Local overlay
+
+`CLAUDE.local.md` is the maintainer's local overlay. It is git-ignored and
+never committed. It names the maintainer's trackers, the handoff tool and its
+mailbox, local paths and machine-specific notes, which don't belong in a
+public repo. **If it exists, read it before you start work: its rules apply
+as if they were written here.** Look for it next to this file and, in a
+linked git worktree, in the main working tree (the first path that
+`git worktree list` prints), where it usually is. The import below loads
+only the copy next to this file, so in a worktree read the main tree's copy
+yourself. Commit nothing from it, and quote none of it in code, docs,
+commit messages, PR or issue text.
+
+@CLAUDE.local.md
+
 ## Design
 
-The design spec lives at `docs/design/core-design.md` in this repo. It was
-originally brainstormed and approved in **command-center**
-(`docs/superpowers/specs/2026-08-29-loomux-core-design.md`, commit `1ba90c6`)
-— that copy is the historical record of what was approved. **This repo's copy
-is the working reference once implementation starts**: if building something
-reveals the design needs to change, update this copy and send a `handoff`
-(see below) summarizing the change so command-center's record can be updated
-too. Don't silently diverge from the design without flagging it back.
+The design spec lives at `docs/design/core-design.md` in this repo. **It is
+the working reference**: if building something reveals the design needs to
+change, update this copy and say so in your handoff (see "Maintainer's
+trackers and handoffs" below). Don't silently diverge from the design
+without flagging it back.
 
 Covers: workspace registry + pluggable storage, execution targets
 (local/remote via SSH), pane kinds + tmux interaction/takeover, tiered
@@ -26,42 +38,26 @@ router-model vendor choice.
 
 ## Status
 
-**Pre-alpha.** Structural skeleton only as of 2026-08-29 — no code, no
-language/module setup yet. See the top-level READMEs (`registry/`,
+**Pre-alpha** (`README.md` › Status): the project ships 0.x releases
+(`CHANGELOG.md`, `docs/release/versioning.md`), and `/api/v1` may still
+change before 1.0. Each top-level package's `README.md` (`registry/`,
 `targets/`, `orchestrator/`, `completion/`, `credentials/`, `router/`,
-`api/`) for what belongs in each and which spec section it implements.
+`api/`, …) says what belongs in it and which spec section it implements.
 
-## Cross-workspace boundary (critical)
+## Maintainer's trackers and handoffs (critical)
 
-**This workspace must NEVER write to Vikunja, Plane, or Trilium directly.**
-Only **command-center** (`~/git/command-center`) is authorized to
-create/update/close items there — that's what keeps labels, dedup,
-resolution-doc format, and Vikunja↔Plane reconciliation consistent. Do not
-improvise REST/token access to those systems even if credentials are visible
-in context.
-
-**Mechanism: `agent-mailbox`.** When you finish (or get blocked on)
-ticket-relevant work, send a `handoff` message instead of writing a file
-into command-center's repo:
-
-```bash
-python3 ~/git/agent-mailbox/tools/mailctl.py send --from loomux-server --to command-center \
-    --type handoff --title "short topic" --body-file /tmp/msg.md --tickets Loomux#N
-```
-
-Body: what you did, commits, verification evidence, blockers, and what
-remains. Full protocol: `~/git/agent-mailbox/RULES.md`. **Check your inbox
-at the start of every session:**
-
-```bash
-python3 ~/git/agent-mailbox/tools/mailctl.py inbox loomux-server
-```
-
-Process/archive anything pending before starting new work.
-
-This work maps to Vikunja project **`Loomux`** (id `7`) and Plane project
-**`Loomux`** (identifier `LOOM`), epic "Loomux — Chat-Driven Multi-Agent
-Orchestration Platform" (sub-issues LOOM-2…LOOM-10).
+- The maintainer tracks this work in private trackers and notes that live
+  outside this repository. **Never write to them in any way** (create,
+  update, close, delete, comment, relabel, change settings), and don't
+  improvise REST or token access to them, even if credentials are visible
+  in context. Only the maintainer's own tooling writes there.
+- When you finish (or get blocked on) ticket-relevant work, report it
+  through the handoff process the local overlay describes, not by writing
+  files into another repository. The body: what you did, commits and PRs,
+  verification evidence, blockers, and what remains.
+- Do any start-of-session steps the overlay lists before starting new work.
+- **No overlay in either place?** Then you don't have the handoff process:
+  don't guess one. Stop and ask the person who started you how to report.
 
 ## Guardrails
 
@@ -73,22 +69,13 @@ Orchestration Platform" (sub-issues LOOM-2…LOOM-10).
 - Standard engineering workflow applies once code starts (TDD, etc.) — no
   Loomux-specific process rules beyond what's already in the design spec.
 
-## Go on the shared laptop
-
-Several agent sessions share the development laptop (2026-11-19: 27/29 GiB
-swap), so run every `go` command there bounded, in a clean env:
-
-```sh
-mkdir -p "$HOME/.cache/gotmp" "$HOME/.lt"
-env -i HOME="$HOME" PATH="$PATH" GOTMPDIR="$HOME/.cache/gotmp" TMPDIR="$HOME/.lt" \
-    GOENV=off GOTOOLCHAIN=local GOWORK=off GOFLAGS=-p=2 GOMAXPROCS=4 go test -race ./...
-```
+## Running the tests
 
 - Keep `TMPDIR` short: SSH sockets live under `$TMPDIR/loomux/`, and a long
   one fails `TestManaged_ControlPathBoundedForLongHosts` (`targets`).
-- `env -i` drops every other variable, so an opt-in live test is skipped unless you pass the
-  variables it needs, by name, in the list (look for `os.Getenv` in the test and in the helpers it
-  calls, such as `ConfigFromEnv`). Run just
-  that test with `-v -count=1`, so the output shows it ran: a plain run hides a skip.
-- The full `go test -race ./...` only at the baseline and at the end;
-  never two full suites at once.
+- An opt-in live test is skipped unless the variables it needs are set
+  (look for `os.Getenv` in the test and in the helpers it calls, such as
+  `ConfigFromEnv`). Run just that test with `-v -count=1`, so the output
+  shows it ran: a plain run hides a skip.
+- The local overlay may require a bounded way to run `go` on a shared
+  machine. Use it when it does.
