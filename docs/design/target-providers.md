@@ -26,7 +26,7 @@ A target is a machine Loomux runs agents on. There are two ways to get one:
 
 This document designs the plugin system (§1), what a created machine is and how it becomes a target (§2),
 the agent image that runs in it (§3), the threat model (§4), the API and UI (§5–§7), the two first-party
-plugins (§8, §9), what the cluster needs (§10), the PR plan and tests (§11, §12), and the open questions
+plugins (§8, §9) and a third's design (§9a, Proxmox VE), what the cluster needs (§10), the PR plan and tests (§11, §12), and the open questions
 with recommendations (§13, §14).
 
 ## What main has today (read at `397632d`, rebased onto `f1f7b74`)
@@ -1095,6 +1095,473 @@ at all, there is no `egress: none` either: the plugin offers no egress choice), 
 limits (so `max_environments` matters more), no PSA (the plugin asserts its own flags instead, and a test pins
 them), and the docker host's own security is the user's.
 
+## 9a. The Proxmox VE plugin (LOOM-329): design for approval
+
+**Status:** draft for the owner's approval, 2026-12-10 · **Ticket:** LOOM-329 (child of LOOM-177), issue #579 (the
+Proxmox plugin) · No code before this section is approved. Lettered 9a so §10–§14, which code comments and plans
+cite, keep their numbers.
+
+A first-party target-provider plugin for Proxmox VE. Loomux makes a dedicated agent machine as a Proxmox guest,
+either a QEMU VM or an unprivileged LXC container, through the Proxmox VE REST API. The guest becomes an ordinary
+managed SSH target, the same way §8 makes a pod and §9 a container. Everything upstream of the target (§1.9, §2) is
+unchanged, and so is the protocol.
+
+**Sources.** Proxmox facts below cite the Proxmox VE API schema (the API viewer,
+<https://pve.proxmox.com/pve-docs/api-viewer/>: each endpoint's description and its `permissions` check, read
+2026-12-10) and the admin guide at version 9.3.1: User Management
+(<https://pve.proxmox.com/pve-docs/chapter-pveum.html>), QEMU/KVM (`chapter-qm.html`), Containers
+(`chapter-pct.html`), Storage (`chapter-pvesm.html`), High Availability (`chapter-ha-manager.html`), Firewall
+(`chapter-pve-firewall.html`), SDN (`chapter-pvesdn.html`), the API overview
+(<https://pve.proxmox.com/wiki/Proxmox_VE_API>) and Certificate Management
+(<https://pve.proxmox.com/wiki/Certificate_Management>). Endpoints are written as the API viewer writes them,
+under `https://<host>:8006/api2/json`. Host names are placeholders (`pve.example.com`, `node-a`) and addresses are
+from the documentation range `192.0.2.0/24`.
+
+### 9a.1 Decided (owner, 2026-11-30)
+
+| # | Question | Decision |
+|---|---|---|
+| 1 | Guest kind | **Both**: a QEMU VM or an unprivileged LXC container, chosen per target |
+| 2 | How the agent environment gets in | An **operator-built template** for each kind that mirrors `ghcr.io/loomux/agent`. `recreate` and `update_available` track a **template version**, not an image digest. The template recipe is part of the deliverable (`plugins/proxmox/README.md`) |
+| 3 | Which operations | The **full lifecycle** (create, get, list, start, stop, recreate, destroy, health) on guests in the plugin's own pool and carrying its tags. **No protocol change** |
+| 6 | Multi-node | **Cluster-aware placement**: one plugin instance covers a cluster; the plugin picks the node for each new guest and follows HA moves |
+
+Out of v1: adopting guests that already exist, snapshots, an egress policy, and migrations the plugin starts itself
+(it only follows the ones HA makes).
+
+Two consequences of "no protocol change", stated here so they aren't found at implementation:
+
+- **The guest kind is in the size.** `targets.create` carries a size, persistence and egress, but no kind field. So
+  the plugin's sizes are per kind (`vm-small`, `vm-large`, `lxc-small`, …), each configured with its kind, and the
+  UI's size cards are the kind choice. A `kind` field in the spec would be a protocol addition, and the decision
+  rules it out.
+- **The "image" is the template version.** The host compares the image string `targets.describe` reports with
+  the one the machine was made with (`providers/manager.go`, `UpdateAvailable`); the string is free text, bounded
+  at 512 bytes. The plugin reports `loomux-agent-template@<template_version>` for both kinds, and returns the same
+  string as `image_digest` (Proxmox has no digest). When the operator builds new templates and raises
+  `template_version`, every machine shows `update_available`, and `recreate` moves it onto the new template.
+
+### 9a.2 What the plugin is
+
+**Packaging.** Module `plugins/proxmox` with `cmd/loomux-plugin-proxmox`, like §8 and §9. Pure Go, with the
+Proxmox REST API over plain `net/http`, as §9 does with the Engine API: the plugin uses a small set of endpoints
+and controls every request. It serves stdio with no arguments and a socket with `--listen`. How it ships is open
+question 11.
+
+**Client.** Proxmox authenticates the plugin with an API token in the header
+`Authorization: PVEAPIToken=USER@REALM!TOKENID=UUID`. Token requests need no CSRF token ("API tokens do not need
+CSRF values for POST, PUT or DELETE", API overview). Any node's API serves the whole cluster, so the configuration
+takes a list of API URLs, and the plugin uses the first that answers. Writes that take time (clone, create, start,
+shutdown, delete, move disk) return a task id (UPID), and the plugin polls `GET /nodes/{node}/tasks/{upid}/status`.
+That endpoint needs `Sys.Audit` only for tasks the caller doesn't own, so the plugin's own tasks need nothing
+extra. `check` reads `GET /version` and refuses a Proxmox VE older than the minimum: 9.0 for VMs (the
+`VM.GuestAgent.*` privileges the role uses) and 9.1 for containers (open question 12).
+
+**Configuration** (`config_schema`):
+
+| Field | Meaning |
+|---|---|
+| `api_urls` | `https://pve.example.com:8006`, or several comma-separated (one per node) |
+| `token_id` | `loomux@pve!agents`: a dedicated service user and its token (open question 4) |
+| `token_secret` (`x-secret`) | the token's UUID; optional in the sidecar form when the secret is mounted as a file (open question 8) |
+| `tls_ca` / `tls_fingerprint` | how the API's certificate is verified (open question 4) |
+| `pool` | the resource pool machines are made in, `loomux-agents` by default. The operator creates the pool; the plugin never needs `Pool.Allocate` |
+| `nodes` | the nodes it may place guests on, comma-separated; empty means every online node |
+| `template_version` | the version of the templates to use, `0.4.7` say (see 9a.3) |
+| `template_pool` | the pool holding the VM templates, `loomux-templates` by default. A VM template is found by its name, `loomux-agent-<template_version>`: one on shared storage, or one copy per node |
+| `template_storage` | the storage holding the container template, the volume `vztmpl/loomux-agent-<template_version>.tar.zst`, looked up on each node (`GET /nodes/{node}/storage/{storage}/content`) |
+| `kinds` | `vm`, `lxc` or both: which kinds this instance offers; a kind whose template no allowed node has is withdrawn and `check` says why |
+| `vmid_range` | the VMIDs this instance may give its guests, `9100-9131` say: at least `max_environments` + 1, reserved for it (9a.2) |
+| `storage` | where the guests' disks go |
+| `network` | bridge or VNet, VLAN tag, and the addressing (open question 7) |
+| `ssh_proxy` | `none` or `default`: how the host reaches the guests, as in §9 |
+| `sizes`, `max_environments` | as for Docker, plus each size's `kind` (`vm` or `lxc`) |
+| `attach_authorized_keys` | optional public keys a person attaches with (open question 10) |
+
+**Objects per machine.** One guest, named `lx-<id>` (guest names take the `dns-name` format, which `lx-<id>`
+meets). It is a member of `pool`, and its **marker** is the first line of its description, `loomux:i=<instance
+id>,e=<environment id>`, plus `,s=1` once the plugin has started the guest for the first time (set just before that
+start), and `,r=next` or `,r=boot` on a recreate's new guest (9a.4). The marker goes in with the call that
+makes the guest, as do the pool and the name: the clone and the container create both take `pool`,
+`name`/`hostname` and `description`. So no guest of the plugin's exists, even for a moment, without them. The guest
+also carries the tags `loomux`, `loomux-i-<instance id>` and `loomux-e-<environment id>`, for people and for
+filtering in the Proxmox UI. They go in with the create for a container and one call later for a VM, so ownership
+never depends on them. The rest of the description is `Loomux machine <target name>` (text only: no host, user or
+key material). Two disks:
+
+- the root disk, from the template;
+- for `persistent: true` only, a separate data disk mounted at `/data` (a VM's `scsi1`, a container's `mp0`),
+  sized by the size's `disk`.
+
+Unlike a pod, a Proxmox guest's root disk survives a stop. So the split exists for `recreate`, which replaces the
+root disk and keeps `/data`. `persistent: false` gives no data disk: `/data` is a directory on the root disk, owned
+by `agent` in the template, and gone with the guest. The host already refuses `stop` for an ephemeral machine, which
+keeps "a stop is a destroy" true. A persistent guest's data disk is made empty. A VM's arrives as a raw block
+device, so the template's first-boot unit makes a filesystem on it only if it has none, and mounts it at `/data`. A
+container's `mp0` comes with a filesystem, mounted by Proxmox. In both, the unit then creates `/data/work` and
+`/data/home` owned by `agent` if they are missing, before sshd starts.
+
+**VMIDs.** The plugin makes guests only with VMIDs from its own `vmid_range` (`9100-9131`, say), reserved for this
+instance: at least `max_environments` + 1 ids, the spare for a recreate. It doesn't use `GET /cluster/nextid`. A
+clone or create onto a VMID that exists fails, and Proxmox makes that check for the whole cluster. So a VMID is a
+claim no two processes can both win, and guests themselves record which ids are taken. The plugin tries the lowest
+id in its range that its pool's guests don't hold, and moves on to the next when the call fails because the id
+exists. Under question 7's recommendation, the address comes from the VMID, so it is claimed by the same call.
+
+**Ownership checks.** Proxmox reuses VMIDs. Tags and descriptions are "only meta information" (`qm.conf`), which
+anyone with `VM.Config.Options` on the guest can change. So the plugin keeps the VMID only as a hint. Before any
+write it re-reads the guest's configuration and requires all three: membership of `pool`, the name `lx-<id>`, and a
+marker naming this instance and environment. A guest that fails is `not_found` to the host, never changed. `list`
+takes the pool's guests named `lx-*` from `/cluster/resources` and reads each one's marker. The pool's ACL (question
+4) is the boundary Proxmox enforces. The marker tells this instance's guests apart from another Loomux instance's in
+the same pool, as the Kubernetes label does (§1.9).
+
+**Placement** (decision 6). For a new guest the plugin reads `GET /cluster/resources` (type `node`, plus the pool's
+guests). From the allowed, online nodes that can see `storage`, the template and the network, it picks the one with
+the most free memory. On a tie it picks the one with fewer of this instance's guests. A VM template can be cloned
+onto another node only from shared storage ("Target node. Only allowed if the original VM is on shared storage", the
+`target` parameter of `POST /nodes/{node}/qemu/{vmid}/clone`). So the plugin looks for the VM template by name
+(`template_pool`), using one on shared storage or the copy on the chosen node. It looks for the container template on
+`template_storage` as each node sees it, and `check` names the nodes that have neither at `template_version`.
+
+**Following HA moves.** The plugin finds each guest by its name and marker in `/cluster/resources` on every `get`,
+`list` and `health`, so a guest that HA recovered on another node is found there. Its address is unchanged under
+static addressing; under DHCP it is read again, and the host re-pins a changed address (`providers/manager.go`,
+`apply`). The plugin **doesn't make guests HA resources**: `POST /cluster/ha/resources` needs `Sys.Console` on `/`,
+far beyond its pool. An operator who wants HA for agent machines adds them by hand or by rule. The README says so,
+since decision 6 assumed HA would just happen.
+
+### 9a.3 The templates and the bootstrap
+
+**The template contract** is §3's image contract, ported to a guest: user `agent` (uid 10002, `$HOME=/data/home`,
+`CLAUDE_CONFIG_DIR=/data/home/.claude`), sshd on 2222 run as `agent` with §3's `sshd_config`, `HostKey` and
+`AuthorizedKeysFile` under `/run/loomux/ssh`, and tmux, python3, git and the three agent CLIs at the image's pinned
+versions. sshd doesn't start until the bootstrap files are in place (below). Two recipes go in the README. Each names
+its template for the version, `loomux-agent-<version>`: the VM template's name, and the container template's volume
+`loomux-agent-<version>.tar.zst`. A storage volume carries no tags, so the name is what identifies the version:
+
+- **LXC:** the agent image's root filesystem exported to a `vztmpl` archive (`docker export` of the pinned
+  `ghcr.io/loomux/agent@sha256:…`, compressed), plus a small init that copies the bootstrap and starts sshd. This
+  mirrors the image byte for byte. The archive is uploaded with `POST /nodes/{node}/storage/{storage}/upload`
+  (content `vztmpl`).
+- **VM:** a Debian cloud image with the same packages and pins installed by the same steps as
+  `deploy/agent/Dockerfile`, plus `qemu-guest-agent` and a cloud-init drive (used only for the address, question
+  7), then converted with `POST /nodes/{node}/qemu/{vmid}/template`.
+
+The VM recipe can't be the image's bytes (it needs a kernel and an init), so it repeats the Dockerfile's steps. A
+CI check that diffs the package list against the image would keep the two from drifting. That is follow-up work,
+not v1.
+
+**Bootstrap** (§2.2, the host's key pair and `authorized_keys`, pinned before the guest exists). The Proxmox API has
+no generic "put this file in the guest". `pct push` is a node CLI command with no API endpoint, and cloud-init's
+custom user-data (`cicustom`) must be a snippet file on a snippets storage, while the API's upload accepts only
+`iso`, `vztmpl` and `import` content. So each kind needs its own route, and the container route is open question 12.
+
+- **VM: the guest agent writes the files.** After `start`, the plugin waits for `POST
+  /nodes/{node}/qemu/{vmid}/agent/ping`, then writes `/etc/loomux/ssh-src/host_ed25519` and `authorized_keys` with
+  `POST /nodes/{node}/qemu/{vmid}/agent/file-write` (privilege `VM.GuestAgent.FileWrite` on `/vms/{vmid}`). Last, it
+  writes `/etc/loomux/ssh-src/ready`, holding the two files' sha256 sums. A systemd path unit in the template waits
+  for `ready`, and the copy below runs only once both files match their sums. If they don't, it waits for the next
+  write. A retry rewrites all three, `ready` last, so a half-finished write is never used. The key material never
+  enters Proxmox's configuration.
+- **Container: see open question 12** for the options. The recommendation is the container's runtime environment
+  (`env` on `POST /nodes/{node}/lxc`), which the template's init writes to `/etc/loomux/ssh-src` on first boot and
+  the plugin then removes from the configuration.
+
+**Every boot**, for both kinds, starts from `/etc/loomux/ssh-src`: a root-owned 0700 directory on the guest's root
+disk, holding the files at 0600, readable by root alone. A boot unit, run as root, copies them into
+`/run/loomux/ssh` (a tmpfs): the directory is `agent`'s at 0700, and the files are `agent`'s at 0600. sshd runs as
+`agent` (§3), so it needs to own what it reads, and sshd refuses a private host key that others can read. The same
+modes satisfy `StrictModes` for `authorized_keys`. Then the unit starts sshd. That is §3's entrypoint, split into a
+root step and an `agent` step. So a stop and start, a reboot or an HA recovery needs nothing from the plugin. A
+recreate makes a new root disk and bootstraps again from the host's spec, which carries the same host key.
+
+### 9a.4 Lifecycle mapping
+
+| Operation | VM | Container |
+|---|---|---|
+| `create` | pick a node; claim a VMID from `vmid_range` (9a.2), which under question 7 A is also the address; clone the template with `pool`, `name` `lx-<id>` and the marker in `description`, in one call (`POST /nodes/{node}/qemu/{vmid}/clone`, linked when the storage allows); then set cores, memory, tags, `protection`, `net0`, `ipconfig0` and, if persistent, the data disk (`POST /nodes/{node}/qemu/{vmid}/config`); start; bootstrap; `running` | pick a node; claim a VMID; one `POST /nodes/{node}/lxc` with the template, `unprivileged=1`, `pool`, `hostname`, the marker, tags, cores, memory, root disk, `mp0` (`/data`, if persistent), `net0` and the bootstrap; start; `running` once the bootstrap is cleared (question 12) |
+| idempotency | each step is get-or-set, resumed from what the guest shows. A crash before the clone's task starts leaves nothing. A crash at any point after it leaves a guest in the pool with name and marker, which the retry finds and completes: config, start and bootstrap are each repeated only if missing. A clone task that failed leaves a guest (if any) that the retry destroys and makes again. A VMID that turns out to exist is retried with the next free one. One create per machine at a time is the host's guarantee (one job per environment, `startJob`, under the environment's lock), and the plugin serializes calls per environment id as well. Should two guests with one environment's marker still exist, the `r=next` marker alone tells the two cases apart, because a recreate keeps exactly one guest marked `next` for as long as it has two (9a.4, `recreate`). **A pair with a `next` guest** is a recreate's, and only the recreate rules below touch it. **A pair with none** is a duplicate create (two plugin processes in a rollout, say). A guest never starts while it has such a sibling that is started (`s=1`) or has a lower VMID: it is destroyed instead, before it has run. Once both have started (two processes that checked at the same moment), either may have been reported and used, so the plugin destroys neither. It reports the machine `error` ("two guests for one machine: VMIDs … and …; delete the unused one in Proxmox, then Start") and leaves the choice to a person. Nothing the plugin does destroys a guest that has started | the same, with one call to resume from instead of two |
+| `stop` | `status/shutdown` with a timeout, then `status/stop` | the same on `/lxc` |
+| `start` | `status/start`. The host key is already on the disk | the same |
+| `recreate`: new template version | persistent: (1) a new guest from the new template, on the old one's node, with a VMID of its own and the marker `r=next`; a guest marked `next` is never started. (2) The old guest stopped, and its data disk moved to the new one (`POST /nodes/{node}/qemu/{vmid}/move_disk` with `target-vmid` and `delete=1`). The volume is renamed for its new VMID, so (3)'s `destroy-unreferenced-disks` can't reach it, which the end-to-end test asserts. (3) The old guest destroyed. (4) `r=next` replaced by `r=boot` on the new guest, now the only one. (5) The new guest configured for its own address, started and bootstrapped with the same host key, and only then `r=boot` dropped. The host follows the new address and re-pins it with the same key (`apply`). *Recovery* reads where the data disk is, the one fact a single Proxmox task changes: the guest holding it is the machine. The host sends `targets.recreate` once, and its reconcile only follows what the plugin reports (`reconcileKnown`). So a plugin that restarts mid-recreate no longer has the spec, and with it the host key the new guest needs. It then reports the machine `error` ("a recreate was interrupted; Retry finishes it") and leaves its guests as they are (two, or the one marked `boot`), nothing more started. Either way the host goes on from `error` brings a spec back. Retry (a recreate, §6) sends it in `targets.recreate`. Start answers `targets.start` with the same `error`, and the host then sends `targets.create` with the spec (`Manager.Start`). A `create` or `recreate` for an environment whose guests include a `next` or `boot` one resumes that recreate; it never makes a fresh guest. The recreate resumes: from (2) while the old guest still holds the disk, from (3) once the new one does, from (4) once the old one is gone, from (5) while the one guest left is marked `boot`. Only then is the other guest destroyed, so neither the requested template nor `/data` is dropped. Until the recreate has finished, the machine is `recreating` or `error`, never `running` on the old template. Ephemeral: the old guest destroyed, then a new one made, so the two never overlap | the same with `POST /nodes/{node}/lxc/{vmid}/move_volume` (`target-vmid`, `delete=1`) |
+| `recreate`: another size | the host's recreate always carries the configured image, so a spec whose template version differs from the guest's takes the row above, with the new size applied to the new guest. Only with the same version is it **in place, for the same kind**: cores and memory are set in the config, then the guest reboots. A larger `disk` grows the data disk, or for an ephemeral machine (no data disk) the root disk, which holds its `/data` (`PUT /nodes/{node}/qemu/{vmid}/resize`). A smaller one is refused, since Proxmox only extends volumes ("Extend volume size"). **Of the other kind (VM ↔ container):** refused (`invalid_params`, "a machine's kind can't change; make a new machine"). A VM disk and a container volume aren't interchangeable, and the host's recreate offers no way to carry `/data` across | the same, with `PUT /nodes/{node}/lxc/{vmid}/resize` |
+| `destroy` | clear `protection`; stop; `DELETE /nodes/{node}/qemu/{vmid}` with `purge=1` ("Remove VMID from configurations, like backup & replication jobs and HA") and `destroy-unreferenced-disks=1`, so the guest and all its disks go | `DELETE /nodes/{node}/lxc/{vmid}` with `purge=1` and `destroy-unreferenced-disks=1` |
+| `get` / `list` | `GET /cluster/resources`: the pool's guests named `lx-*`, each one's marker read from its config; status, node, uptime | the same |
+| `health` | the guest's status and the guest agent's ping; the last failed task's message as `reason` | status; the last failed task's message |
+| orphans | guests with this instance's marker and no row, destroyed after 24 h (§1.9). A guest without the marker, or outside the pool, is never touched | the same |
+
+**Ready signal.** The plugin's `running` means the guest runs and its bootstrap is done; it says nothing about SSH.
+Reachability is the host's to verify, as for every plugin (§1.9, step 3). After `running`, the target probe (`ssh`
++ `tmux -V`) runs, and the target's `ready` ("the target's latest probe, newer than its last change, reached it and
+ran tmux", `api/server.go`) is true only once it passes. A guest that is running but refuses the key shows `auth`
+failed in the `test` steps, with "the guest's journal" in the hint.
+
+**Capabilities declared:** `targets.create`, `targets.stop_start`, `targets.recreate`, `targets.persistent`,
+`targets.ephemeral`. Not `targets.egress_policy` (out of v1, as for Docker). `targets.attach_commands` and
+`targets.attach_read_only` depend on open question 10.
+
+### 9a.5 Open questions for the owner
+
+Numbered as on LOOM-329 (1, 2, 3 and 6 are decided above). Each has options and a recommendation; **the choice
+is the owner's.** Question 12 is new: it came out of reading the API and must be settled before code.
+
+**4. Auth: the role, the ACL paths, TLS.**
+
+*Role and ACLs.* A dedicated user (`loomux@pve`, no password) with a **privilege-separated** token. Privilege
+separation is Proxmox's default for new tokens, and the token's "effective permissions are calculated by
+intersecting user and token permissions" (User Management, "API Tokens"). Tokens can carry an expiry. Each row below
+is the `permissions` check the API schema gives for the calls of 9a.4:
+
+| Call | Privilege, path |
+|---|---|
+| create a VM or container in the pool, destroy it (`purge`, `destroy-unreferenced-disks` included) | `VM.Allocate` on `/pool/{pool}` (create), `/vms/{vmid}` (destroy) |
+| clone a template | `VM.Clone` on the template's `/vms/{vmid}`, and `VM.Allocate` on the pool for the new guest |
+| disks, cores, memory, network, options (tags, description, protection), cloud-init | `VM.Config.Disk`, `.CPU`, `.Memory`, `.Network`, `.Options`, `.Cloudinit` |
+| recreate's disk move to the new guest; growing a disk | `VM.Config.Disk` on the old guest, and "the permissions on the target VM as well" (`move_disk`, `move_volume`); `VM.Config.Disk` (`resize`). Both guests are in the pool |
+| start, stop, shutdown | `VM.PowerMgmt` |
+| read a guest's config and a container's addresses | `VM.Audit` |
+| guest-agent ping and network interfaces; the VM bootstrap | `VM.GuestAgent.Audit`; `VM.GuestAgent.FileWrite` |
+| disk space on a storage; finding the container template | `Datastore.AllocateSpace` on `/storage/{storage}`; `Datastore.Audit` on the template storage (listing its content takes either) |
+| use a bridge or VNet | `SDN.Use` on it (`/sdn/zones/<zone>/<vnet>`, or the local bridge under `/sdn/zones/localnetwork/`) |
+| node load for placement | `Sys.Audit` on `/nodes` (read-only; what `/cluster/resources` shows depends on the caller's privileges, so the end-to-end test confirms it) |
+
+- **A (recommended): one custom role `LoomuxAgents`** with exactly the privileges above, granted on `/pool/<pool>`,
+  plus `VM.Clone`+`VM.Audit` on the VM template (kept in a pool of its own), `Datastore.AllocateSpace`+
+  `Datastore.Audit` on the disk storage and `Datastore.Audit` on the container template's storage, `SDN.Use`
+  on the one network, and `Sys.Audit` on `/nodes`. Pool members inherit the pool's ACL, so
+  new guests are covered as they are made. `check` reads `GET /access/permissions` (a token may read its own) and
+  names each missing privilege by path, which is what the acceptance criterion asks. The end-to-end test (9a.7) runs
+  under exactly this role, as §8's kind job runs under its Role, so a check the schema doesn't spell out (a
+  `purge` that also touches backup-job or HA configuration, say) fails the test rather than a user's install. Nothing
+  in the role reaches HA, backup jobs or anything outside the pool, the storages, the network and node status.
+- **B: built-in roles**: `PVEVMAdmin` on the pool, `PVEDatastoreUser` on the storages and `PVESDNUser` on the
+  network. Less to write, but it adds `VM.Console`, `VM.Migrate`, `VM.Backup`, `VM.Snapshot` and
+  `VM.GuestAgent.Unrestricted` (arbitrary commands in every guest of the pool), none of which the plugin uses.
+- **C: an administrator token on `/`.** Rejected: one leak is the whole cluster.
+
+Either way, the token may use the templates but not change or delete them: the VM template sits outside the
+machines' pool, and the container template is a storage volume. Removing a volume takes `Datastore.Allocate` on its
+storage, and uploading a template takes `Datastore.AllocateTemplate` (the API schema's checks for `DELETE
+/nodes/{node}/storage/{storage}/content/{volume}` and `.../upload`). The role has neither, so the template is
+read-only to the token even on the storage where it allocates disks.
+An OpenID Connect realm for people logging in to Proxmox doesn't change any of this: the token belongs to the
+service user.
+
+*TLS.* Each cluster "creates by default its own (self-signed) Certificate Authority", and each node's default
+API certificate is signed by it. The CA file has to be copied out of band: "There is no API or web interface
+endpoint for downloading the file" (Certificate Management). A node can instead use a custom or ACME certificate.
+
+- **A (recommended): `tls_ca`, a PEM bundle**, normally the cluster's `pve-root-ca.pem`. One value covers every
+  node, including nodes added later, and survives node-certificate renewal. With ACME or another public CA,
+  `tls_ca` stays empty and the system roots apply. Host names are always verified.
+- **B: `tls_fingerprint`, pinned per node**, with the "Trust this key" flow §9 uses for `ssh_host_key`: `check`
+  returns `tls_unpinned` with the presented fingerprint, and the UI writes it. It needs no file copy, but it needs
+  one pin per node and breaks at each renewal.
+- **Both A and B as alternatives.** Offer A as the default and B for a single node without the CA file at hand.
+  Recommended if the owner wants the §9-style flow.
+
+There is no "skip verification" option in any variant.
+
+**5. Machines as targets.**
+
+- **A (recommended): every guest the plugin makes is a Loomux target**, as with every plugin. The host writes the
+  target row before the guest exists (§1.9), so a guest without a target can't come from the plugin.
+- **B: also show the pool's other guests, read-only.** That needs a protocol and capability addition
+  (`targets.list` returns only the plugin's own), which decision 3 rules out for v1. An existing guest can be
+  added today as a registered host (LOOM-138).
+
+**7. Network and addressing.** Where guests attach, how they get an address, how loomuxd reaches them.
+
+- **A (recommended): static addresses tied to the VMIDs**: an `ip_range` the same size as `vmid_range`
+  (`192.0.2.32-192.0.2.63/24` beside `9100-9131`, with `gateway` and `nameserver`), both reserved for this instance,
+  on a network reserved for agent machines: a VLAN (a bridge and a tag) or an SDN VNet (below). The guest with VMID
+  `9100 + n` gets address `192.0.2.32 + n`. It is set at create: `ipconfig0` for a VM, through Proxmox's own
+  cloud-init with no snippet, and `net0: ip=<cidr>,gw=<gw>` for a container.
+  - **The VMID is the claim** (9a.2). Proxmox refuses a second guest with an existing VMID across the whole cluster,
+    so within an instance two creates, two plugin processes (a rollout's old and new sidecar) or a crash can't hand
+    out one address twice. There is no lock and no state of the plugin's own. A crash leaves the claim on a guest,
+    which is either resumed or destroyed as an orphan, and that releases it.
+  - The address stays the same across stop, start and HA moves, and needs no guest agent to read back. A recreate
+    moves the machine to a new guest with a new VMID (9a.4), so its address changes then, and the host follows and
+    re-pins it.
+  - The cost is two ranges per instance: addresses kept out of the network's DHCP pool, and VMIDs kept out of
+    Proxmox's own numbering. **Disjoint ranges across instances are the operator's prerequisite**: the VMID claim
+    makes an address unique within an instance, not between two instances configured with overlapping
+    `ip_range`s. `check` catches a misconfiguration once a guest exists. It reports `range_shared` (an error, and
+    creates refused) when another instance's guest in the pool holds a VMID in this `vmid_range`, or an address in
+    this `ip_range` (read from its `net0`/`ipconfig0`). It reports `range_mismatch` when the two ranges differ in
+    size. Hosts outside Loomux in the address range are
+    the operator's to keep out. The plugin can't see them, and a stranger answering at a claimed address is still
+    refused by the pin.
+- **B: DHCP, address read back.** A VM through `GET /nodes/{node}/qemu/{vmid}/agent/network-get-interfaces`
+  (`VM.GuestAgent.Audit`), a container through `GET /nodes/{node}/lxc/{vmid}/interfaces` (`VM.Audit`). Nothing to
+  reserve, but a lease can move. The host follows a moved address and the pin keeps a stranger who got the old lease
+  from answering (host-key mismatch), but the machine is unreachable until the next reconcile. The address template
+  is a placeholder until the first read, like §9's port.
+- **C: an SDN Simple zone with Proxmox's own DHCP and IPAM.** Proxmox documents it as "in tech preview", so not
+  for v1.
+
+Under A or B the address template is a placeholder, `lx-{id}.invalid`: it passes the host grammar, and `.invalid`
+resolves nowhere, so nothing is reached before the plugin reports the real address and the host re-pins it. With a DNS
+server that registers guests, `lx-{id}.<domain>` would be exact from the start; that is an extra setting, not an
+option of its own.
+
+*How loomuxd reaches them:* `ssh_proxy: none` when loomuxd routes to that network, `default` through
+`LOOMUX_SSH_PROXY` otherwise, as in §9. *Egress:* no `targets.egress_policy` in v1 (decided). The machines reach
+whatever their network reaches, which the install screen and the README say, as §9's "What Docker can't give"
+does. **Put agent guests on their own VLAN or VNet, with the network's firewall in front.** Proxmox's per-guest
+firewall (rules and options per guest under `VM.Config.Network`, enabled at datacenter level first) is how a later
+egress policy would work.
+
+**8. Where the token lives.**
+
+- **A: the host-encrypted plugin configuration** (`x-secret`, the bundled-subprocess form). This is the simplest:
+  install from the UI with nothing deployed. But the plugin runs as loomuxd's user, so whoever compromises loomuxd
+  holds the token (§1.6).
+- **B: only in a sidecar**: a container (or, on a bare host, a separate system user) running `--listen`, with the
+  secret in a file only it reads (`token_secret_file`). loomuxd never sees it (§1.6, §1.8).
+- **C (recommended): support both, and recommend B for production.** `token_secret` is optional when the file is
+  present, as `kubeconfig` is in-cluster. The token can make and delete guests in the pool, and with
+  `VM.GuestAgent.FileWrite` it can write any file as root in any of those guests. That is too much to share a uid
+  with loomuxd's HTTP surface outside a test instance.
+
+**9. Safety.**
+
+- **Never touch what isn't its own: a rule, not an option.** The pool ACL, plus the three-part ownership check of
+  9a.2 before every write, plus §1.9's orphan rule (this instance's marker, no row, older than 24 h).
+- **Confirmation.** The host's existing ones apply unchanged: Delete lists the workspaces and says the data goes
+  (§6), and from chat the router can only propose a new machine (§7), never stop or destroy one. Options:
+  - **A (recommended): no more**;
+  - **B: a soft delete** (`destroy` detaches the data disk and keeps it for N days), which costs storage and a
+    sweeper.
+- **The protection flag.** It "will disable the remove VM and remove disk operations" (`qm.conf`) and "prevent the
+  CT or CT's disk remove/update operation" (`pct`).
+  - **A (recommended): set it on persistent guests.** It stops a slip in the Proxmox UI. The plugin clears it itself
+    before `destroy` and around `recreate`'s disk move, so it guards against people, not against the plugin.
+  - **B: don't set it.**
+
+  This matters more than on Kubernetes. A guest deleted in Proxmox takes its disks with it. So when a persistent
+  machine's guest is gone from `targets.list`, the host's reconcile makes it again (`reconcileMissing`: "machine
+  gone; making it again"), and it comes back from the template with the same name and host key but an **empty
+  `/data`**. Nothing is left to restart it from. That meets the card's criterion ("persistent: restarted") only in
+  letter. The protection flag makes such a delete take two deliberate steps in the Proxmox UI. Reporting it as
+  `lost` instead would need the plugin to remember machines outside Proxmox, which it doesn't (9a.2).
+- **Backups of persistent machines.**
+  - **A (recommended): out of scope**, as §10 item 8 decided for the PVCs: git remotes are the backup. The README
+    shows how to add the pool to a backup job for whoever wants one.
+  - **B: the plugin manages backups.** That needs `VM.Backup` and backup storage, for working copies.
+
+**10. Attach.** Proxmox's ways into a guest don't fit:
+
+- `pct enter` and `qm terminal` need a root shell on the node;
+- the console endpoints (`termproxy`, `vncproxy`) "require user privileges and cannot be accessed via an API token"
+  (User Management, "API Tokens"), and they reach the guest's console, not the agent's tmux.
+
+Options:
+
+- **A (recommended): ssh only.** No `targets.attach_commands`, so attach-info offers the ssh form and a watch gets
+  its read-only form (`tmux -L <socket> attach -r -t <session>`). The host already serves both for a plugin without
+  the capability (`ReadOnlyAttachCommands` answers nil for it). A person needs a key the guest accepts. So the
+  optional `attach_authorized_keys` (public keys) is appended to `authorized_keys` at create, with exactly §2.2's
+  options, `no-port-forwarding,no-agent-forwarding,no-X11-forwarding`. That means no `command=` and no `no-pty`, so
+  an interactive tmux attach works. These keys are for people trusted to drive. `-r` is what a watch's command asks
+  tmux for, not an authorization: whoever holds such a key can run a writable attach. The same is true of a
+  registered host today. A key that can only watch would need a forced command and is not offered in v1.
+- **B: attach commands through the node** (`ssh root@node-a pct exec <vmid> -- …`). Rejected: it would hand people
+  a root-on-the-node command.
+- **C: wait for server-proxied attach** (`tui-client-design.md`, decision 5, later tickets). With it no plugin needs
+  its own attach. A comes first and needs nothing removed later.
+
+**11. Packaging.**
+
+- **A (recommended): like Kubernetes and Docker.** Bundled in the server image (`Dockerfile` stage 1b), a signed
+  release asset, and a sidecar image `ghcr.io/loomux/plugin-proxmox`, built by `plugins.yml`. One supply chain
+  (§1.6), installable from the UI, a few MB of static Go.
+- **B: sidecar image and release asset only.** A slimmer server image, but a bare-binary or single-container
+  install needs a deployment change to use it.
+- **C: its own repository, as a third-party plugin.** It would lose the bundled trust and the release cadence.
+
+`template_version` isn't stamped at release, as `agent_image` is (§1.4). The operator builds the templates, so a
+stamped version could name templates that don't exist yet.
+
+**12. (new) How the bootstrap reaches a container.** A VM uses the guest agent (9a.3). A container has no guest
+agent and no file-push endpoint.
+
+- **A (recommended): the container's runtime environment.** `POST /nodes/{node}/lxc` takes `env` ("The container
+  runtime environment as NUL-separated list", Proxmox VE 9.1). The plugin passes the host key and
+  `authorized_keys` base64-encoded. On first boot the template's init, as root, writes them to
+  `/etc/loomux/ssh-src` (root's, 0600; every boot copies them from there to `agent`'s files in `/run/loomux/ssh`,
+  9a.3) and starts sshd as `agent`, which can't read init's environment.
+  - *Removing it on every path, not only on success.* The plugin removes `env` (`PUT
+    /nodes/{node}/lxc/{vmid}/config` with `delete=env`) from any guest of its own that still has it and has run for
+    30 s (by its uptime), or that is stopped or failed. It checks on every `get`, `list` and `health`, so a crash
+    or a failed call is retried at the next reconcile, not forgotten. Until the removal succeeds, the machine isn't
+    `running`: it stays `starting` ("removing the bootstrap key from the container's configuration"), and after 5
+    minutes it is `error` with that reason. Meanwhile `check` reports `bootstrap_secret_present` (a warning), naming
+    the guest. A container whose `env` was removed before its first boot ever read it has no keys, so it is `error`,
+    and Retry (`recreate`) bootstraps it again. `destroy` removes it with the guest.
+  - The cost: until the removal, the key is in the guest's configuration under `/etc/pve`, readable by root on every
+    node and through the API by anyone with `VM.Audit` on that guest. Compare §9's record volume on the Docker host's
+    disk and §8's Secret in etcd.
+  - **Feasibility comes first.** It needs 9.1 or later, and 9.1 introduced `env` with OCI containers, which Proxmox
+    calls a technology preview. That `env` reaches a system container's init is not shown by the docs read here. So
+    the implementation starts with a spike that proves it on a real 9.1, before any container code. If it fails,
+    option C applies, and the container half waits for another route.
+- **B: a one-time bootstrap login.** Create from the template with `ssh-public-keys` set to a one-off key, log in
+  once, write the files, remove the key. Rejected: that first connection can't be pinned, which §2.2 exists to avoid.
+- **C: VMs only in v1.** Containers follow once a route is proven. This trims decision 1 rather than overriding it,
+  so it is the owner's call, and it is A's fallback either way. Until the spike passes, 9a.4's container column is
+  the design, not a promise.
+
+### 9a.6 Security, beyond §4
+
+| Asset / threat | Mitigation |
+|---|---|
+| The API token | privilege-separated, confined to the pool, the storages, one network and node read access (question 4); `x-secret` or sidecar-only (question 8); scrubbed from plugin output like every plugin secret (§4) |
+| `VM.GuestAgent.FileWrite` (write any file as root in the pool's VMs) | needed for the VM bootstrap; confined to the pool by the ACL; stated in the manifest's permissions so the install screen shows it |
+| A reused VMID, or a marker or tags edited by a person | the three-part ownership check (pool, name, marker) before every write (9a.2); a guest that fails it is never changed |
+| The host private key at rest | on the guest's root disk (both kinds). For a container, also in its Proxmox configuration until the plugin removes it, retried on every reconcile and reported by `check` while it lasts (question 12) |
+| An agent escaping an unprivileged container | containers share the node's kernel, behind user namespaces; no `nesting`, `keyctl` or `fuse` features, no bind mounts (`non-volume mount points … are restricted to root@pam` anyway). For untrusted work, choose a VM size: that is decision 1's point |
+| An agent reaching the LAN | no egress policy in v1; a dedicated VLAN or VNet with the network's firewall, said at install (question 7) |
+| The templates | built from the pinned agent image (container) or its Dockerfile's steps (VM); the token can use them but not change them (question 4) |
+
+### 9a.7 Tests
+
+- **Unit tests against a fake Proxmox API**: an in-memory server with clone, create, tasks, `cluster/resources`,
+  the guest agent, move disk and delete. It reuses VMIDs and enforces the permissions the schema lists, so a
+  privilege missing from the role fails a test.
+- **`plugintest.Run` and `RunTargets`** against the fake.
+- **An opt-in end-to-end test** (`-tags proxmox`) against a real Proxmox VE, run by hand, once for a VM size and
+  once for a container size. It goes through create, `running`, the target probe, a dispatched task completed, then
+  stop and start (keeping `/data`, the address and the pin), recreate onto a new template version (`/data` and the
+  host key kept, a new VMID and address, which the host re-pins with the same key), and destroy (the guest and its
+  disks gone). Plus a guest deleted by hand (persistent: made again, with an empty `/data`, question 9; ephemeral:
+  lost), an orphan with this instance's marker destroyed after 24 h while an unmarked guest in the pool is left
+  alone, a crash injected after each step of create (the retry completes it) and of recreate (`error`, then Retry
+  completes it), and two creates at once getting different VMIDs and addresses.
+- **`check`'s problems**, each pinned by a test: a missing privilege by path, an unreachable API, a wrong CA or
+  fingerprint, a Proxmox VE too old, a template missing or at another version.
+
+### 9a.8 What approving means
+
+Approving the recommendations means:
+
+- **4:** a least-privilege custom role on the pool, and `tls_ca` (the cluster CA, or empty for public certificates)
+  as the only TLS trust. Fingerprint pinning comes in only if the owner picks "both" instead.
+- **5:** every guest is a target.
+- **7:** static addresses from a range reserved for the instance, on a VLAN or VNet reserved for agent machines, no
+  egress policy.
+- **8:** the token in the config or a sidecar, with the sidecar recommended for production.
+- **9:** the host's existing confirmations, the protection flag on persistent guests, no backups by the plugin.
+- **10:** ssh-only attach with optional attach keys.
+- **11:** bundled like the other two plugins.
+- **12:** the container bootstrap through `env`, proven by a spike before any container code, with "VMs first" as
+  the fallback.
+
+Then implementation follows §11's pattern: one PR for `plugins/proxmox` with the fake API and the conformance
+suite, the template recipes in its README, `docs/deploy/plugins.md`, and a changelog fragment.
+
 ## 10. What the cluster would need (handoff to the orchestration workspace; nothing edited here)
 
 For the TEST instance (`services/base/loomux`), mirrored later for `loomux-prod` with its own namespace. The
@@ -1170,7 +1637,7 @@ recommended form is the **sidecar**: loomuxd's container never holds a Kubernete
 | **5. Docker plugin** (LOOM-180) | `plugins/docker` module: ssh dial-stdio and socket transports, objects, archive upload, host-key scan-and-pin; CI against the runner's docker | PR 1, 2, 3 |
 | **6. Web** (loomux/web) | Plugins page, the Machines page with its two Add flows, created-machine cards, warnings, attach commands, update badge | PR 1, 2 (fake plugin for dev) |
 | **7. Deploy** | Cluster changes landed by the orchestration workspace (sidecar, policy engine); TEST installs the plugin from the UI, creates its first machine, a dispatch round-trip; then the user decides about prod | PR 4, §10 |
-| later | `provision_target` routing action; per-workspace machines; a sandboxed runtime class; registry fetch at install; VM/VPS plugins (Proxmox, libvirt, a cloud provider) against the same protocol | use |
+| later | `provision_target` routing action; per-workspace machines; a sandboxed runtime class; registry fetch at install; VM/VPS plugins (Proxmox, designed in §9a; libvirt, a cloud provider) against the same protocol | use |
 
 PR 1 ships with no capability but `plugin.*` and changes nothing for a deployment that installs no plugin;
 PR 2 is where the target API additions land. Each plugin module has its own `go.mod` with a `replace` to the
@@ -1296,3 +1763,5 @@ target with one `/data` volume (7); a separate PSA-restricted namespace and bare
 dial-stdio (13); no sandbox runtime, no router-made machines (14, 15); cascading delete (16); no PVC backups
 (17); client-go in the plugin (18); plugin configuration in the database (19). Anything decided differently is
 changed here before PR 1 starts, and the change is sent back to the orchestration workspace as a handoff.
+
+The Proxmox VE plugin's questions are decided separately, in §9a.5 and §9a.8 (LOOM-329).
