@@ -41,6 +41,13 @@ machines agents run on over SSH. It's single-user: one password.
   `loomuxd` sends `Strict-Transport-Security` only then. It sets its own
   `Content-Security-Policy`, `X-Frame-Options` and related headers; the
   proxy shouldn't override them.
+- **An authenticating proxy with multi-factor login, or nowhere public.**
+  Loomux has no multi-factor authentication of its own: one password
+  protects everything, and a session token can act on every registered
+  target. Keep `loomuxd` off the internet — behind a VPN or tailnet at
+  most — and if it must be reachable from outside, put an authenticating
+  proxy with multi-factor login in front of it. The README's
+  [Security section](../../README.md#security) has the full model.
 - Optional: an [ntfy](https://ntfy.sh) server and topic for
   notifications; Prometheus for metrics.
 
