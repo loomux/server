@@ -37,29 +37,36 @@ func WithPersonaAgentCheck(check PersonaAgentCheck) Option {
 	return func(s *Server) { s.personaAgentCheck = check }
 }
 
-// checkDispatchPersona validates a dispatch's persona: its form, then
-// the allow-lists. It writes the 400 itself and reports whether the
-// caller should continue. No persona needs no check.
-func (s *Server) checkDispatchPersona(ctx context.Context, w http.ResponseWriter, persona string) bool {
+// personaRefusal is a dispatch's persona refused at submit, with the
+// text to answer with: a 400, or a 500 when the check itself failed.
+type personaRefusal struct {
+	checkFailed bool
+	msg         string
+}
+
+func (e *personaRefusal) Error() string { return e.msg }
+
+// admitDispatchPersona checks a new dispatch's persona against the
+// allow-lists (LOOM-350). It runs as dispatch.Request.Admit, after the
+// idempotency key is resolved: a retry of a request already accepted
+// gets its job back even if the allow-list has changed since. Its error
+// is a *personaRefusal. No persona needs no check; its form was checked
+// with the request.
+func (s *Server) admitDispatchPersona(persona string) func(context.Context) error {
 	if persona == "" {
-		return true
+		return nil
 	}
-	if err := registry.ValidatePersona(persona); err != nil {
-		writeError(w, http.StatusBadRequest, "persona "+err.Error())
-		return false
+	return func(ctx context.Context) error {
+		if s.personaCheck == nil {
+			return &personaRefusal{msg: "this server takes no persona"}
+		}
+		if err := s.personaCheck(ctx, persona); errors.Is(err, registry.ErrPersonaNotAllowed) {
+			return &personaRefusal{msg: strings.TrimPrefix(err.Error(), registry.ErrPersonaNotAllowed.Error()+": ")}
+		} else if err != nil {
+			return &personaRefusal{checkFailed: true, msg: "could not check persona"}
+		}
+		return nil
 	}
-	if s.personaCheck == nil {
-		writeError(w, http.StatusBadRequest, "this server takes no persona")
-		return false
-	}
-	if err := s.personaCheck(ctx, persona); errors.Is(err, registry.ErrPersonaNotAllowed) {
-		writeError(w, http.StatusBadRequest, strings.TrimPrefix(err.Error(), registry.ErrPersonaNotAllowed.Error()+": "))
-		return false
-	} else if err != nil {
-		writeError(w, http.StatusInternalServerError, "could not check persona")
-		return false
-	}
-	return true
 }
 
 // personasResponse is a target's allow-lists keyed by agent type; {} for

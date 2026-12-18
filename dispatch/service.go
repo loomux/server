@@ -50,6 +50,13 @@ type Request struct {
 	// (LOOM-350); empty for none. Validate checks its form only: whether a
 	// target allows it is checked by the caller and again at the launch.
 	Persona string
+	// Admit, if set, checks a new request just before it is stored, and
+	// its error is Submit's. It is not called for a repeat of an earlier
+	// request with the same IdempotencyKey, which returns the earlier job
+	// (or ErrKeyReused) whatever Admit would say now: what it checks (a
+	// persona's allow-list, LOOM-350) can change between the two. Not part
+	// of the request.
+	Admit func(context.Context) error
 	// IdempotencyKey, when set, makes a repeated Submit of the same
 	// request return the original dispatch instead of starting another.
 	IdempotencyKey string
@@ -279,6 +286,11 @@ func (s *Service) Submit(ctx context.Context, req Request) (*registry.Dispatch, 
 	if req.IdempotencyKey != "" {
 		if d, err := s.existing(ctx, req.IdempotencyKey, hash); d != nil || err != nil {
 			return d, err
+		}
+	}
+	if req.Admit != nil {
+		if err := req.Admit(ctx); err != nil {
+			return nil, err
 		}
 	}
 

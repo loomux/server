@@ -229,3 +229,40 @@ func TestAttachInfo_Persona(t *testing.T) {
 		}
 	}
 }
+
+// A retry with the same Idempotency-Key gets the job it already started,
+// and one with a different body the documented 422, even after the
+// persona has left every allow-list: the allow-list is checked only for
+// a request not seen before (review of #607).
+func TestDispatch_PersonaIdempotentAfterAllowListChange(t *testing.T) {
+	allowed := true
+	check := func(ctx context.Context, persona string) error {
+		if allowed {
+			return nil
+		}
+		return fmt.Errorf("%w: persona %q is not allowed on any target", registry.ErrPersonaNotAllowed, persona)
+	}
+	srv, _, _ := newTestServer(t, api.WithPersonaCheck(check))
+	token, _ := login(t, srv.URL, testPassword)
+	hdr := map[string]string{"Idempotency-Key": "persona-retry"}
+	body := map[string]string{"conversation_id": "c1", "message": "review it", "persona": "reviewer"}
+
+	r1, first := mustPostDispatch(t, srv.URL+"/api/v1/dispatch", token, body, hdr)
+	if r1.StatusCode != http.StatusAccepted {
+		t.Fatalf("first POST = %d", r1.StatusCode)
+	}
+	allowed = false
+	r2, again := mustPostDispatch(t, srv.URL+"/api/v1/dispatch", token, body, hdr)
+	if r2.StatusCode != http.StatusAccepted || again.DispatchID != first.DispatchID {
+		t.Errorf("retry = %d %+v, want 202 with the first dispatch %s", r2.StatusCode, again, first.DispatchID)
+	}
+	other := map[string]string{"conversation_id": "c1", "message": "review something else", "persona": "reviewer"}
+	if r3, _ := mustPostDispatch(t, srv.URL+"/api/v1/dispatch", token, other, hdr); r3.StatusCode != http.StatusUnprocessableEntity {
+		t.Errorf("another body, same key = %d, want 422", r3.StatusCode)
+	}
+	// A new request is still checked.
+	if r4, _ := mustPostDispatch(t, srv.URL+"/api/v1/dispatch", token,
+		map[string]string{"conversation_id": "c2", "message": "review it", "persona": "reviewer"}, nil); r4.StatusCode != http.StatusBadRequest {
+		t.Errorf("new request after the allow-list changed = %d, want 400", r4.StatusCode)
+	}
+}

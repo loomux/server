@@ -197,15 +197,13 @@ func (s *Server) handleDispatch(w http.ResponseWriter, r *http.Request) {
 		WorkspaceHint:  req.WorkspaceHint,
 		ConfirmationID: req.ConfirmationID,
 		Persona:        req.Persona,
+		Admit:          s.admitDispatchPersona(req.Persona),
 		IdempotencyKey: key,
 	}
 	// A conversation_id is a path segment everywhere else in the API, so
 	// it must be one that can be fetched back (LOOM-154).
 	if err := dreq.Validate(); err != nil {
 		writeError(w, http.StatusBadRequest, invalidRequestText(err))
-		return
-	}
-	if !s.checkDispatchPersona(r.Context(), w, req.Persona) {
 		return
 	}
 	if len(req.Message) > maxDispatchMessage {
@@ -217,7 +215,14 @@ func (s *Server) handleDispatch(w http.ResponseWriter, r *http.Request) {
 
 	d, err := s.dispatcher.Submit(r.Context(), dreq)
 	var busy *dispatch.BusyError
+	var refused *personaRefusal
 	switch {
+	case errors.As(err, &refused) && refused.checkFailed:
+		writeError(w, http.StatusInternalServerError, refused.msg)
+		return
+	case errors.As(err, &refused):
+		writeError(w, http.StatusBadRequest, refused.msg)
+		return
 	case errors.As(err, &busy):
 		writeJSON(w, http.StatusConflict, busyResponse{
 			errorResponse: errorResponse{Error: err.Error(), Code: codeConversationBusy},
