@@ -158,8 +158,13 @@ func TestDispatch_PersonaCheckedOnTheTarget(t *testing.T) {
 		if !containsString(exec.runOnceCommands, "( test -f personas/reviewer )") {
 			t.Errorf("RunOnce = %q, want the persona check", exec.runOnceCommands)
 		}
-		if cmd := onlySession(t, exec).command; !strings.Contains(cmd, `'--agent' 'reviewer'`) {
+		cmd := onlySession(t, exec).command
+		if !strings.Contains(cmd, `'--agent' 'reviewer'`) {
 			t.Errorf("command = %q, want the persona", cmd)
+		}
+		// Checked again in the pane, before the agent starts.
+		if g := strings.Index(cmd, "{ test -f personas/reviewer; } || {"); g < 0 || g > strings.Index(cmd, "'--agent'") {
+			t.Errorf("command = %q, want the persona guard before the agent", cmd)
 		}
 	})
 	t.Run("missing", func(t *testing.T) {
@@ -204,8 +209,13 @@ func TestDispatch_PersonaCheckedOnTheTarget(t *testing.T) {
 		if !strings.HasPrefix(check, "( "+load) || strings.Contains(check, "rm -f") || strings.Contains(check, "/srv/codex-home") {
 			t.Errorf("check = %q, want it to load the env file (by path, not value) and keep it", check)
 		}
-		if cmd := onlySession(t, exec).command; !strings.Contains(cmd, load) || !strings.Contains(cmd, "rm -f") {
+		cmd := onlySession(t, exec).command
+		if !strings.Contains(cmd, load) || !strings.Contains(cmd, "rm -f") {
 			t.Errorf("launch = %q, want it to source and remove the env file", cmd)
+		}
+		// The guard runs after the environment is sourced.
+		if strings.Index(cmd, "{ test -f personas/reviewer; }") < strings.Index(cmd, "rm -f") {
+			t.Errorf("launch = %q, want the guard after the env file is sourced", cmd)
 		}
 	})
 }

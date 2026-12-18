@@ -1658,12 +1658,17 @@ func (r *Router) launchAgent(ctx context.Context, workspaceID, conversationID, a
 	if err != nil {
 		return nil, false, err
 	}
+	var guard string
 	if persona != "" && entry.Persona.Check != nil {
 		// Checked in the environment the agent starts in: a credential
 		// can set CODEX_HOME (review of #607).
 		if err := r.checkPersonaDefined(ctx, workspaceID, target, agentType, persona, envFile.Load+entry.Persona.Check(persona)); err != nil {
 			return nil, false, err
 		}
+		// And again in the pane, just before the agent starts: the pane
+		// inherits the tmux server's environment, which a fresh shell
+		// doesn't see (review of #607, round 3).
+		guard = personaGuard(persona, entry.Persona.Check(persona))
 	}
 	pinned = append(personaArgs, pinned...)
 	r.trustWorkspace(ctx, target, ws, entry)
@@ -1674,7 +1679,7 @@ func (r *Router) launchAgent(ctx context.Context, workspaceID, conversationID, a
 	}
 	launch := withResolvedBinary(entry.launchCommand(ws.Path, prompt, target.PermissionMode, pinned), entry.Binary, resolvedPath)
 	task, err = r.orch.LaunchWithID(ctx, workspaceID, conversationID, registry.TaskKindAgent, agentType, taskID,
-		prefix+envPrefix+launch, orchestrator.WithAgentArgs(pin), orchestrator.WithPersona(persona))
+		prefix+guard+envPrefix+launch, orchestrator.WithAgentArgs(pin), orchestrator.WithPersona(persona))
 	if err != nil {
 		return nil, false, fmt.Errorf("router: dispatch: launch: %w", err)
 	}

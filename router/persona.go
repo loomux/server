@@ -116,6 +116,15 @@ func personaLaunchArgs(target *registry.Target, entry AgentType, agentType, pers
 // on the workspace's target before the launch: a persona the CLI would
 // start without, because it isn't defined there, fails the launch instead.
 // An error running the check fails it too: it is never skipped.
+// personaGuard is a launch-command prefix that runs check where the agent
+// is about to start, after its environment is sourced, and ends the pane
+// with status 1 if the persona isn't defined there: the launch fails
+// rather than start the agent on its defaults.
+func personaGuard(persona, check string) string {
+	msg := shellQuote(fmt.Sprintf("loomux: persona %q is not defined here; not starting the agent without it", persona))
+	return "{ " + check + "; } || { echo " + msg + " >&2; exit 1; }; "
+}
+
 func (r *Router) checkPersonaDefined(ctx context.Context, workspaceID string, target *registry.Target,
 	agentType, persona, check string) error {
 	exec, err := r.executorForWorkspace(ctx, workspaceID)
