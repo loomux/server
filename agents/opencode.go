@@ -25,9 +25,12 @@ const openCodeMinVersion = "2.5.1"
 var openCodePlugin string
 
 // openCodePluginDir is where, beside the task's marker, the launch setup
-// writes the plugin: in the marker directory, which is the target user's
-// own (0700, checked by completion.ResolveMarkerDir), so no other user
-// can put code there for opencode to load.
+// writes the plugin: in the marker directory. opencode runs the code it
+// loads from there, so the setup refuses to start it unless both
+// directories are the target user's own, not symlinks, and writable by
+// no one else. The default marker directory is (0700, checked by
+// completion.ResolveMarkerDir); a configured LOOMUX_MARKER_DIR is used
+// as it is, so it must be too.
 const openCodePluginDir = "opencode-plugin"
 
 // OpenCode is the "opencode" agent-type (LOOM-301): opencode's
@@ -104,6 +107,13 @@ func OpenCode() router.AgentType {
 			}
 			return "Up", "Down"
 		},
+		// opencode's options: "Allow once" / "Reject" on a permission,
+		// "Type your own answer" on a question.
+		PromptLabels: &router.PromptLabels{
+			Approve:  []string{"yes", "allow once"},
+			Deny:     []string{"no", "reject"},
+			OwnWords: []string{"type your own"},
+		},
 		VersionCheck: &router.VersionCheck{
 			Command:  "opencode --version",
 			Parse:    router.ExtractDottedVersion,
@@ -143,14 +153,25 @@ func openCodeLaunchSetup() string {
 		plugin += "\n"
 	}
 	return `[ -n "$LOOMUX_MARKER_PATH" ] || exec "$@"
-d=$(dirname "$LOOMUX_MARKER_PATH")/` + openCodePluginDir + `
+m=$(dirname "$LOOMUX_MARKER_PATH")
+d=$m/` + openCodePluginDir + `
 case $d in
 *'"'* | *'\'* | *[![:print:]]*)
 	echo "loomux: the marker directory's path can't be passed to opencode: $d" >&2
 	exit 1 ;;
 esac
 umask 077
-if ! { mkdir -p "$d" && cat > "$d/server.js.$$" &&
+mkdir -p "$m" "$d" 2>/dev/null
+# opencode runs what it loads from $d: only this user may write there,
+# or in the marker directory that holds it.
+for x in "$m" "$d"; do
+	if [ -L "$x" ] || [ ! -d "$x" ] || [ ! -O "$x" ] ||
+		[ -n "$(find "$x" -prune \( -perm -0020 -o -perm -0002 \) -print)" ]; then
+		echo "loomux: $x must be a directory of this user's that no one else can write; not starting opencode" >&2
+		exit 1
+	fi
+done
+if ! { cat > "$d/server.js.$$" &&
 	{ cmp -s "$d/server.js.$$" "$d/server.js" && rm -f "$d/server.js.$$" ||
 		mv -f "$d/server.js.$$" "$d/server.js"; }; }; then
 	echo "loomux: could not write opencode's completion plugin in $d" >&2

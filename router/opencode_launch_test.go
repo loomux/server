@@ -76,20 +76,18 @@ func TestDispatch_NoLaunchSetupNoWrapper(t *testing.T) {
 
 // LOOM-301: with StrictModes, a target whose permission mode the agent
 // type has no flags for doesn't launch it at all, rather than run it
-// with its looser default.
+// with its looser default; and it is refused before anything runs on the
+// target (here, the CLI probe).
 func TestDispatch_StrictModesRefuseAnUnlistedMode(t *testing.T) {
 	store, ws, exec, r := profileRouter(t, router.AgentType{
 		LaunchTemplate: "agent",
+		Binary:         "agent",
 		Profile: router.LaunchProfile{
 			PermissionModes: map[string][]string{registry.PermissionModeAuto: {}},
 			StrictModes:     true,
 		},
 	})
-	target, _ := store.GetTarget(context.Background(), ws.TargetID)
-	target.PermissionMode = registry.PermissionModeManual
-	if err := store.UpdateTarget(context.Background(), target); err != nil {
-		t.Fatalf("UpdateTarget: %v", err)
-	}
+	setPermissionMode(t, store, ws, registry.PermissionModeManual)
 	_, err := r.Dispatch(context.Background(), "conv-1", "do the work")
 	if !errors.Is(err, router.ErrPermissionModeUnsupported) {
 		t.Fatalf("Dispatch err = %v, want ErrPermissionModeUnsupported", err)
@@ -97,13 +95,41 @@ func TestDispatch_StrictModesRefuseAnUnlistedMode(t *testing.T) {
 	if len(exec.sessions) != 0 {
 		t.Errorf("sessions = %d, want no launch", len(exec.sessions))
 	}
+	exec.mu.Lock()
+	ran := append([]string(nil), exec.runOnceCommands...)
+	exec.mu.Unlock()
+	if len(ran) != 0 {
+		t.Errorf("ran on the target before the refusal: %q", ran)
+	}
+}
 
-	target.PermissionMode = registry.PermissionModeAuto
+// A mode the agent type lists launches as usual.
+func TestDispatch_StrictModesAllowAListedMode(t *testing.T) {
+	store, ws, exec, r := profileRouter(t, router.AgentType{
+		LaunchTemplate: "agent",
+		Profile: router.LaunchProfile{
+			PermissionModes: map[string][]string{registry.PermissionModeAuto: {"--mode", "auto"}},
+			StrictModes:     true,
+		},
+	})
+	setPermissionMode(t, store, ws, registry.PermissionModeAuto)
+	if _, err := r.Dispatch(context.Background(), "conv-1", "do the work"); err != nil {
+		t.Fatalf("Dispatch under auto: %v", err)
+	}
+	if cmd := onlySession(t, exec).command; !strings.Contains(cmd, `agent '--mode' 'auto'`) {
+		t.Errorf("command = %q", cmd)
+	}
+}
+
+func setPermissionMode(t *testing.T, store registry.Store, ws *registry.Workspace, mode string) {
+	t.Helper()
+	target, err := store.GetTarget(context.Background(), ws.TargetID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target.PermissionMode = mode
 	if err := store.UpdateTarget(context.Background(), target); err != nil {
 		t.Fatalf("UpdateTarget: %v", err)
-	}
-	if _, err := r.Dispatch(context.Background(), "conv-2", "do the work"); err != nil {
-		t.Fatalf("Dispatch under auto: %v", err)
 	}
 }
 

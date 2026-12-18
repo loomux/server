@@ -106,6 +106,18 @@ type AgentType struct {
 	// previous and next option, for prompt a (LOOM-301: opencode lays its
 	// permission choices out in a row). nil means Up and Down.
 	OptionKeys func(a *registry.Attention) (prev, next string)
+	// PromptLabels, if set, are how this agent's prompts name the options
+	// an answer picks (LOOM-301). nil means Claude Code's and Codex's:
+	// "Yes", "No", "Type something".
+	PromptLabels *PromptLabels
+}
+
+// PromptLabels are the option labels, as lower-cased prefixes, that an
+// answer to a prompt picks: Approve for "yes", Deny for "no", OwnWords
+// for the option that takes the user's own words. Each list is tried in
+// order: an option with the first prefix wins over one with the second.
+type PromptLabels struct {
+	Approve, Deny, OwnWords []string
 }
 
 // launchSetupName is $0 of a LaunchSetup script: what ps shows for the
@@ -121,14 +133,19 @@ func (at AgentType) withLaunchSetup(launch string) string {
 	return "sh -c " + shellQuote(at.LaunchSetup) + " " + launchSetupName + " " + launch
 }
 
-// optionKeys are the keys that move a's cursor back and forward.
-func (at AgentType) optionKeys(a *registry.Attention) (prev, next string) {
+// answerStyle is how this agent's prompt a is answered: the keys that
+// move its cursor and the labels an answer picks.
+func (at AgentType) answerStyle(a *registry.Attention) answerStyle {
+	style := defaultAnswerStyle
 	if at.OptionKeys != nil {
-		if prev, next = at.OptionKeys(a); prev != "" && next != "" {
-			return prev, next
+		if prev, next := at.OptionKeys(a); prev != "" && next != "" {
+			style.prev, style.next = prev, next
 		}
 	}
-	return "Up", "Down"
+	if at.PromptLabels != nil {
+		style.labels = *at.PromptLabels
+	}
+	return style
 }
 
 // ErrPermissionModeUnsupported: the target's permission mode is one the

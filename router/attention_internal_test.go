@@ -50,6 +50,10 @@ func TestPlanAnswer_TrustAndCursor(t *testing.T) {
 // Left and Right; "Allow once" approves and "Reject" denies. Its question
 // takes the user's own words in "Type your own answer".
 func TestPlanAnswer_OpenCode(t *testing.T) {
+	openCode := func(prev, next string) answerStyle {
+		return answerStyle{prev: prev, next: next, labels: PromptLabels{
+			Approve: []string{"yes", "allow once"}, Deny: []string{"no", "reject"}, OwnWords: []string{"type your own"}}}
+	}
 	perm := &registry.Attention{Kind: registry.AttentionPermission,
 		Options: []registry.AttentionOption{{Label: "Allow once"}, {Label: "Always allow"}, {Label: "Reject"}}}
 	cases := []struct {
@@ -65,7 +69,7 @@ func TestPlanAnswer_OpenCode(t *testing.T) {
 		{"use printf instead", []keyStep{{key: "Right"}, {key: "Right"}, {key: "Enter"}}, true, "use printf instead"},
 	}
 	for _, tc := range cases {
-		plan, problem := planAnswerKeys(perm, parseAnswer(tc.message), "Left", "Right")
+		plan, problem := planAnswerWith(perm, parseAnswer(tc.message), openCode("Left", "Right"))
 		if problem != "" || !slices.Equal(plan.steps, tc.want) || plan.settle != tc.settle || plan.followUp != tc.follow {
 			t.Errorf("%q: steps %v settle %v follow %q problem %q; want %v settle %v follow %q",
 				tc.message, plan.steps, plan.settle, plan.followUp, problem, tc.want, tc.settle, tc.follow)
@@ -74,24 +78,31 @@ func TestPlanAnswer_OpenCode(t *testing.T) {
 
 	q := &registry.Attention{Kind: registry.AttentionQuestion,
 		Options: []registry.AttentionOption{{Label: "Red"}, {Label: "Blue"}, {Label: "Type your own answer"}}}
-	plan, problem := planAnswerKeys(q, parseAnswer("green please"), "Up", "Down")
+	plan, problem := planAnswerWith(q, parseAnswer("green please"), openCode("Up", "Down"))
 	if want := []keyStep{{key: "Down"}, {key: "Down"}, {text: "green please"}, {key: "Enter"}}; problem != "" || !slices.Equal(plan.steps, want) {
 		t.Errorf("own words: steps %v problem %q, want %v", plan.steps, problem, want)
 	}
-	if _, problem := planAnswerKeys(q, parseAnswer("3"), "Up", "Down"); problem == "" {
+	if _, problem := planAnswerWith(q, parseAnswer("3"), openCode("Up", "Down")); problem == "" {
 		t.Error(`picking "Type your own answer" by number: want a problem`)
 	}
 }
 
-// The labels opencode added don't change Claude Code's or Codex's
-// answers: "yes"/"no" options are still found first.
-func TestPlanAnswer_YesNoBeforeAllowReject(t *testing.T) {
-	a := &registry.Attention{Kind: registry.AttentionPermission,
-		Options: []registry.AttentionOption{{Label: "Allow once, oddly"}, {Label: "Yes"}, {Label: "Reject all"}, {Label: "No"}}}
-	if plan, _ := planAnswer(a, parseAnswer("yes")); !slices.Equal(plan.steps, []keyStep{{key: "Down"}, {key: "Enter"}}) {
-		t.Errorf("approve steps = %v, want the Yes option", plan.steps)
+// opencode's labels are opencode's alone (review of #606): for Claude
+// Code and Codex a "Reject …" or "Type your own …" option is an ordinary
+// option, as before, and "deny" with no "No" option is Escape.
+func TestPlanAnswer_DefaultLabelsUnchanged(t *testing.T) {
+	q := &registry.Attention{Kind: registry.AttentionQuestion,
+		Options: []registry.AttentionOption{{Label: "Allow once"}, {Label: "Reject the proposal"}, {Label: "Type your own idea"}}}
+	if _, problem := planAnswer(q, parseAnswer("yes")); problem == "" {
+		t.Error(`"yes" picked "Allow once" for a Claude Code question`)
 	}
-	if plan, _ := planAnswer(a, parseAnswer("no")); !slices.Equal(plan.steps, []keyStep{{key: "Down"}, {key: "Down"}, {key: "Down"}, {key: "Enter"}}) {
-		t.Errorf("deny steps = %v, want the No option", plan.steps)
+	if plan, _ := planAnswer(q, parseAnswer("deny")); !slices.Equal(plan.steps, []keyStep{{key: "Escape"}}) {
+		t.Errorf("deny steps = %v, want Escape", plan.steps)
+	}
+	if plan, problem := planAnswer(q, parseAnswer("2")); problem != "" || plan.settle {
+		t.Errorf(`option 2 ("Reject the proposal"): settle %v problem %q, want an ordinary pick`, plan.settle, problem)
+	}
+	if plan, problem := planAnswer(q, parseAnswer("3")); problem != "" || !slices.Equal(plan.steps, []keyStep{{key: "Down"}, {key: "Down"}, {key: "Enter"}}) {
+		t.Errorf(`option 3 ("Type your own idea"): steps %v problem %q, want an ordinary pick`, plan.steps, problem)
 	}
 }

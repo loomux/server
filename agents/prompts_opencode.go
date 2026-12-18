@@ -53,30 +53,49 @@ const openCodeFooterLines = 3
 // so it has its own reader.
 func DetectOpenCodePrompt(screen string) *registry.Attention {
 	lines := bottomLines(screen, promptRegionLines)
-	body := make([]string, len(lines))
-	for i, l := range lines {
-		body[i] = openCodeBody(l)
-	}
-	for i := len(body) - 1; i >= 0 && i >= len(body)-openCodeFooterLines; i-- {
-		lower := strings.ToLower(body[i])
+	for i := len(lines) - 1; i >= 0 && i >= len(lines)-openCodeFooterLines; i-- {
+		footer, ok := openCodeBody(lines[i])
+		if !ok {
+			continue
+		}
+		lower := strings.ToLower(footer)
+		var read func([]string, int) *registry.Attention
 		switch {
 		case strings.Contains(lower, "enter confirm"):
-			return openCodePermission(body, i)
+			read = openCodePermission
 		case strings.Contains(lower, "enter submit"):
-			return openCodeQuestion(body, i)
+			read = openCodeQuestion
+		default:
+			continue
 		}
+		// The prompt is the box the key line ends: the unbroken run of
+		// gutter lines above it. Text outside it (an agent's reply
+		// quoting a prompt's words) is never read as one.
+		start := i
+		for start > 0 {
+			if _, ok := openCodeBody(lines[start-1]); !ok {
+				break
+			}
+			start--
+		}
+		box := make([]string, 0, i-start+1)
+		for _, l := range lines[start : i+1] {
+			b, _ := openCodeBody(l)
+			box = append(box, b)
+		}
+		return read(box, len(box)-1)
 	}
 	return nil
 }
 
-// openCodeBody is a line's text behind opencode's "┃" gutter, or the
-// line itself if it has none.
-func openCodeBody(line string) string {
+// openCodeBody is a line's text behind opencode's "┃" gutter, and
+// whether it has one.
+func openCodeBody(line string) (string, bool) {
 	t := strings.TrimLeft(line, " ")
 	if r, size := utf8.DecodeRuneInString(t); r == '┃' {
-		return t[size:]
+		return t[size:], true
 	}
-	return line
+	return line, false
 }
 
 // openCodeText is a body line's own text: trimmed, without the sidebar.

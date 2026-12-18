@@ -18,7 +18,8 @@ import (
 // TestOpenCode_LiveTUI drives a real, signed-in opencode TUI in a private
 // tmux server through the adapter's own launch setup (LOOM-301): the
 // first turn from --prompt, a second turn typed into the pane, a
-// permission prompt read off the pane and rejected. Each turn's end must
+// permission prompt read off the pane and rejected, a turn interrupted,
+// and one that runs a subagent. Each turn's end must
 // come from the plugin's marker. It spends a few cheap model calls, so
 // it runs only with LOOMUX_TEST_OPENCODE=1; LOOMUX_TEST_OPENCODE_MODEL
 // (provider/model) picks the model, else opencode's own default.
@@ -170,6 +171,20 @@ func TestOpenCode_LiveTUI(t *testing.T) {
 	}
 	if r := waitTurn("turn 4 interrupted"); r["outcome"] != "interrupted" {
 		t.Errorf("turn 4 payload = %+v, want interrupted", r)
+	}
+
+	// Turn 5: a subagent. Its own end must not end the turn: the marker
+	// comes once, after the parent's final reply.
+	tmux("send-keys", "-t", "oc", "-l", "Use the task tool to launch a general subagent that replies with the word CHILD. "+
+		"When it has replied, answer with exactly: DONE")
+	time.Sleep(300 * time.Millisecond)
+	tmux("send-keys", "-t", "oc", "Enter")
+	if r := waitTurn("turn 5 subagent"); r["outcome"] != "succeeded" || !strings.Contains(r["last_assistant_message"], "DONE") {
+		t.Errorf("turn 5 payload = %+v, want the parent's DONE after the subagent", r)
+	}
+	time.Sleep(3 * time.Second)
+	if fileExists(marker) {
+		t.Errorf("a second marker after turn 5; pane:\n%s", pane())
 	}
 
 	// The plugin went beside the marker, nowhere in the workspace.

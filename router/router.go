@@ -1524,6 +1524,17 @@ func (r *Router) launchAgent(ctx context.Context, workspaceID, conversationID, a
 	if err != nil {
 		return nil, false, fmt.Errorf("router: dispatch: %w", err)
 	}
+	// A target whose permission mode the agent type can't honour is
+	// refused before anything touches it (LOOM-301).
+	if entry.Profile.StrictModes {
+		target, err := r.store.GetTarget(ctx, ws.TargetID)
+		if err != nil {
+			return nil, false, fmt.Errorf("router: dispatch: %w", err)
+		}
+		if err := entry.checkPermissionMode(target.PermissionMode); err != nil {
+			return nil, false, fmt.Errorf("router: dispatch: target %q: %s: %w", target.Name, agentType, err)
+		}
+	}
 
 	// Probe before anything else touches the target for this agent
 	// (LOOM-71): an absent CLI becomes an install offer, not a session
@@ -1628,9 +1639,6 @@ func (r *Router) launchAgent(ctx context.Context, workspaceID, conversationID, a
 	pinned, err := entry.pinnedArgs(agentType, pin)
 	if err != nil {
 		return nil, false, fmt.Errorf("router: dispatch: target %q pins agent_args[%q]: %w", target.Name, agentType, err)
-	}
-	if err := entry.checkPermissionMode(target.PermissionMode); err != nil {
-		return nil, false, fmt.Errorf("router: dispatch: target %q: %s: %w", target.Name, agentType, err)
 	}
 	r.trustWorkspace(ctx, target, ws, entry)
 

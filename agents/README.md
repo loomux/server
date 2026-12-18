@@ -166,11 +166,15 @@ sh -c '<launch setup>' loomux-launch /abs/opencode --standalone --prompt='<first
   takes no hook on its command line; its 2.x server loads plugins from
   directories its config names. So the launch runs a small setup script
   (`router.AgentType.LaunchSetup`) in the pane first. It writes
-  `opencode_plugin.js` to `<marker dir>/opencode-plugin/server.js` (the
-  marker directory is the target user's own, 0700; the file is written to
-  a temp name and renamed, and left alone when unchanged, because opencode
-  watches its plugin files and would reload it in every running
-  opencode), then exports
+  `opencode_plugin.js` to `<marker dir>/opencode-plugin/server.js` (via
+  a temp name and a rename, and left alone when unchanged, because
+  opencode watches its plugin files and would reload it in every running
+  opencode). opencode runs the code it loads from there, so the setup
+  first checks that the marker directory and the plugin directory are
+  both the target user's own, not symlinks, and writable by no one else,
+  and refuses to start opencode otherwise. The default marker directory
+  is (0700); a configured `LOOMUX_MARKER_DIR` is used as it is, so it
+  must be too. It then exports
   `OPENCODE_CONFIG_CONTENT={"plugin":["<that dir>"]}` and
   `OPENCODE_DISABLE_AUTOUPDATE=1` and execs opencode. opencode merges that
   config over the user's own, so their own plugins and providers still
@@ -182,10 +186,17 @@ sh -c '<launch setup>' loomux-launch /abs/opencode --standalone --prompt='<first
   `.interrupted`), it saves `{"last_assistant_message": …, "outcome": …}`
   beside the marker (`LastMessageKey` is `last_assistant_message`) and
   then creates the marker, the same contract as the other hooks. A
-  subagent session's own end never counts. A top-level session ending
-  while a subagent still runs isn't the end either: the subagent's result
-  wakes the session again, and its next end is. An interrupt (a rejected
-  permission, Escape) always ends the turn.
+  subagent session's own end never counts: a session is a subagent if
+  its `session.created` event names a parent, or, for one first seen
+  without that event, if opencode's `session.get` does. A top-level
+  session ending while a subagent still runs isn't the end either: the
+  subagent's result wakes the session again, and its next end is; if it
+  isn't woken within 10 s of its last subagent finishing, the end it was
+  held at counts. An interrupt (a rejected permission, Escape) always
+  ends the turn. Every top-level session counts, not only the first: a
+  person attached to the pane may open another, and Loomux's next
+  message goes to whichever one the TUI shows, as with the other agents,
+  whose hooks fire for every turn in the pane.
 - **`--standalone`** runs opencode's server inside the launched process.
   Without it the TUI attaches to the user's shared background service,
   which neither loads this launch's plugin nor sees `LOOMUX_MARKER_PATH`.
@@ -198,9 +209,13 @@ sh -c '<launch setup>' loomux-launch /abs/opencode --standalone --prompt='<first
   `Allow once  Always allow  Reject`, keys `⇆ select  enter confirm`) and
   its question tool (`Questions`, numbered options, the last
   `Type your own answer`, keys `↑↓ select  enter submit`). Both become
-  needs-attention. `OptionKeys` moves the permission row with Left/Right;
-  "approve" picks `Allow once`, "deny" picks `Reject` (which interrupts
-  opencode's turn, so the plugin ends it). The screens it is tested
+  needs-attention. Only the box the key line ends counts (the unbroken
+  run of `┃` lines above it), so a reply quoting a prompt's words isn't
+  one. `OptionKeys` moves the permission row with Left/Right;
+  `PromptLabels` (opencode's own: Claude Code's and Codex's answers are
+  unchanged) make "approve" pick `Allow once`, "deny" pick `Reject` (which
+  interrupts opencode's turn, so the plugin ends it), and words go into
+  `Type your own answer`. The screens it is tested
   against, `testdata/opencode-*.txt`, were captured from opencode 2.5.1.
   A plain capture keeps no colour, so the selected option is taken to be
   the first, as on a fresh prompt.
@@ -219,7 +234,8 @@ sh -c '<launch setup>' loomux-launch /abs/opencode --standalone --prompt='<first
   with `LOOMUX_AGENT_PROFILES={"opencode":{"permission_args":["--auto"]}}`.
   opencode has no flag for a stricter posture, so on a target whose
   `permission_mode` is `accept-edits` or `manual` it doesn't launch
-  (`LaunchProfile.StrictModes`, error `permission mode not supported`).
+  (`LaunchProfile.StrictModes`, error `permission mode not supported`),
+  refused before anything runs on the target.
 - **No model pin:** the TUI has no `--model` or effort flag (only
   `opencode run -m` does), so a target's `agent_args` pin for opencode
   fails the launch rather than run unpinned. The model is whatever the
@@ -233,8 +249,9 @@ sh -c '<launch setup>' loomux-launch /abs/opencode --standalone --prompt='<first
 
 `TestOpenCode_LiveTUI` drives a real opencode in tmux through the real
 launch setup: a first turn from `--prompt`, a typed second turn, a
-permission prompt read off the pane and rejected, and a long turn
-interrupted with `InterruptKeys`, each ended by the plugin's marker. It
+permission prompt read off the pane and rejected, a long turn
+interrupted with `InterruptKeys`, and a turn that runs a subagent (one
+marker, after the parent's reply), each ended by the plugin's marker. It
 spends a few model calls, so it runs only with `LOOMUX_TEST_OPENCODE=1`
 (`LOOMUX_TEST_OPENCODE_MODEL=provider/model` picks the model). The plugin's
 own logic is tested under Node (`TestOpenCode_PluginSignalsTurnEnds`,

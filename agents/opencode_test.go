@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -161,6 +162,23 @@ func TestDetectOpenCodePrompt(t *testing.T) {
 	if a := agents.DetectOpenCodePrompt(quoted); a != nil {
 		t.Errorf("quoted keys: prompt %+v, want none", a)
 	}
+	// Nor is one at the very bottom of the pane (no input box below it,
+	// as while the TUI redraws) that isn't in opencode's prompt box: a
+	// reply's lines have no "┃" gutter.
+	for name, reply := range map[string]string{
+		"question": "     Here is how it looks:\n     Questions\n     1. Red\n     2. Blue\n     ↑↓ select  enter submit  esc dismiss\n",
+		"permission": "     Here is how it looks:\n     △ Permission required\n     $ ls\n" +
+			"      Allow once   Always allow   Reject     ⇆ select  enter confirm\n",
+	} {
+		if a := agents.DetectOpenCodePrompt(reply); a != nil {
+			t.Errorf("%s quoted in a reply: prompt %+v, want none", name, a)
+		}
+		// The same lines inside the box are a prompt.
+		boxed := regexp.MustCompile(`(?m)^     `).ReplaceAllString(reply, "  ┃  ")
+		if a := agents.DetectOpenCodePrompt(boxed); a == nil {
+			t.Errorf("%s in the prompt box: no prompt found", name)
+		}
+	}
 }
 
 func labels(a *registry.Attention) []string {
@@ -302,6 +320,67 @@ func TestOpenCode_LaunchSetupFailsClosed(t *testing.T) {
 	}
 }
 
+// review of #606: opencode runs what it loads from the plugin
+// directory, so the setup refuses to start it when another user could
+// write there or to the marker directory: a configured
+// LOOMUX_MARKER_DIR is used as it is.
+func TestOpenCode_LaunchSetupRefusesSharedDirectories(t *testing.T) {
+	cases := map[string]func(t *testing.T, base string) string{
+		"world-writable marker dir": func(t *testing.T, base string) string {
+			m := filepath.Join(base, "shared")
+			mustMkdir(t, m, 0o777)
+			return m
+		},
+		"group-writable plugin dir": func(t *testing.T, base string) string {
+			m := filepath.Join(base, "m")
+			mustMkdir(t, m, 0o700)
+			mustMkdir(t, filepath.Join(m, "opencode-plugin"), 0o770)
+			return m
+		},
+		"symlinked plugin dir": func(t *testing.T, base string) string {
+			m := filepath.Join(base, "m")
+			mustMkdir(t, m, 0o700)
+			other := filepath.Join(base, "elsewhere")
+			mustMkdir(t, other, 0o700)
+			if err := os.Symlink(other, filepath.Join(m, "opencode-plugin")); err != nil {
+				t.Fatal(err)
+			}
+			return m
+		},
+		"symlinked marker dir": func(t *testing.T, base string) string {
+			real := filepath.Join(base, "real")
+			mustMkdir(t, real, 0o700)
+			m := filepath.Join(base, "link")
+			if err := os.Symlink(real, m); err != nil {
+				t.Fatal(err)
+			}
+			return m
+		},
+	}
+	for name, setup := range cases {
+		t.Run(name, func(t *testing.T) {
+			m := setup(t, t.TempDir())
+			out, err := runOpenCodeSetup(t, []string{"LOOMUX_MARKER_PATH=" + filepath.Join(m, "t.done")}, "x")
+			if err == nil || strings.Contains(out, "args:") {
+				t.Fatalf("setup started opencode (err %v):\n%s", err, out)
+			}
+			if !strings.Contains(out, "no one else can write") {
+				t.Errorf("reason = %q", out)
+			}
+		})
+	}
+}
+
+func mustMkdir(t *testing.T, dir string, mode os.FileMode) {
+	t.Helper()
+	if err := os.Mkdir(dir, mode); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, mode); err != nil { // past the umask
+		t.Fatal(err)
+	}
+}
+
 // The plugin's own logic, run under Node with opencode's event shapes
 // (recorded from opencode 2.5.1). Skipped where there is no node.
 func TestOpenCode_PluginSignalsTurnEnds(t *testing.T) {
@@ -333,15 +412,15 @@ import { join } from "node:path";
 const plugin = await import(join(process.env.DRIVER_DIR, "plugin.mjs"));
 
 const ev = (type, data) => ({ type, data });
-function run(events) {
+async function run(events, opts) {
   const got = [];
-  const handle = plugin.createTracker((id, outcome, text) => got.push({ id, outcome, text }));
-  for (const e of events) handle(e);
+  const handle = plugin.createTracker((id, outcome, text) => got.push({ id, outcome, text }), opts);
+  for (const e of events) await handle(e);
   return got;
 }
 
 // A plain turn: its last text is the reply.
-assert.deepEqual(run([
+assert.deepEqual(await run([
   ev("session.execution.started", { sessionID: "root" }),
   ev("session.text.ended", { sessionID: "root", text: "first" }),
   ev("session.text.ended", { sessionID: "root", text: "PONG" }),
@@ -349,11 +428,11 @@ assert.deepEqual(run([
 ]), [{ id: "root", outcome: "succeeded", text: "PONG" }], "plain turn");
 
 // Failed and interrupted turns end too.
-assert.deepEqual(run([ev("session.execution.failed", { sessionID: "root" })]),
+assert.deepEqual(await run([ev("session.execution.failed", { sessionID: "root" })]),
   [{ id: "root", outcome: "failed", text: "" }], "failed turn");
 
 // A subagent's own end never counts; the parent's does.
-assert.deepEqual(run([
+assert.deepEqual(await run([
   ev("session.execution.started", { sessionID: "root" }),
   ev("session.created", { sessionID: "kid", parentID: "root" }),
   ev("session.execution.started", { sessionID: "kid" }),
@@ -363,29 +442,95 @@ assert.deepEqual(run([
   ev("session.execution.succeeded", { sessionID: "root" }),
 ]), [{ id: "root", outcome: "succeeded", text: "DONE" }], "subagent turn");
 
+// Timers the test fires by hand.
+function fakeTimers() {
+  const pending = new Map();
+  let n = 0;
+  return {
+    setTimer: (fn, ms) => { pending.set(++n, { fn, ms }); return n; },
+    clearTimer: (id) => pending.delete(id),
+    fire() { for (const [id, t] of [...pending]) { pending.delete(id); t.fn(); } },
+    pending,
+  };
+}
+
 // The parent ending while a subagent still runs isn't the end: the
-// subagent's result wakes it, and its next end is.
-assert.deepEqual(run([
-  ev("session.execution.started", { sessionID: "root" }),
-  ev("session.created", { sessionID: "kid", parentID: "root" }),
-  ev("session.execution.started", { sessionID: "kid" }),
-  ev("session.text.ended", { sessionID: "root", text: "waiting for it" }),
-  ev("session.execution.succeeded", { sessionID: "root" }),
-  ev("session.execution.succeeded", { sessionID: "kid" }),
-  ev("session.execution.started", { sessionID: "root" }),
-  ev("session.text.ended", { sessionID: "root", text: "all done" }),
-  ev("session.execution.succeeded", { sessionID: "root" }),
-]), [{ id: "root", outcome: "succeeded", text: "all done" }], "background subagent");
+// subagent's result wakes it, and its next end is. The grace timer set
+// when the subagent finished is cancelled by the wake.
+{
+  const timers = fakeTimers();
+  const got = [];
+  const handle = plugin.createTracker((id, outcome, text) => got.push({ id, outcome, text }), { ...timers, graceMs: 10000 });
+  for (const e of [
+    ev("session.execution.started", { sessionID: "root" }),
+    ev("session.created", { sessionID: "kid", parentID: "root" }),
+    ev("session.execution.started", { sessionID: "kid" }),
+    ev("session.text.ended", { sessionID: "root", text: "waiting for it" }),
+    ev("session.execution.succeeded", { sessionID: "root" }),
+    ev("session.execution.succeeded", { sessionID: "kid" }),
+  ]) await handle(e);
+  assert.deepEqual(got, [], "ended while its subagent ran");
+  assert.equal(timers.pending.size, 1, "a grace timer once the subagent finished");
+  assert.equal([...timers.pending.values()][0].ms, 10000);
+  for (const e of [
+    ev("session.execution.started", { sessionID: "root" }),
+    ev("session.text.ended", { sessionID: "root", text: "all done" }),
+    ev("session.execution.succeeded", { sessionID: "root" }),
+  ]) await handle(e);
+  assert.equal(timers.pending.size, 0, "the wake cancels the grace timer");
+  assert.deepEqual(got, [{ id: "root", outcome: "succeeded", text: "all done" }], "background subagent");
+}
+
+// A parent that isn't woken after its subagent finishes still ends,
+// once the grace period is over, with the end it was held at.
+{
+  const timers = fakeTimers();
+  const got = [];
+  const handle = plugin.createTracker((id, outcome, text) => got.push({ id, outcome, text }), timers);
+  for (const e of [
+    ev("session.execution.started", { sessionID: "root" }),
+    ev("session.created", { sessionID: "kid", parentID: "root" }),
+    ev("session.execution.started", { sessionID: "kid" }),
+    ev("session.text.ended", { sessionID: "root", text: "started it" }),
+    ev("session.execution.succeeded", { sessionID: "root" }),
+    ev("session.execution.failed", { sessionID: "kid" }),
+  ]) await handle(e);
+  assert.deepEqual(got, []);
+  timers.fire();
+  assert.deepEqual(got, [{ id: "root", outcome: "succeeded", text: "started it" }], "held end released");
+  timers.fire();
+  assert.equal(got.length, 1, "released once");
+}
 
 // An interrupt hands control back at once, subagent or not.
-assert.deepEqual(run([
+assert.deepEqual(await run([
   ev("session.created", { sessionID: "kid", parentID: "root" }),
   ev("session.execution.started", { sessionID: "kid" }),
   ev("session.execution.interrupted", { sessionID: "root", reason: "user" }),
 ]), [{ id: "root", outcome: "interrupted", text: "" }], "interrupt");
 
+// A session first seen without its session.created event is placed by
+// asking opencode: a subagent's end then doesn't count. One it can't
+// place is taken to be top-level.
+const asked = [];
+assert.deepEqual(await run([
+  ev("session.execution.started", { sessionID: "early-kid" }),
+  ev("session.execution.succeeded", { sessionID: "early-kid" }),
+  ev("session.execution.succeeded", { sessionID: "root" }),
+  ev("session.execution.succeeded", { sessionID: "unknown" }),
+], { lookupParent: async (id) => {
+  asked.push(id);
+  if (id === "early-kid") return "root";
+  if (id === "unknown") throw new Error("no such session");
+  return undefined;
+} }), [
+  { id: "root", outcome: "succeeded", text: "" },
+  { id: "unknown", outcome: "succeeded", text: "" },
+], "ancestry from opencode");
+assert.deepEqual(asked, ["early-kid", "root", "unknown"], "each session asked about once");
+
 // Other events and malformed ones are ignored.
-assert.deepEqual(run([
+assert.deepEqual(await run([
   ev("permission.asked", { sessionID: "root" }), ev("session.step.ended", { sessionID: "root" }),
   { type: "session.execution.succeeded" }, null, {},
 ]), [], "noise");
@@ -407,7 +552,7 @@ await plugin.default.setup({ event: { subscribe() { subscribed = true; return (a
 assert.ok(!subscribed, "subscribed without a marker path");
 const live = join(process.env.DRIVER_DIR, "live", "task.done");
 process.env.LOOMUX_MARKER_PATH = live;
-await plugin.default.setup({ event: { subscribe() { return (async function* () {
+await plugin.default.setup({ session: { get: async () => ({ id: "s" }) }, event: { subscribe() { return (async function* () {
   yield ev("session.execution.started", { sessionID: "s" });
   yield ev("session.text.ended", { sessionID: "s", text: "ok" });
   yield ev("session.execution.succeeded", { sessionID: "s" });

@@ -192,11 +192,11 @@ func (r *Router) answerAttention(ctx context.Context, log *slog.Logger, task *re
 		return "", false, nil
 	}
 
-	prev, next := "Up", "Down"
+	style := defaultAnswerStyle
 	if entry, err := r.agentTypes.Get(task.AgentType); err == nil {
-		prev, next = entry.optionKeys(task.Attention)
+		style = entry.answerStyle(task.Attention)
 	}
-	plan, problem := planAnswerKeys(task.Attention, parseAnswer(message), prev, next)
+	plan, problem := planAnswerWith(task.Attention, parseAnswer(message), style)
 	if problem != "" {
 		// Not an answer this prompt takes: say so, and keep waiting.
 		if err := r.logTurn(ctx, task.ConversationID, task.ID, message, problem); err != nil {
@@ -365,22 +365,24 @@ type answerPlan struct {
 	followUp string
 }
 
-// planAnswer is planAnswerKeys with the cursor moved by Up and Down.
+// planAnswer is planAnswerWith Claude Code's and Codex's answer style.
 func planAnswer(a *registry.Attention, ans attentionAnswer) (plan answerPlan, problem string) {
-	return planAnswerKeys(a, ans, "Up", "Down")
+	return planAnswerWith(a, ans, defaultAnswerStyle)
 }
 
-// Option labels, lower-cased prefixes: what approves, what denies, and
-// the option that takes the user's own words. Claude Code and Codex say
-// "Yes"/"No" and "Type something"; opencode (LOOM-301) "Allow once" and
-// "Reject" on a permission, "Type your own answer" on a question. Each
-// list is tried in order: an option with the first prefix wins over one
-// with the second.
-var (
-	approveLabels  = []string{"yes", "allow once"}
-	denyLabels     = []string{"no", "reject"}
-	ownWordsLabels = []string{"type something", "type your own"}
-)
+// answerStyle is how an agent's prompts are answered: the keys that move
+// the cursor, and the option labels (lower-cased prefixes, each list
+// tried in order) that approve, deny, and take the user's own words.
+type answerStyle struct {
+	prev, next string
+	labels     PromptLabels
+}
+
+// defaultAnswerStyle is Claude Code's and Codex's: a list moved with Up
+// and Down, "Yes", "No" and "Type something".
+var defaultAnswerStyle = answerStyle{prev: "Up", next: "Down", labels: defaultPromptLabels}
+
+var defaultPromptLabels = PromptLabels{Approve: []string{"yes"}, Deny: []string{"no"}, OwnWords: []string{"type something"}}
 
 // hasLabelPrefix reports whether label (lower-cased) starts with one of
 // prefixes.
@@ -393,12 +395,14 @@ func hasLabelPrefix(label string, prefixes []string) bool {
 	return false
 }
 
-// planAnswerKeys works out the keys that answer a with ans. Prompts are
+// planAnswerWith works out the keys that answer a with ans. Prompts are
 // option lists with a cursor, in Claude Code, Codex and opencode, so an
-// option is chosen by moving the cursor to it with prev/next and
+// option is chosen by moving the cursor to it with style's keys and
 // pressing Enter. A non-empty problem is the reply when ans isn't an
 // answer a takes.
-func planAnswerKeys(a *registry.Attention, ans attentionAnswer, prev, next string) (plan answerPlan, problem string) {
+func planAnswerWith(a *registry.Attention, ans attentionAnswer, style answerStyle) (plan answerPlan, problem string) {
+	prev, next := style.prev, style.next
+	approveLabels, denyLabels, ownWordsLabels := style.labels.Approve, style.labels.Deny, style.labels.OwnWords
 	find := func(prefixes []string) int {
 		for _, p := range prefixes {
 			for i, o := range a.Options {
