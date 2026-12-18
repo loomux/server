@@ -16,8 +16,21 @@ request, until the next milestone folds it in here.
 ## [0.5.0] - 2026-12-18
 
 Everything merged since 0.4.0, with web client 0.3.51 (`web-3327c85`).
-Loomux remains pre-alpha and single-user. The date and scope of this draft
-must be updated before the milestone is merged and tagged.
+Loomux remains pre-alpha and single-user. No database migrations since
+0.4.0.
+
+### Before you upgrade
+
+- `loomuxd agents sign-in` now waits up to 3 minutes after opening the
+  sign-in and reports the result, so a script that calls it waits where
+  it didn't before; pass `-wait 0` to return at once (LOOM-317).
+- API clients: a dispatch that fails in routing now fails with
+  `routing_failed` instead of `internal` or `wait_failed`, and its body
+  carries `agent_turn_started: false`. A client that matches on those
+  error classes needs the new one (LOOM-319).
+- Archiving an `active` workspace now asks its target whether any of its
+  tasks' sessions still runs, and answers 409 while one does or while the
+  target can't be reached to check (LOOM-318).
 
 ### Changed
 
@@ -30,9 +43,9 @@ must be updated before the milestone is merged and tagged.
   capture command, so the URL is available when attaching on a narrow
   terminal. The CLI waits for and reports sign-in state (LOOM-317).
 - The install guide calls for a VPN or an authenticating proxy with MFA
-  before exposing the server. The quickstart guards against an empty
-  password hash and documents image-pull timing; the terminal client
-  remains in development (LOOM-290, LOOM-315).
+  before exposing the server. The quickstart documents image-pull timing,
+  and the install guide says the terminal client remains in development
+  (LOOM-290, LOOM-315).
 - A curated minor is a full GitHub release marked latest; patch releases
   remain prereleases (D5).
 
@@ -46,12 +59,19 @@ must be updated before the milestone is merged and tagged.
   healing marks a pane reaped only after it has gone (LOOM-325, LOOM-326).
 - The Docker plugin gives an agent image download its own bounded time,
   instead of counting it against machine creation (LOOM-347).
+- The quickstart's `.env` lines no longer write an empty
+  `LOOMUX_AUTH_PASSWORD_HASH` when the server image download fails, which
+  put the server in a restart loop; they now ask you to run them again
+  (LOOM-315).
 
 ### Security
 
-- Built with Go 1.27.5 for standard-library vulnerabilities found by
-  govulncheck. The agent image pins npm 11.21.3 to avoid the vulnerable
-  bundled cross-spawn dependency (LOOM-346).
+- Built with Go 1.27.5, for the standard library's GO-2026-7037,
+  GO-2026-7051 and GO-2026-7052, which govulncheck finds reachable from
+  the server and the Docker plugin.
+- The agent image pins npm 11.21.3: the base image's npm bundled
+  cross-spawn 7.0.6 (CVE-2026-137199); npm 11.21.3 bundles none
+  (LOOM-346).
 
 ## [0.4.0] - 2026-11-22
 
