@@ -94,6 +94,9 @@ func (p *Plugin) CreateTarget(ctx context.Context, spec protocol.EnvironmentSpec
 		if sec, err = p.createRecord(ctx, client, cfg, spec, instance); err != nil {
 			return protocol.Environment{}, err
 		}
+		if err := p.replaceStalePod(ctx, client, cfg, spec, size, instance); err != nil {
+			return protocol.Environment{}, err
+		}
 	case err != nil:
 		return protocol.Environment{}, unavailable(err)
 	case sec.Labels[protocol.LabelInstance] != instance:
@@ -114,6 +117,53 @@ func (p *Plugin) CreateTarget(ctx context.Context, spec protocol.EnvironmentSpec
 		return protocol.Environment{}, err
 	}
 	return p.environment(ctx, pod, spec, cfg, client, instance, sec), nil
+}
+
+// replaceStalePod deletes a pod a create found with no record: one left
+// by a machine whose Secret was deleted by hand. ensurePod would keep
+// it, so a create that stands in for a recreate (the host's Retry on a
+// machine in error, LOOM-348) would leave the old image and size
+// running. A pod that is what spec asks for is kept; one already going
+// is left to ensurePod, which waits it out.
+func (p *Plugin) replaceStalePod(ctx context.Context, client kubernetes.Interface, cfg Config, spec protocol.EnvironmentSpec, size protocol.Size, instance string) error {
+	pod, err := client.CoreV1().Pods(cfg.Namespace).Get(ctx, podName(spec.ID), metav1.GetOptions{})
+	switch {
+	case kerrors.IsNotFound(err):
+		return nil
+	case err != nil:
+		return unavailable(err)
+	case pod.DeletionTimestamp != nil || podMatches(pod, podFor(spec, size, cfg, instance)):
+		return nil
+	}
+	if err := p.deletePod(ctx, client, cfg, spec.ID, 5); err != nil {
+		return err
+	}
+	p.unwatch(cfg, podName(spec.ID))
+	return nil
+}
+
+// podMatches reports whether have runs what want would, by what the
+// spec decides: the agent's image, its CPU and memory, whether its data
+// is a claim (persistent), and its egress. Fields admission may fill in
+// (a LimitRange's defaults) are left out, so a pod that matches isn't
+// made again for them.
+func podMatches(have, want *corev1.Pod) bool {
+	if len(have.Spec.Containers) == 0 || len(have.Spec.Volumes) == 0 {
+		return false
+	}
+	hc, wc := have.Spec.Containers[0], want.Spec.Containers[0]
+	same := func(h, w corev1.ResourceList) bool {
+		for _, name := range []corev1.ResourceName{corev1.ResourceCPU, corev1.ResourceMemory} {
+			hq, wq := h[name], w[name]
+			if hq.Cmp(wq) != 0 {
+				return false
+			}
+		}
+		return true
+	}
+	return hc.Image == wc.Image && same(hc.Resources.Requests, wc.Resources.Requests) && same(hc.Resources.Limits, wc.Resources.Limits) &&
+		(have.Spec.Volumes[0].PersistentVolumeClaim != nil) == (want.Spec.Volumes[0].PersistentVolumeClaim != nil) &&
+		have.Labels[labelEgress] == want.Labels[labelEgress]
 }
 
 // createRecord makes a new machine's Secret, its record, if the quota
