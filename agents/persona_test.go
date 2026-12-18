@@ -5,9 +5,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/Loomux/server/agents"
+	"github.com/Loomux/server/credentials"
 	"github.com/Loomux/server/router"
 )
 
@@ -77,5 +79,47 @@ func TestCodexPersonaCheck(t *testing.T) {
 		if got := run(tc.name, tc.env...); got != tc.want {
 			t.Errorf("check(%q) with %v = %v, want %v (%s)", tc.name, tc.env, got, tc.want, check(tc.name))
 		}
+	}
+}
+
+// The Codex check, run as the router runs it (the agent's env file loaded
+// first), follows a CODEX_HOME the vault sets, not the account's default:
+// a profile only in ~/.codex is missing for an agent started with another
+// CODEX_HOME (review of #607).
+func TestCodexPersonaCheck_InTheAgentsEnvironment(t *testing.T) {
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("no sh")
+	}
+	home := t.TempDir()
+	codexHome := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(home, ".codex"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, ".codex", "reviewer.config.toml"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	env, err := credentials.NewEnvFile("task-1", map[string]string{"CODEX_HOME": codexHome})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func(script string) error {
+		cmd := exec.Command(sh)
+		cmd.Stdin = strings.NewReader(script)
+		cmd.Env = []string{"HOME=" + home, "PATH=" + os.Getenv("PATH")}
+		return cmd.Run()
+	}
+	if err := run(env.Write); err != nil {
+		t.Fatalf("writing the env file: %v", err)
+	}
+	check := agents.Codex().Persona.Check("reviewer")
+	if err := run("( " + check + " )"); err != nil {
+		t.Fatalf("without the env file the default home has it: %v", err)
+	}
+	if err := run("( " + env.Load + check + " )"); err == nil {
+		t.Error("check passed in an environment whose CODEX_HOME lacks the profile")
+	}
+	if _, err := os.Stat(filepath.Join(home, ".loomux", "env", "task-1")); err != nil {
+		t.Errorf("Load removed the env file: %v", err)
 	}
 }

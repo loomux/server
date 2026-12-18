@@ -59,3 +59,31 @@ func TestIdempotencyKeyCoversPersona(t *testing.T) {
 		}
 	}
 }
+
+// Two submits with the same key: if the other one stored the request
+// while this one was being checked, that job is the answer, not this
+// check's refusal (review of #607).
+func TestSubmitAdmitRefusalYieldsToAConcurrentSubmit(t *testing.T) {
+	svc := newService(t, newStore(t), func(context.Context, *registry.Dispatch) (string, error) { return "ok", nil })
+	req := dispatch.Request{ConversationID: "c", Message: "m", Persona: "reviewer", IdempotencyKey: "k"}
+	var other *registry.Dispatch
+	refused := errors.New("persona not allowed any more")
+	racing := req
+	racing.Admit = func(ctx context.Context) error {
+		var err error
+		if other, err = svc.Submit(ctx, req); err != nil {
+			t.Errorf("concurrent Submit: %v", err)
+		}
+		return refused
+	}
+	got, err := svc.Submit(context.Background(), racing)
+	if err != nil || other == nil || got.ID != other.ID {
+		t.Fatalf("Submit = %+v, %v; want the concurrent submit's job %+v", got, err, other)
+	}
+	// With no job under the key, the refusal stands.
+	alone := dispatch.Request{ConversationID: "c2", Message: "m", Persona: "reviewer", IdempotencyKey: "k2",
+		Admit: func(context.Context) error { return refused }}
+	if _, err := svc.Submit(context.Background(), alone); !errors.Is(err, refused) {
+		t.Errorf("Submit(refused, no job under the key) = %v, want the refusal", err)
+	}
+}

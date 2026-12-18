@@ -1659,7 +1659,9 @@ func (r *Router) launchAgent(ctx context.Context, workspaceID, conversationID, a
 		return nil, false, err
 	}
 	if persona != "" && entry.Persona.Check != nil {
-		if err := r.checkPersonaDefined(ctx, workspaceID, target, agentType, persona, entry.Persona.Check(persona)); err != nil {
+		// Checked in the environment the agent starts in: a credential
+		// can set CODEX_HOME (review of #607).
+		if err := r.checkPersonaDefined(ctx, workspaceID, target, agentType, persona, envFile.Load+entry.Persona.Check(persona)); err != nil {
 			return nil, false, err
 		}
 	}

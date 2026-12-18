@@ -122,7 +122,8 @@ func (r *Router) checkPersonaDefined(ctx context.Context, workspaceID string, ta
 	if err != nil {
 		return fmt.Errorf("router: dispatch: check persona: %w", err)
 	}
-	if _, err := exec.RunOnce(ctx, check); err != nil {
+	// In a subshell: check may begin by loading the agent's environment.
+	if _, err := exec.RunOnce(ctx, "( "+check+" )"); err != nil {
 		if ctx.Err() != nil {
 			return fmt.Errorf("router: dispatch: check persona: %w", err)
 		}

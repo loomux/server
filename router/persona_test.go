@@ -3,6 +3,7 @@ package router_test
 import (
 	"context"
 	"errors"
+	"github.com/google/uuid"
 	"strings"
 	"testing"
 
@@ -154,7 +155,7 @@ func TestDispatch_PersonaCheckedOnTheTarget(t *testing.T) {
 		if _, err := r.Dispatch(context.Background(), "conv-1", "review", router.WithPersona("reviewer")); err != nil {
 			t.Fatalf("Dispatch: %v", err)
 		}
-		if !containsString(exec.runOnceCommands, "test -f personas/reviewer") {
+		if !containsString(exec.runOnceCommands, "( test -f personas/reviewer )") {
 			t.Errorf("RunOnce = %q, want the persona check", exec.runOnceCommands)
 		}
 		if cmd := onlySession(t, exec).command; !strings.Contains(cmd, `'--agent' 'reviewer'`) {
@@ -165,7 +166,7 @@ func TestDispatch_PersonaCheckedOnTheTarget(t *testing.T) {
 		store, ws, exec, r := profileRouter(t, checked)
 		allowPersonas(t, store, ws.TargetID, map[string][]string{"claude-code": {"reviewer"}})
 		exec.runOnce = func(command string) (string, error) {
-			if strings.HasPrefix(command, "test -f personas/") {
+			if strings.Contains(command, "test -f personas/") {
 				return "", errors.New("exit status 1")
 			}
 			return "", nil
@@ -177,6 +178,34 @@ func TestDispatch_PersonaCheckedOnTheTarget(t *testing.T) {
 		}
 		if len(exec.sessions) != 0 {
 			t.Errorf("a session started: %d", len(exec.sessions))
+		}
+	})
+	// A credential can set CODEX_HOME: the check runs in the environment
+	// the agent starts in, its env file loaded first and kept for the
+	// launch (review of #607).
+	t.Run("in the agent's environment", func(t *testing.T) {
+		store, ws, exec, r := profileRouter(t, checked)
+		allowPersonas(t, store, ws.TargetID, map[string][]string{"claude-code": {"reviewer"}})
+		if err := store.CreateCredential(context.Background(), &registry.Credential{
+			ID: uuid.NewString(), Name: "CODEX_HOME", Value: "/srv/codex-home",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.Dispatch(context.Background(), "conv-1", "review", router.WithPersona("reviewer")); err != nil {
+			t.Fatalf("Dispatch: %v", err)
+		}
+		var check string
+		for _, c := range exec.runOnceCommands {
+			if strings.Contains(c, "test -f personas/reviewer") {
+				check = c
+			}
+		}
+		load := `set -a; . "$HOME/.loomux/env/`
+		if !strings.HasPrefix(check, "( "+load) || strings.Contains(check, "rm -f") || strings.Contains(check, "/srv/codex-home") {
+			t.Errorf("check = %q, want it to load the env file (by path, not value) and keep it", check)
+		}
+		if cmd := onlySession(t, exec).command; !strings.Contains(cmd, load) || !strings.Contains(cmd, "rm -f") {
+			t.Errorf("launch = %q, want it to source and remove the env file", cmd)
 		}
 	})
 }

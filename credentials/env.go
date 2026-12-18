@@ -61,10 +61,13 @@ var validTaskID = regexp.MustCompile(`^[A-Za-z0-9-]{1,64}$`)
 // command-line prefix that exports them into the shell and deletes the
 // file before the agent starts; it names only the path. Remove is a
 // script that deletes the file, for a launch that failed before Source
-// ran.
+// ran. Load is Source without the delete, for a check that must see the
+// environment the agent will start in (LOOM-350's Codex profile check)
+// before the launch sources it.
 type EnvFile struct {
 	Write  string
 	Source string
+	Load   string
 	Remove string
 }
 
@@ -99,6 +102,7 @@ func NewEnvFile(taskID string, secrets map[string]string) (EnvFile, error) {
 		Write: "umask 077 && mkdir -p " + dir + " && chmod 700 " + dir + " && cat > " + path + " <<'" + terminator + "'\n" +
 			lines.String() + terminator + "\n",
 		Source: "set -a; . " + path + "; set +a; rm -f " + path + "; ",
+		Load:   "set -a; . " + path + "; set +a; ",
 		Remove: "rm -f " + path,
 	}, nil
 }

@@ -290,6 +290,14 @@ func (s *Service) Submit(ctx context.Context, req Request) (*registry.Dispatch, 
 	}
 	if req.Admit != nil {
 		if err := req.Admit(ctx); err != nil {
+			// A concurrent submit with the same key may have stored the
+			// request while this one was being checked: then that job (or
+			// the key's reuse) is the answer, not the refusal.
+			if req.IdempotencyKey != "" {
+				if d, kerr := s.existing(ctx, req.IdempotencyKey, hash); d != nil || kerr != nil {
+					return d, kerr
+				}
+			}
 			return nil, err
 		}
 	}
