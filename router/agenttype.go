@@ -66,6 +66,9 @@ type AgentType struct {
 	// names (LOOM-350). nil: a dispatch naming one fails the launch rather
 	// than run without it.
 	Persona *PersonaArgs
+	// OneShot, if set, is how the CLI runs one prompt headless (LOOM-351).
+	// nil: the agent type can't run a one-shot.
+	OneShot *OneShotArgs
 	// Profile is how the CLI is started unattended: permission/sandbox
 	// flags, workspace pre-trust, first prompt as an argument (LOOM-78).
 	// The zero value adds nothing to the command.

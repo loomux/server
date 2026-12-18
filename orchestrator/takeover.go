@@ -145,6 +145,10 @@ func (o *Orchestrator) Takeover(ctx context.Context, req TakeoverRequest) (*Take
 		return nil, err
 	}
 	defer unlock()
+	// A one-shot has no pane to drive or watch (LOOM-351).
+	if task, err := o.store.GetTask(ctx, req.TaskID); err == nil && task.Kind == registry.TaskKindOneShot {
+		return nil, ErrNoPane
+	}
 	if req.Mode == registry.HoldModeWatch {
 		return o.watchLocked(ctx, req, ttl)
 	}

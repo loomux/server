@@ -123,6 +123,9 @@ const (
 	// human_takeover stay, so neither automation nor a second person
 	// types into a pane its holder may still be in. Try again, or later.
 	codeDetachFailed = "detach_failed"
+	// codeNoPane: attach-info's and takeover's 409 for a one-shot task
+	// (LOOM-351), which runs headless with no pane.
+	codeNoPane = "no_pane"
 )
 
 // maxClientLabel bounds a hold's client_label, in characters.
@@ -394,6 +397,8 @@ func (s *Server) handleTakeover(w http.ResponseWriter, r *http.Request) {
 			"the terminal attached to this task couldn't be detached, so it wasn't taken; try again")
 	case errors.Is(err, orchestrator.ErrTaskInactive):
 		writeErrorCode(w, http.StatusConflict, codeTaskInactive, "the task has ended and its pane wasn't kept for a person")
+	case errors.Is(err, orchestrator.ErrNoPane):
+		writeErrorCode(w, http.StatusConflict, codeNoPane, "a one-shot task runs headless and has no pane to attach to")
 	case errors.As(err, &invalid):
 		writeError(w, http.StatusBadRequest, invalid.Reason)
 	case errors.Is(err, registry.ErrNotFound):

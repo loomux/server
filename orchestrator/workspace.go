@@ -223,6 +223,11 @@ func (o *Orchestrator) liveOpenTask(ctx context.Context, ws *registry.Workspace,
 	}
 	var check []*registry.Task
 	for _, t := range tasks {
+		// A one-shot (LOOM-351) has no session to look for: while it is
+		// open its process runs under the dispatch that started it.
+		if openTask(t) && t.Kind == registry.TaskKindOneShot {
+			return t, nil
+		}
 		if openTask(t) && t.TmuxSession != "" {
 			check = append(check, t)
 		}

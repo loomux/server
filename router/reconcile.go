@@ -162,6 +162,18 @@ func (r *Router) ReconcileTasks(ctx context.Context, left []*registry.Task, skip
 // error when the target couldn't be reached, or tmux couldn't be asked.
 func (r *Router) reconcileTask(ctx context.Context, t *registry.Task) error {
 	log := r.logger.With("task_id", t.ID, "workspace_id", t.WorkspaceID, "task_kind", string(t.Kind))
+	if t.Kind == registry.TaskKindOneShot {
+		// Its run belonged to a dispatch of the previous process (LOOM-351);
+		// nothing collects its output now. Its process is bounded on the
+		// target by its own timeout.
+		if err := r.orch.Fail(ctx, t.ID, t.Status, registry.TaskFailure{Class: registry.ErrorClassSessionLost,
+			Reason: "loomuxd restarted while the one-shot ran; its output was not collected"}); err != nil {
+			log.Error("task not reconciled", "error", err)
+			return nil
+		}
+		log.Info("failed a one-shot task a restart cut off")
+		return nil
+	}
 	exec, err := r.executorFor(ctx, t)
 	if err != nil {
 		log.Warn("task not reconciled", "error", err)

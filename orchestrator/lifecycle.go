@@ -441,6 +441,11 @@ func (o *Orchestrator) Reap(ctx context.Context, taskID string) error {
 	if err != nil {
 		return fmt.Errorf("orchestrator: reap: %w", err)
 	}
+	if task.TmuxSession == "" {
+		// A one-shot (LOOM-351): no session to tear down. Asking tmux
+		// about an empty name would pick some other session.
+		return o.store.SetTaskReapedAt(ctx, task.ID, time.Now().UTC())
+	}
 
 	exec, err := o.executorFor(ctx, task)
 	if err != nil {

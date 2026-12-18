@@ -38,6 +38,8 @@ func WithPersona(persona string) DispatchOption {
 // kept with an offer so the turn its "yes" runs asks the same.
 type launchRequest struct {
 	persona string
+	// oneShot runs the agent headless for this one message (LOOM-351).
+	oneShot bool
 }
 
 type launchRequestKey struct{}

@@ -65,6 +65,7 @@ func Run(t *testing.T, newStore func(t *testing.T) registry.Store) {
 	t.Run("TaskAgentArgs", func(t *testing.T) { testTaskAgentArgs(t, newStore(t)) })
 	t.Run("TaskPersona", func(t *testing.T) { testTaskPersona(t, newStore(t)) })
 	t.Run("DispatchPersona", func(t *testing.T) { testDispatchPersona(t, newStore(t)) })
+	t.Run("TaskOneShot", func(t *testing.T) { testTaskOneShot(t, newStore(t)) })
 	t.Run("CommandTaskRoundTrip", func(t *testing.T) { testCommandTaskRoundTrip(t, newStore(t)) })
 	t.Run("TaskAttentionRoundTrip", func(t *testing.T) { testTaskAttentionRoundTrip(t, newStore(t)) })
 	t.Run("TaskFailureRoundTrip", func(t *testing.T) { testTaskFailureRoundTrip(t, newStore(t)) })

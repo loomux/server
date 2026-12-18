@@ -1,0 +1,103 @@
+# One-shot tasks: headless runs for reviewers (LOOM-351)
+
+Status: implemented (LOOM-351). An opt-in exception to core-design §5
+("agents run in their native interactive mode"); §3 and §5 point here.
+
+## Why
+
+A reviewer is asked one thing and answers once. Run in a pane it is an
+interactive session that can be pasted into, that waits for completion
+detection, and that stays open for a next turn nobody will send. The
+headless forms both CLIs ship, `claude -p` and `codex exec`, fit this
+exactly: one prompt in, one answer on stdout, process exit as the end.
+§5 argued for interactive mode so a person can attach and steer, which a
+one-shot gives up on purpose: nobody attaches to a reviewer.
+
+## What a client does
+
+`POST /api/v1/dispatch` with `one_shot: true`. The message is routed as any
+other (the routing model picks the workspace and agent type). When the
+turn reaches an agent, it runs headless instead of in a pane; the reply is
+the run's stdout, as the CLI printed it (not rewritten by the relay
+model), and the task (kind `one_shot`) keeps it as `output`.
+
+`one_shot` is stored on the dispatch row (`dispatches.one_shot`), so a
+queued job runs from its row after a restart, and it is part of the
+idempotency hash only when set (requests from before keep their hash). An
+offer made for a one-shot (install, clone, confirmation) runs a one-shot on
+its "yes"; a one-shot "yes" to an offer made for a pane runs nothing.
+
+## The run
+
+1. The same preflight as a pane's launch (shared code,
+   `router/launchprep.go`): the target's health, the CLI probed and its
+   path resolved, credentials, sign-in, version check, the persona's
+   allow-list and the target's `agent_args` pin.
+2. The prompt: the earlier conversation in front (as for a fresh pane),
+   then the message. A one-shot never resumes a task and never sends
+   anything to the conversation's open agent.
+3. The command: `LaunchTemplate`, the headless form's args, its own
+   permission flags for the target's `permission_mode`, the persona's
+   flags, the pin's flags, then `--` and the prompt, every argument
+   shell-quoted.
+
+   | | Claude Code | Codex |
+   | --- | --- | --- |
+   | headless form | `-p --output-format text` | `exec --skip-git-repo-check --color never` |
+   | `auto` | `--permission-mode auto` | `--sandbox workspace-write` |
+   | `accept-edits` | `--permission-mode acceptEdits` | `--sandbox workspace-write` |
+   | `manual` | `--permission-mode manual` | `--sandbox read-only` |
+
+   `codex exec` takes no approval policy (0.163.0: nobody is there to
+   approve), so the mode maps to the sandbox alone. In `claude -p`, what a
+   mode would ask about is refused. No completion hook is added: the
+   process exiting is the signal.
+4. The run is started **detached** on the target and polled, not held on
+   one ssh connection: a review takes minutes, longer than a single
+   RunOnce may last (2 minutes), and a dropped connection must not lose
+   it. A private directory (`umask 077`) under the marker directory,
+   `oneshot-<task id>`, holds `out` (stdout), `err` (stderr), `pid` and
+   `rc`, the exit status, written last by rename. The command runs with
+   `</dev/null`, under the target's `timeout -k 30 <limit+30s>` when it
+   has `timeout(1)`, and its environment as a pane's: credentials from the
+   env file it sources and deletes, `LOOMUX_TASK_ID`.
+5. loomuxd polls `rc` every 2 seconds (a failed poll is retried: the run
+   goes on without us) until it appears, the limit passes (30 minutes,
+   `router.WithOneShotTimeout`) or the dispatch is cancelled. Past the
+   limit, or cancelled, it sends TERM to `pid` (timeout(1) passes it on)
+   and fails the task as `timeout` or `cancelled`.
+6. Then it reads `out` (at most 128 KiB, cut on a rune boundary with a
+   note), and on a non-zero exit the last 4 KiB of `err`; both are
+   redacted against the vault and the secret patterns. The task ends
+   `completed` (exit 0) or `failed`/`agent_exited` (the exit status and
+   stderr's last line in the error), with `exit_code`, `output` and, on
+   failure, `output_tail` (stderr). The directory is removed.
+
+stdout and stderr are kept apart because both CLIs print progress, banners
+and warnings on stderr (`codex exec` its header, `claude -p` a sign-in
+warning, seen 2026-12-18 with Claude Code 2.1.351 and Codex 0.163.0).
+
+## No pane
+
+A `one_shot` task has no `tmux_session`. Everything that would reach a
+session is guarded:
+
+- attach-info and takeover (drive and watch): `409` `no_pane`, no hold.
+- the router never finds it as the conversation's open task, never
+  interrupts it, never asks the target whether its session lives.
+- the reaper marks it reaped without a session to kill.
+- startup reconciliation fails one a previous loomuxd left running
+  (`session_lost`, "its output was not collected"), and never resumes its
+  dispatch.
+
+## Not covered
+
+- After a loomuxd restart mid-run, the process goes on to its own
+  `timeout(1)` limit and its directory stays under the marker directory;
+  its output is not collected.
+- A target without `timeout(1)` relies on loomuxd's own limit and TERM; if
+  loomuxd is gone, nothing bounds the run.
+- Stopping a run that no dispatch drives (after a restart) fails its task
+  but cannot signal the process: there is no record of it but the
+  directory.
+- The limit is the server's (30 minutes), not per request.

@@ -101,3 +101,35 @@ func testDispatchPersona(t *testing.T, s registry.Store) {
 		t.Fatalf("plain dispatch's persona = %q, %v; want none", got.Persona, err)
 	}
 }
+
+// LOOM-351: a one-shot task has no session and keeps its output, set as
+// it ends.
+func testTaskOneShot(t *testing.T, s registry.Store) {
+	ctx := context.Background()
+	ws := createTestWorkspace(t, s)
+	task := &registry.Task{ID: "one-shot-task", WorkspaceID: ws.ID, Kind: registry.TaskKindOneShot, AgentType: "codex",
+		Status: registry.TaskStatusRunning, ConversationID: "conv-1"}
+	if err := s.CreateTask(ctx, task); err != nil {
+		t.Fatalf("CreateTask: %v", err)
+	}
+	got, err := s.GetTask(ctx, task.ID)
+	if err != nil || got.Kind != registry.TaskKindOneShot || got.TmuxSession != "" || got.Output != "" {
+		t.Fatalf("GetTask = %+v, %v", got, err)
+	}
+	got.Status = registry.TaskStatusCompleted
+	got.Output = "LGTM"
+	if ok, err := s.TransitionTask(ctx, got, registry.TaskStatusRunning); err != nil || !ok {
+		t.Fatalf("TransitionTask = %v, %v", ok, err)
+	}
+	tasks, err := s.ListTasksByWorkspace(ctx, ws.ID)
+	if err != nil || len(tasks) != 1 || tasks[0].Output != "LGTM" || tasks[0].Status != registry.TaskStatusCompleted {
+		t.Fatalf("ListTasks = %+v, %v; want the output kept", tasks, err)
+	}
+	d := &registry.Dispatch{ID: "one-shot-dispatch", ConversationID: "conv-1", Message: "review", RequestHash: "h", OneShot: true}
+	if err := s.CreateDispatch(ctx, d, nil); err != nil {
+		t.Fatalf("CreateDispatch: %v", err)
+	}
+	if got, err := s.GetDispatch(ctx, d.ID); err != nil || !got.OneShot {
+		t.Fatalf("GetDispatch.OneShot = %+v, %v", got, err)
+	}
+}

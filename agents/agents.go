@@ -108,6 +108,20 @@ func ClaudeCode() router.AgentType {
 		Persona: &router.PersonaArgs{
 			Args: func(name string) []string { return []string{"--agent", name} },
 		},
+		// A one-shot (LOOM-351): `claude -p` prints the reply on stdout and
+		// exits; it skips the folder-trust dialog by design (2.1.351
+		// --help), so no pre-trust. The permission modes are the pane's:
+		// in -p nobody can approve, so what a mode would ask about is
+		// refused instead.
+		OneShot: &router.OneShotArgs{
+			Args:           []string{"-p", "--output-format", "text"},
+			PermissionArgs: []string{"--permission-mode", "auto"},
+			PermissionModes: map[string][]string{
+				registry.PermissionModeAuto:        {"--permission-mode", "auto"},
+				registry.PermissionModeAcceptEdits: {"--permission-mode", "acceptEdits"},
+				registry.PermissionModeManual:      {"--permission-mode", "manual"},
+			},
+		},
 		Profile: router.LaunchProfile{
 			// auto: Claude Code's classifier-gated automatic mode — routine
 			// edits and commands go ahead, risky ones still stop for
@@ -233,6 +247,20 @@ func Codex() router.AgentType {
 		Persona: &router.PersonaArgs{
 			Args:  func(name string) []string { return []string{"--profile", name} },
 			Check: codexProfileCheck,
+		},
+		// A one-shot (LOOM-351): `codex exec` prints the final message on
+		// stdout, its progress on stderr. It takes a sandbox but no
+		// approval policy (0.163.0): the pane's modes map to the sandbox
+		// alone. --skip-git-repo-check: a workspace needn't be a git repo.
+		// --color never: plain text for the task's output.
+		OneShot: &router.OneShotArgs{
+			Args:           []string{"exec", "--skip-git-repo-check", "--color", "never"},
+			PermissionArgs: []string{"--sandbox", "workspace-write"},
+			PermissionModes: map[string][]string{
+				registry.PermissionModeAuto:        {"--sandbox", "workspace-write"},
+				registry.PermissionModeAcceptEdits: {"--sandbox", "workspace-write"},
+				registry.PermissionModeManual:      {"--sandbox", "read-only"},
+			},
 		},
 		Profile: router.LaunchProfile{
 			// workspace-write: commands run in Codex's sandbox and can

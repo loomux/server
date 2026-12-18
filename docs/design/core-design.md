@@ -365,6 +365,14 @@ Every tmux pane Loomux manages is one of two kinds:
   recorded on the task, and the pane is torn down once its output has been
   read.
 
+A task can also be **`one_shot`** (LOOM-351), and that kind has no pane: an
+agent CLI run headless for one prompt (`claude -p`, `codex exec`), stdin
+closed, under a time limit, with its stdout kept on the task as the reply.
+It is a deliberate, opt-in exception to §5's interactive mode, for
+reviewers and other single-answer runs nobody attaches to; a dispatch asks
+for it with `one_shot`, and nothing can attach to it, type into it or take
+it over (`docs/design/one-shot-tasks.md`).
+
 **A pane outlives its process** (LOOM-71/LOOM-74). Every session is created
 with tmux `remain-on-exit` set in the same tmux invocation as `new-session`,
 so a command that exits — a finished provisioning script, an agent CLI that
@@ -516,7 +524,9 @@ invocation — the initial design leaned toward headless mode purely because
 process-exit is a trivially unambiguous completion signal, but that directly
 undercuts the goal of being able to attach and interact with a running agent
 live. Interactive mode is kept, and completion detection is solved
-separately, in three tiers (strongest first):
+separately, in three tiers (strongest first). (The one exception is the
+opt-in `one_shot` task, LOOM-351, §3: a headless run nobody attaches to,
+whose completion is its process exiting.)
 
 1. **Native hooks**, where the agent-type supports them — e.g. Claude Code's
    `Stop`/`SubagentStop` hooks, wired to write a marker to a side-channel

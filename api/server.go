@@ -1090,6 +1090,9 @@ type conversationTask struct {
 	FailureReason string `json:"failure_reason,omitempty"`
 	ErrorClass    string `json:"error_class,omitempty"`
 	OutputTail    string `json:"output_tail,omitempty"`
+	// Output is what a one_shot task printed on stdout (LOOM-351),
+	// bounded and redacted; omitted for every other kind.
+	Output string `json:"output,omitempty"`
 	// Attention is the prompt a needs-attention task is stopped at
 	// (LOOM-97), for a client to show with its options.
 	Attention *registry.Attention `json:"attention,omitempty"`
@@ -1208,6 +1211,7 @@ func (s *Server) handleGetConversation(w http.ResponseWriter, r *http.Request) {
 			FailureReason: t.FailureReason,
 			ErrorClass:    string(t.ErrorClass),
 			OutputTail:    t.OutputTail,
+			Output:        t.Output,
 			Attention:     t.Attention,
 			Hold:          newHoldResponse(holds[t.ID].drive),
 			WatchHolds:    newHoldResponses(holds[t.ID].watch),
@@ -1358,6 +1362,11 @@ func (s *Server) attachInfoFor(w http.ResponseWriter, r *http.Request, id string
 	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "could not fetch task")
+		return attachInfoResponse{}, false
+	}
+	if task.Kind == registry.TaskKindOneShot {
+		// Headless (LOOM-351): no pane to attach to, watch or take over.
+		writeErrorCode(w, http.StatusConflict, codeNoPane, "a one-shot task runs headless and has no pane to attach to; its output is on the task")
 		return attachInfoResponse{}, false
 	}
 
