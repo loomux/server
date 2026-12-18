@@ -175,6 +175,18 @@ func TestLifecycle(t *testing.T) {
 	}
 }
 
+// TestRecreateNeverBuilt (LOOM-348): a recreate of a machine the
+// plugin never built answers not_found, which the host takes as "make
+// it" (as it does for start), and leaves nothing behind.
+func TestRecreateNeverBuilt(t *testing.T) {
+	p, f := fakePlugin(t, nil)
+	_, err := p.RecreateTarget(ctx, "k7f3q2", spec("k7f3q2"))
+	wantCode(t, err, rpc.CodeNotFound)
+	if containers, volumes := f.names(); len(containers) != 0 || len(volumes) != 0 {
+		t.Errorf("after the refused recreate: containers %v volumes %v", containers, volumes)
+	}
+}
+
 func TestAttachCommandForSSHEngine(t *testing.T) {
 	cfg, err := parseConfig(map[string]any{"engine": "ssh://docker@host-a.example:2200", "ssh_private_key": firstTestKey(t), "bind_address": "192.0.2.5", "agent_image": "x"})
 	if err != nil {

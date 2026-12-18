@@ -351,6 +351,37 @@ func TestReconcileLostAndRecreated(t *testing.T) {
 	}
 }
 
+// TestRecreateNeverBuilt (LOOM-348): Retry (recreate) on a machine in
+// error that the plugin never built makes it, as Start would, rather
+// than pass on the plugin's not_found; the size asked for is the one
+// made.
+func TestRecreateNeverBuilt(t *testing.T) {
+	h := newHarness(t, map[string]any{"targets_mode": fake.TargetsCreateFails})
+	ctx := context.Background()
+	target, env := h.create(t, "never-built", true)
+	h.waitStatus(t, target.ID, registry.EnvironmentError)
+	if h.pluginHas(t, env.ID) {
+		t.Fatal("the fake built a machine in create_fails mode")
+	}
+	if _, err := h.pm.SetConfig(ctx, h.pluginID, map[string]any{"targets_mode": fake.TargetsOK}); err != nil {
+		t.Fatalf("SetConfig: %v", err)
+	}
+	if err := h.m.Recreate(ctx, target.ID, "medium"); err != nil {
+		t.Fatalf("Recreate on a machine the plugin never built: %v", err)
+	}
+	running := h.waitStatus(t, target.ID, registry.EnvironmentRunning)
+	if running.Size != "medium" || running.Image != "ghcr.io/loomux/agent:fake" {
+		t.Errorf("environment after the recreate = %+v", running)
+	}
+	var pe protocol.Environment
+	if err := h.pm.Call(ctx, h.pluginID, protocol.MethodTargetsGet, protocol.IDParams{ID: env.ID}, &pe); err != nil {
+		t.Fatalf("the plugin doesn't have the machine: %v", err)
+	}
+	if pe.Size != "medium" {
+		t.Errorf("the plugin made size %q, want medium", pe.Size)
+	}
+}
+
 func perEnvID(t *testing.T, h *harness, targetID string) string {
 	t.Helper()
 	e, err := h.m.Get(context.Background(), targetID)

@@ -1176,7 +1176,20 @@ func (m *Manager) Recreate(ctx context.Context, targetID, size string) error {
 		return err
 	}
 	var pe protocol.Environment
-	if err := m.plugins.Call(ctx, env.PluginID, protocol.MethodTargetsRecreate, protocol.RecreateParams{ID: env.ID, Spec: spec}, &pe); err != nil {
+	err = m.plugins.Call(ctx, env.PluginID, protocol.MethodTargetsRecreate, protocol.RecreateParams{ID: env.ID, Spec: spec}, &pe)
+	if isNotFound(err) {
+		// The plugin never built it (a create that failed) or no longer
+		// has it: there is nothing to replace, so make it, as Start
+		// does, with the image and size the recreate asked for, under
+		// the same id, key and host key (LOOM-348).
+		env.Image = info.Image
+		if err := m.setStatus(ctx, env, registry.EnvironmentCreating, ""); err != nil {
+			return err
+		}
+		m.startJob(env.ID, func(ctx context.Context) { m.runCreate(ctx, env.ID) })
+		return nil
+	}
+	if err != nil {
 		return m.mapPluginErr(err)
 	}
 	env.Image, env.Status, env.StatusReason = info.Image, registry.EnvironmentRecreating, ""

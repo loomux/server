@@ -388,6 +388,8 @@ plugin's `targets.*` methods. Creating a machine:
    `targets.create`, then poll `targets.get` until `running`, then the normal target probe. Status moves
    `creating → starting → running`; a failure moves it to `error` with the plugin's reason, and the objects
    are left for inspection (like a failed pane), to be destroyed by `DELETE` or retried by `recreate`.
+   A `recreate` the plugin answers `not_found` (it never built the machine, or no longer has it) makes it
+   instead, as `start` does, with the recreate's image and size (LOOM-348).
    While the plugin reports the machine's image being pulled (`progress: image_pull` on the environment,
    LOOM-203) the 10 minutes stand still, up to 30 minutes past them: a cold pull of the agent image on a slow
    link (the 542 MB image outlasted both deadlines on TEST) isn't a failure. A pull that fails is `error` with
