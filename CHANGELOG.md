@@ -13,6 +13,46 @@ milestones.
 What's coming waits in [`changes/`](changes/), one file per pull
 request, until the next milestone folds it in here.
 
+## [0.5.0] - 2026-12-18
+
+Everything merged since 0.4.0, with web client 0.3.51 (`web-3327c85`).
+Loomux remains pre-alpha and single-user. The date and scope of this draft
+must be updated before the milestone is merged and tagged.
+
+### Changed
+
+- The web client adds watcher and holder details, agent sign-in guidance,
+  timeline improvements and React Router 7.18.7 (its addressed advisories
+  are not reachable in this client-only app). Since 0.4.0
+  it also gained terminal session linking, the holder banner and Take back,
+  session labels, and an open-in-terminal command (LOOM-273, LOOM-274).
+- Agent sign-in uses a narrower tmux pane and returns the login URL and a
+  capture command, so the URL is available when attaching on a narrow
+  terminal. The CLI waits for and reports sign-in state (LOOM-317).
+- The install guide calls for a VPN or an authenticating proxy with MFA
+  before exposing the server. The quickstart guards against an empty
+  password hash and documents image-pull timing; the terminal client
+  remains in development (LOOM-290, LOOM-315).
+- A curated minor is a full GitHub release marked latest; patch releases
+  remain prereleases (D5).
+
+### Fixed
+
+- A workspace no longer remains active after its sessions have gone, and
+  archiving checks for running sessions before proceeding (LOOM-318).
+- Routing failures have their own `routing_failed` error class and report
+  whether an agent turn started (LOOM-319).
+- A workspace idles only after its last open task ends, and duplicate-task
+  healing marks a pane reaped only after it has gone (LOOM-325, LOOM-326).
+- The Docker plugin gives an agent image download its own bounded time,
+  instead of counting it against machine creation (LOOM-347).
+
+### Security
+
+- Built with Go 1.27.5 for standard-library vulnerabilities found by
+  govulncheck. The agent image pins npm 11.21.3 to avoid the vulnerable
+  bundled cross-spawn dependency (LOOM-346).
+
 ## [0.4.0] - 2026-11-22
 
 Everything merged since 0.3.0 (the patch releases from 0.3.1 on), with
@@ -920,7 +960,8 @@ own notes.
 - The relay model still sees non-secret agent output from every target,
   work machines included; a per-target setting is planned.
 
-[Unreleased]: https://github.com/loomux/server/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/loomux/server/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/loomux/server/releases/tag/v0.5.0
 [0.4.0]: https://github.com/loomux/server/releases/tag/v0.4.0
 [0.3.0]: https://github.com/loomux/server/releases/tag/v0.3.0
 [0.2.0]: https://github.com/loomux/server/releases/tag/v0.2.0
