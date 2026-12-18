@@ -13,6 +13,67 @@ milestones.
 What's coming waits in [`changes/`](changes/), one file per pull
 request, until the next milestone folds it in here.
 
+## [0.5.0] - 2026-12-18
+
+Everything merged since 0.4.0, with web client 0.3.51 (`web-3327c85`).
+Loomux remains pre-alpha and single-user. No database migrations since
+0.4.0.
+
+### Before you upgrade
+
+- `loomuxd agents sign-in` now waits up to 3 minutes after opening the
+  sign-in and reports the result, so a script that calls it waits where
+  it didn't before; pass `-wait 0` to return at once (LOOM-317).
+- API clients: a dispatch that fails in routing now fails with
+  `routing_failed` instead of `internal` or `wait_failed`, and its body
+  carries `agent_turn_started: false`. A client that matches on those
+  error classes needs the new one (LOOM-319).
+- Archiving an `active` workspace now asks its target whether any of its
+  tasks' sessions still runs, and answers 409 while one does or while the
+  target can't be reached to check (LOOM-318).
+
+### Changed
+
+- The web client adds watcher and holder details, agent sign-in guidance,
+  timeline improvements and React Router 7.18.7 (its addressed advisories
+  are not reachable in this client-only app). Since 0.4.0
+  it also gained terminal session linking, the holder banner and Take back,
+  session labels, and an open-in-terminal command (LOOM-273, LOOM-274).
+- Agent sign-in uses a narrower tmux pane and returns the login URL and a
+  capture command, so the URL is available when attaching on a narrow
+  terminal. The CLI waits for and reports sign-in state (LOOM-317).
+- The install guide calls for a VPN or an authenticating proxy with MFA
+  before exposing the server. The quickstart documents image-pull timing,
+  and the install guide says the terminal client remains in development
+  (LOOM-290, LOOM-315).
+- A curated minor is a full GitHub release marked latest; patch releases
+  remain prereleases (D5).
+
+### Fixed
+
+- A workspace no longer remains active after its sessions have gone, and
+  archiving checks for running sessions before proceeding (LOOM-318).
+- Routing failures have their own `routing_failed` error class and report
+  whether an agent turn started (LOOM-319).
+- Ending one task no longer sets its workspace idle while another task in
+  it is still open, and duplicate-task healing marks a pane reaped only
+  after it has gone (LOOM-325, LOOM-326).
+- The Docker plugin gives an agent image download its own bounded time,
+  instead of counting it against machine creation (LOOM-347).
+- The quickstart's `.env` lines no longer write an empty
+  `LOOMUX_AUTH_PASSWORD_HASH` when the server image download fails, which
+  put the server in a restart loop; they now ask you to run them again
+  (LOOM-315).
+
+### Security
+
+- Built with Go 1.27.5, for the standard library's GO-2026-7037,
+  GO-2026-7051 and GO-2026-7052, which govulncheck finds reachable from
+  the server and the Docker plugin.
+- The agent image pins npm 11.21.3: the base image's npm bundled
+  cross-spawn 7.0.6 (CVE-2026-137199); npm 11.21.3 bundles none
+  (LOOM-346).
+
 ## [0.4.0] - 2026-11-22
 
 Everything merged since 0.3.0 (the patch releases from 0.3.1 on), with
@@ -920,7 +981,8 @@ own notes.
 - The relay model still sees non-secret agent output from every target,
   work machines included; a per-target setting is planned.
 
-[Unreleased]: https://github.com/loomux/server/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/loomux/server/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/loomux/server/releases/tag/v0.5.0
 [0.4.0]: https://github.com/loomux/server/releases/tag/v0.4.0
 [0.3.0]: https://github.com/loomux/server/releases/tag/v0.3.0
 [0.2.0]: https://github.com/loomux/server/releases/tag/v0.2.0
