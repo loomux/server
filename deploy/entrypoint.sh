@@ -20,8 +20,26 @@ set -eu
 
 SSH_SRC="${LOOMUX_SSH_SOURCE:-/etc/loomux/ssh}"
 SSH_DIR="${HOME:-/home/loomux}/.ssh"
+LOOMUXD=/usr/local/bin/loomuxd
 
 warn() { echo "loomux-entrypoint: $*" >&2; }
+
+# `docker run <image> -hash-password` passes loomuxd's own flags; accept
+# `docker run <image> loomuxd -hash-password` too, rather than running
+# `loomuxd loomuxd …`, whose flag parsing would stop at the stray word and
+# start the server instead.
+if [ "${1:-}" = loomuxd ]; then
+	shift
+fi
+
+# A one-shot utility (hashing a password, the version, the help, the
+# agents client) reaches no target: it gets no SSH set-up, and so prints
+# nothing of its own around the utility's output (LOOM-349).
+case "${1:-}" in
+-hash-password | --hash-password | -version | --version | -h | -help | --help | agents)
+	exec "${LOOMUXD}" "$@"
+	;;
+esac
 
 if [ -d "${SSH_SRC}" ]; then
 	mkdir -p "${SSH_DIR}"
@@ -55,14 +73,11 @@ if [ -d "${SSH_SRC}" ]; then
 		warn "         a key. Pre-seed it with ssh-keyscan; see docs/deploy/ssh.md."
 	fi
 else
-	warn "no ${SSH_SRC} — starting without SSH material (local targets only)."
+	# Not a problem in itself: machines a target-provider plugin makes
+	# (Docker, Kubernetes) and targets with a Loomux-managed key bring
+	# their own keys. Only targets configured by hand need the mount.
+	warn "no ${SSH_SRC}: no hand-written SSH config installed. Plugin machines (Docker, Kubernetes)"
+	warn "and targets with a Loomux-managed key don't need it; see docs/deploy/ssh.md for the others."
 fi
 
-# `docker run <image> -hash-password` passes loomuxd's own flags; accept
-# `docker run <image> loomuxd -hash-password` too, rather than running
-# `loomuxd loomuxd …`, whose flag parsing would stop at the stray word and
-# start the server instead.
-if [ "${1:-}" = loomuxd ]; then
-	shift
-fi
-exec /usr/local/bin/loomuxd "$@"
+exec "${LOOMUXD}" "$@"

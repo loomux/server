@@ -494,6 +494,14 @@ func (m *Manager) plan(ctx context.Context, req CreateRequest) (*Plan, *plugins.
 // asks the plugin for the machine in the background. It returns once the
 // rows exist; the target becomes ready as the machine comes up.
 func (m *Manager) Create(ctx context.Context, req CreateRequest) (*registry.Target, *registry.Environment, error) {
+	return m.create(ctx, req, nil)
+}
+
+// create is Create, calling beforeInsert, if set, with the new target's
+// id just before its row is made: an error from it ends the create with
+// nothing made. The machine seed records the target as its own there
+// (LOOM-349), so no machine it makes is ever left unrecorded.
+func (m *Manager) create(ctx context.Context, req CreateRequest, beforeInsert func(targetID string) error) (*registry.Target, *registry.Environment, error) {
 	plan, view, info, err := m.plan(ctx, req)
 	if err != nil {
 		return nil, nil, err
@@ -537,6 +545,12 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest) (*registry.Targ
 	if err := target.Validate(); err != nil {
 		m.releaseKey(ctx, key.ID)
 		return nil, nil, &InvalidError{Field: "target", Msg: err.Error()}
+	}
+	if beforeInsert != nil {
+		if err := beforeInsert(target.ID); err != nil {
+			m.releaseKey(ctx, key.ID)
+			return nil, nil, err
+		}
 	}
 	if err := m.store.CreateTarget(ctx, &target); err != nil {
 		m.releaseKey(ctx, key.ID)

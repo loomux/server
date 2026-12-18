@@ -205,6 +205,14 @@ func (m *Manager) Available(ctx context.Context) ([]Available, error) {
 // and checks it. The row is kept on a failure (status error) so the
 // configuration can be fixed; the error then is a *CheckFailedError.
 func (m *Manager) Install(ctx context.Context, r InstallRequest) (*View, error) {
+	return m.install(ctx, r, nil)
+}
+
+// install is Install, calling beforeCreate, if set, with the new
+// instance's id just before its row is made: an error from it ends the
+// install with nothing made. The seed records the instance as its own
+// there (LOOM-349), so no instance it installs is ever left unrecorded.
+func (m *Manager) install(ctx context.Context, r InstallRequest, beforeCreate func(id string) error) (*View, error) {
 	if !ValidPluginLabel(r.Label) {
 		return nil, ErrBadLabel
 	}
@@ -242,6 +250,11 @@ func (m *Manager) Install(ctx context.Context, r InstallRequest) (*View, error) 
 		Config: plain, Secrets: secrets,
 	}
 	defer m.lock(p.ID)()
+	if beforeCreate != nil {
+		if err := beforeCreate(p.ID); err != nil {
+			return nil, err
+		}
+	}
 	if err := m.store.CreatePlugin(ctx, p); err != nil {
 		return nil, err
 	}

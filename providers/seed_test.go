@@ -3,8 +3,11 @@ package providers_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/Loomux/server/plugins"
@@ -164,6 +167,56 @@ func TestSeedMachineUnsafeChangeIsOnlyLogged(t *testing.T) {
 	}
 	if !strings.Contains(plugins.SeedSummary([]plugins.SeedAction{got}), "[not done: size small → medium") {
 		t.Errorf("summary hides the warning: %s", plugins.SeedSummary([]plugins.SeedAction{got}))
+	}
+}
+
+// crashAfterCreate is a store on which, while crashing is set, the
+// machine seed's record of what it made can't be written once a target
+// has been made: the server stopping between the create and the end of
+// the seed's run.
+type crashAfterCreate struct {
+	registry.Store
+	crashing, created atomic.Bool
+}
+
+func (s *crashAfterCreate) CreateTarget(ctx context.Context, tg *registry.Target) error {
+	err := s.Store.CreateTarget(ctx, tg)
+	if err == nil {
+		s.created.Store(true)
+	}
+	return err
+}
+
+func (s *crashAfterCreate) SetSetting(ctx context.Context, key, value string) error {
+	if key == registry.SettingMachinesSeedOwned && s.crashing.Load() && s.created.Load() {
+		return errors.New("the server stopped")
+	}
+	return s.Store.SetSetting(ctx, key, value)
+}
+
+// TestSeedMachineOwnershipSurvivesAStopAfterCreate (LOOM-349): the seed
+// records a machine as its own in the same step as making it, so a run
+// cut short after the create leaves it the seed's, not "made outside
+// the seed".
+func TestSeedMachineOwnershipSurvivesAStopAfterCreate(t *testing.T) {
+	var store *crashAfterCreate
+	h := newHarnessAt(t, nil, filepath.Join(t.TempDir(), "p.db"), "", func(s registry.Store) registry.Store {
+		store = &crashAfterCreate{Store: s}
+		return store
+	})
+	s := machineSeed(t, ccSeed)
+	store.crashing.Store(true)
+	h.m.ApplyMachineSeed(context.Background(), s, false)
+	cc := targetNamed(t, h, "cc")
+	if cc == nil {
+		t.Fatal("the seed didn't make cc")
+	}
+	store.crashing.Store(false)
+	if !slices.Contains(seedOwnedIDs(t, h), cc.ID) {
+		t.Errorf("seed-owned = %v, want cc's target %s", seedOwnedIDs(t, h), cc.ID)
+	}
+	if got := applyMachines(t, h, s, false)["cc"]; got.Do == plugins.SeedNotOurs || got.Do == plugins.SeedError {
+		t.Errorf("the run after the stop = %+v, want cc still the seed's", got)
 	}
 }
 

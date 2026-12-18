@@ -81,7 +81,7 @@ func (m *Manager) ApplyMachineSeed(ctx context.Context, s *plugins.Seed, dryRun 
 	for _, id := range ownedBefore {
 		t := exists[id]
 		if t == nil {
-			delete(owned, id) // deleted through the API since
+			delete(owned, id) // deleted through the API since, or a create that failed
 			continue
 		}
 		if listed[t.Name] {
@@ -125,7 +125,20 @@ func (m *Manager) seedMachine(ctx context.Context, mc plugins.SeedMachine, t *re
 		}
 		target := registry.Target{Name: mc.Name}
 		mc.ApplyTargetOptions(&target)
-		created, _, err := m.Create(ctx, CreateRequest{Target: target, PluginID: inst.ID, Size: mc.Size, Persistent: mc.Persistent, Egress: mc.Egress})
+		// The target is recorded as the seed's before its row is made
+		// (LOOM-349): a run cut short after the create (the server
+		// stopping) would otherwise leave it "made outside the seed"
+		// for good. An id recorded for a create that then failed names
+		// no target, and the next run drops it from the record.
+		created, _, err := m.create(ctx, CreateRequest{Target: target, PluginID: inst.ID, Size: mc.Size, Persistent: mc.Persistent, Egress: mc.Egress},
+			func(id string) error {
+				owned[id] = true
+				if err := m.saveMachineSeedOwned(ctx, owned); err != nil {
+					delete(owned, id)
+					return fmt.Errorf("record the seed's machine: %w", err)
+				}
+				return nil
+			})
 		switch {
 		case errors.Is(err, ErrPluginUnavailable):
 			// installed but not running yet (or disabled): try again
@@ -133,7 +146,6 @@ func (m *Manager) seedMachine(ctx context.Context, mc plugins.SeedMachine, t *re
 		case err != nil:
 			return fail(false, "create: %v", err)
 		}
-		owned[created.ID] = true
 		act.Detail = "target " + created.ID
 		return act, false
 	}
