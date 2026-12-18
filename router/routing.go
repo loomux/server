@@ -266,6 +266,10 @@ type DispatchOptions struct {
 	// (LOOM-123). Unless it is still the offer awaiting an answer, the
 	// message runs nothing and isn't routed.
 	ConfirmationID string
+	// persona is the persona the dispatch asked for (LOOM-350, set by
+	// WithPersona). Unexported, so a routing model, which gets these
+	// options, can neither read it nor set it.
+	persona string
 
 	// History, OpenTask and LastWorkspaceID/Name are the conversation's
 	// context (LOOM-87), filled in by the router itself — not callers —

@@ -127,6 +127,14 @@ its CLI's own flags; neither the routing model nor a prompt can set or
 override them, and a pin the CLI can't take fails the launch rather than
 run on the account's defaults. The task records what it was launched with.
 
+**Personas (LOOM-350).** A dispatch may name a persona, a named agent
+profile on the host (a Claude Code agent, a Codex profile), which the
+adapter launches with `--agent` or `--profile`. Fail-closed: the target
+must allow-list it for the agent type the turn launches (`personas`, set
+only through the target API), or nothing launches; the router and the
+message never set it, and a target's pins still apply on top
+(`docs/design/agent-personas.md`).
+
 **Target policy (LOOM-89).** Each target carries a policy saying what
 Loomux may do there: `purpose` (personal or work), `allowed_agent_types`
 (empty: all), `allow_provision`, `allow_shell` and `require_confirmation`.

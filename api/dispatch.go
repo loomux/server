@@ -49,6 +49,13 @@ type dispatchRequest struct {
 	// message answers that offer, and runs nothing if it's no longer the
 	// one awaiting an answer.
 	ConfirmationID string `json:"confirmation_id,omitempty"`
+	// Persona (LOOM-350) is optional: the persona any agent this message
+	// launches runs as, a Claude Code agent or Codex profile the target
+	// allow-lists for the agent type. Refused (400) unless some target
+	// allows it; the launch fails, and nothing runs without it, if the
+	// turn's own target and agent type don't. Never taken from the
+	// message or chosen by the router.
+	Persona string `json:"persona,omitempty"`
 }
 
 // dispatchResponse is a dispatch job as clients see it: the body of
@@ -71,10 +78,12 @@ type dispatchResponse struct {
 	// client retrying a failed answer can send it again with the same id
 	// and the server refuses it if that offer is no longer open, instead
 	// of a bare "yes" answering whichever offer is pending by then.
-	ConfirmationID string     `json:"confirmation_id,omitempty"`
-	CreatedAt      time.Time  `json:"created_at"`
-	StartedAt      *time.Time `json:"started_at,omitempty"`
-	FinishedAt     *time.Time `json:"finished_at,omitempty"`
+	ConfirmationID string `json:"confirmation_id,omitempty"`
+	// Persona is the persona the request asked for (LOOM-350), if any.
+	Persona    string     `json:"persona,omitempty"`
+	CreatedAt  time.Time  `json:"created_at"`
+	StartedAt  *time.Time `json:"started_at,omitempty"`
+	FinishedAt *time.Time `json:"finished_at,omitempty"`
 }
 
 // agentTurnStarted says, for a dispatch that failed in routing, that it
@@ -101,6 +110,7 @@ func newDispatchResponse(d *registry.Dispatch) dispatchResponse {
 		ErrorClass:       string(d.ErrorClass),
 		AgentTurnStarted: agentTurnStarted(d),
 		ConfirmationID:   d.ConfirmationID,
+		Persona:          d.Persona,
 		CreatedAt:        d.CreatedAt,
 		StartedAt:        d.StartedAt,
 		FinishedAt:       d.FinishedAt,
@@ -186,12 +196,16 @@ func (s *Server) handleDispatch(w http.ResponseWriter, r *http.Request) {
 		Message:        req.Message,
 		WorkspaceHint:  req.WorkspaceHint,
 		ConfirmationID: req.ConfirmationID,
+		Persona:        req.Persona,
 		IdempotencyKey: key,
 	}
 	// A conversation_id is a path segment everywhere else in the API, so
 	// it must be one that can be fetched back (LOOM-154).
 	if err := dreq.Validate(); err != nil {
 		writeError(w, http.StatusBadRequest, invalidRequestText(err))
+		return
+	}
+	if !s.checkDispatchPersona(r.Context(), w, req.Persona) {
 		return
 	}
 	if len(req.Message) > maxDispatchMessage {

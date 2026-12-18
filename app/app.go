@@ -257,6 +257,34 @@ func (a *App) CheckAgentArgs(agentType string, pin registry.AgentArgs) error {
 	return a.agentRegistry.CheckAgentArgs(agentType, pin)
 }
 
+// CheckPersonaAgent reports whether agentType is one this server launches
+// and can launch as a persona (LOOM-350): api.WithPersonaAgentCheck.
+func (a *App) CheckPersonaAgent(agentType string) error {
+	if !slices.Contains(a.agentTypes, agentType) {
+		return fmt.Errorf("unknown agent type %q", agentType)
+	}
+	return a.agentRegistry.CheckPersona(agentType)
+}
+
+// CheckDispatchPersona reports whether a dispatch may name persona
+// (LOOM-350): some target allow-lists it for an agent type this server
+// launches as a persona. Where the turn runs isn't known yet; the launch
+// checks that target and agent type: api.WithPersonaCheck.
+func (a *App) CheckDispatchPersona(ctx context.Context, persona string) error {
+	targets, err := a.store.ListTargets(ctx)
+	if err != nil {
+		return fmt.Errorf("app: check persona: %w", err)
+	}
+	for _, t := range targets {
+		for agentType := range t.Personas {
+			if t.AllowsPersona(agentType, persona) && a.CheckPersonaAgent(agentType) == nil {
+				return nil
+			}
+		}
+	}
+	return fmt.Errorf("%w: persona %q is not allowed on any target", registry.ErrPersonaNotAllowed, persona)
+}
+
 // TaskHolds takes, renews and releases holds on tasks (LOOM-264): the
 // orchestrator, whose Takeover, Heartbeat and Release satisfy
 // api.TaskHolds.
@@ -856,6 +884,9 @@ func build(cfg Config, agentTypes router.AgentTypeRegistry) (*App, error) {
 		}
 		if d.ConfirmationID != "" {
 			opts = append(opts, router.WithConfirmationID(d.ConfirmationID))
+		}
+		if d.Persona != "" {
+			opts = append(opts, router.WithPersona(d.Persona))
 		}
 		return rtr.Dispatch(ctx, d.ConversationID, d.Message, opts...)
 	}, dispatchOpts...)

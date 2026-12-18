@@ -86,6 +86,7 @@ func (o *Orchestrator) LaunchWithID(ctx context.Context, workspaceID, conversati
 	case registry.TaskKindAgent:
 		task.AgentType = agentType
 		task.AgentArgs = lo.agentArgs
+		task.Persona = lo.persona
 	case registry.TaskKindCommand:
 		// Only a command task records what it ran (LOOM-71): an agent's
 		// launch command carries injected credentials and is never stored.
@@ -151,6 +152,7 @@ type LaunchOption func(*launchOptions)
 
 type launchOptions struct {
 	agentArgs registry.AgentArgs
+	persona   string
 }
 
 // WithAgentArgs records the model and effort an agent task's command was
@@ -158,6 +160,13 @@ type launchOptions struct {
 // caller has already put them in the command. Ignored for other kinds.
 func WithAgentArgs(a registry.AgentArgs) LaunchOption {
 	return func(o *launchOptions) { o.agentArgs = a }
+}
+
+// WithPersona records the persona an agent task's command was built with
+// (LOOM-350), for attach-info and for a later turn's check that it asks
+// for the same one. It only records it. Ignored for other kinds.
+func WithPersona(persona string) LaunchOption {
+	return func(o *launchOptions) { o.persona = persona }
 }
 
 // SendMessage sends message as the next turn's input into a running

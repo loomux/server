@@ -344,7 +344,7 @@ or gave one the server refused.
     `SessionStore.DeleteSession`. The session's streams, waits and holds
     end with it, as on `/logout`.
   - `POST /api/v1/dispatch` — auth-gated, `{conversation_id?, message,
-    workspace_hint?}`, optional `Idempotency-Key` header (≤ 255 chars).
+    workspace_hint?, persona?}`, optional `Idempotency-Key` header (≤ 255 chars).
     Since LOOM-80 every request becomes a **dispatch job** (wraps
     `Dispatcher`, i.e. `dispatch.Service`): the job and its user message
     are stored before anything runs, and the turn runs on a server-owned
@@ -406,6 +406,21 @@ or gave one the server refused.
       that's folded into the router model's prompt as advisory context
       only; the router model (design spec §6) keeps final authority over
       which workspace a message actually goes to.
+    - `persona` (LOOM-350, `docs/design/agent-personas.md`) is optional:
+      the persona any agent this message launches runs as, a Claude Code
+      agent (`claude --agent <name>`) or a Codex profile
+      (`codex --profile <name>`) defined on the target. 1-64 letters,
+      digits, `.`, `_` or `-`, starting with a letter or digit. It fails
+      closed: `400` unless some target's `personas` allow-list names it
+      (and on a server that takes none); the job then fails with error
+      class `persona_refused`, launching nothing, if the target and
+      agent type the turn runs on don't allow it, the agent type takes
+      none, a Codex profile isn't defined there, or the conversation's
+      open task runs as another persona (or none). A turn with no
+      `persona` carries on with whatever the open task runs as. The
+      target's `agent_args` pins still apply on top of a persona. Only
+      this field sets it: never the message, never the router. Echoed on
+      the dispatch (`persona`, omitted when none).
   - `GET /api/v1/dispatches/{id}` — auth-gated (LOOM-80), one dispatch job:
     `{dispatch_id, conversation_id, status, reply?, error?, error_class?,
     agent_turn_started?, created_at, started_at?, finished_at?}`, `status`
@@ -601,7 +616,8 @@ or gave one the server refused.
     host, user}, agent_args: {model, effort}}`; `404` if the task doesn't
     exist. `agent_args` (LOOM-307) is what the task was launched with,
     `""` for what its target didn't pin; a pin changed later doesn't
-    change it. Returns stored data
+    change it. `persona` (LOOM-350) is the persona it was launched as,
+    `""` for none. Returns stored data
     as-is — no live probe of whether the tmux session is actually still
     up (matching this API's other endpoints' thin-passthrough style); a
     dead session is discovered the same way a human always would, by
@@ -931,6 +947,18 @@ or gave one the server refused.
     `400`. Only this API sets them: the router models and prompts
     can't, and a launch whose stored pin its CLI can't take fails
     rather than run on the account's defaults.
+
+    `personas` (LOOM-350, `docs/design/agent-personas.md`) allow-lists,
+    per agent type, the personas a dispatch may launch it as on the
+    target: `{"claude-code": ["reviewer"], "codex": ["review"]}`, each a
+    Claude Code agent or Codex profile defined on that host (a Codex
+    profile is `$CODEX_HOME/<name>.config.toml`). Optional; on a `PUT` an
+    omitted `personas` keeps what's stored and a given one replaces the
+    whole map (an agent type left out, or given `[]`, allows none). Every
+    target response carries it, `{}` when none is allowed. Names follow
+    the dispatch `persona` rule, at most 32 per agent type, no
+    duplicates; an agent type that isn't registered or takes no persona
+    is `400`.
 
     `GET /api/v1/targets` also answers `local_targets` (LOOM-183):
     whether this server allows targets of kind `local`. It is `false`
