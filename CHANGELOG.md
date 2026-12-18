@@ -55,8 +55,9 @@ Loomux remains pre-alpha and single-user. No database migrations since
   archiving checks for running sessions before proceeding (LOOM-318).
 - Routing failures have their own `routing_failed` error class and report
   whether an agent turn started (LOOM-319).
-- A workspace idles only after its last open task ends, and duplicate-task
-  healing marks a pane reaped only after it has gone (LOOM-325, LOOM-326).
+- Ending one task no longer sets its workspace idle while another task in
+  it is still open, and duplicate-task healing marks a pane reaped only
+  after it has gone (LOOM-325, LOOM-326).
 - The Docker plugin gives an agent image download its own bounded time,
   instead of counting it against machine creation (LOOM-347).
 - The quickstart's `.env` lines no longer write an empty
