@@ -469,6 +469,33 @@ func (p *Plugin) build(ctx context.Context, eng *engine, cfg Config, host protoc
 			return protocol.Environment{}, err
 		}
 		if rec == nil {
+			// A container with no record is a lost machine's (its record
+			// volume removed by hand): the record is always made before
+			// the container, and removed after it. ensureContainer
+			// would keep it, with its old image, size and port, so a
+			// create standing in for a recreate (the host's Retry on a
+			// machine in error, LOOM-348) would leave it running. It
+			// goes, its port kept so the address stays (a port taken by
+			// now is found at start, below); a persistent machine's data
+			// volume stays.
+			stale, err := p.inspect(ctx, eng, containerName(spec.ID))
+			if err != nil {
+				return protocol.Environment{}, err
+			}
+			if stale != nil {
+				if stale.Config.Labels[protocol.LabelInstance] != host.InstanceID {
+					return protocol.Environment{}, invalidParams("id %s belongs to another Loomux instance", spec.ID)
+				}
+				if port == 0 {
+					port = portFrom(stale.Config.Labels)
+				}
+				if err := p.removeContainer(ctx, eng, containerName(spec.ID)); err != nil {
+					return protocol.Environment{}, err
+				}
+			}
+			if err := p.removeContainer(ctx, eng, helperName(spec.ID)); err != nil {
+				return protocol.Environment{}, err
+			}
 			if rec, port, err = p.newRecord(ctx, eng, cfg, host, spec, port, created, op); err != nil {
 				return protocol.Environment{}, err
 			}

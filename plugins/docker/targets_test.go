@@ -187,6 +187,39 @@ func TestRecreateNeverBuilt(t *testing.T) {
 	}
 }
 
+// TestCreateWithNoRecordReplacesAStaleContainer (LOOM-348): a create
+// that has to make the record again (its volume removed by hand) while
+// the old container lives on makes the container again from the spec,
+// so a Retry that falls back to create doesn't leave the old image and
+// size running; the data volume stays.
+func TestCreateWithNoRecordReplacesAStaleContainer(t *testing.T) {
+	p, f := fakePlugin(t, nil)
+	if _, err := p.CreateTarget(ctx, spec("k7f3q2")); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	old := f.container("lx-k7f3q2")
+	f.mu.Lock()
+	delete(f.volumes, "lx-k7f3q2-ssh")
+	f.mu.Unlock()
+
+	re := spec("k7f3q2")
+	re.Size, re.Image = "medium", "ghcr.io/loomux/agent:new"
+	env, err := p.CreateTarget(ctx, re)
+	if err != nil || env.Status != protocol.EnvRunning || env.Size != "medium" {
+		t.Fatalf("create over a stale container = %+v, %v", env, err)
+	}
+	c := f.container("lx-k7f3q2")
+	if c == nil || c.cfg.Image != re.Image || c.cfg.HostConfig.NanoCPUs == old.cfg.HostConfig.NanoCPUs {
+		t.Fatalf("container after the create: %+v; want one with the new image and size", c)
+	}
+	if env.Address.Port != 32768 || c.ports["2222/tcp"] != 32768 {
+		t.Errorf("the machine moved: address %+v, ports %v; want the stale container's port 32768", env.Address, c.ports)
+	}
+	if f.volume("lx-k7f3q2-data") == nil {
+		t.Error("the data volume went")
+	}
+}
+
 func TestAttachCommandForSSHEngine(t *testing.T) {
 	cfg, err := parseConfig(map[string]any{"engine": "ssh://docker@host-a.example:2200", "ssh_private_key": firstTestKey(t), "bind_address": "192.0.2.5", "agent_image": "x"})
 	if err != nil {
