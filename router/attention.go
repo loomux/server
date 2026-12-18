@@ -192,7 +192,11 @@ func (r *Router) answerAttention(ctx context.Context, log *slog.Logger, task *re
 		return "", false, nil
 	}
 
-	plan, problem := planAnswer(task.Attention, parseAnswer(message))
+	prev, next := "Up", "Down"
+	if entry, err := r.agentTypes.Get(task.AgentType); err == nil {
+		prev, next = entry.optionKeys(task.Attention)
+	}
+	plan, problem := planAnswerKeys(task.Attention, parseAnswer(message), prev, next)
 	if problem != "" {
 		// Not an answer this prompt takes: say so, and keep waiting.
 		if err := r.logTurn(ctx, task.ConversationID, task.ID, message, problem); err != nil {
@@ -361,31 +365,62 @@ type answerPlan struct {
 	followUp string
 }
 
-// planAnswer works out the keys that answer a with ans. Prompts are
-// option lists with a cursor, in both Claude Code and Codex, so an
-// option is chosen by moving the cursor to it and pressing Enter. A
-// non-empty problem is the reply when ans isn't an answer a takes.
+// planAnswer is planAnswerKeys with the cursor moved by Up and Down.
 func planAnswer(a *registry.Attention, ans attentionAnswer) (plan answerPlan, problem string) {
-	find := func(prefix string) int {
-		for i, o := range a.Options {
-			if strings.HasPrefix(strings.ToLower(o.Label), prefix) {
-				return i
+	return planAnswerKeys(a, ans, "Up", "Down")
+}
+
+// Option labels, lower-cased prefixes: what approves, what denies, and
+// the option that takes the user's own words. Claude Code and Codex say
+// "Yes"/"No" and "Type something"; opencode (LOOM-301) "Allow once" and
+// "Reject" on a permission, "Type your own answer" on a question. Each
+// list is tried in order: an option with the first prefix wins over one
+// with the second.
+var (
+	approveLabels  = []string{"yes", "allow once"}
+	denyLabels     = []string{"no", "reject"}
+	ownWordsLabels = []string{"type something", "type your own"}
+)
+
+// hasLabelPrefix reports whether label (lower-cased) starts with one of
+// prefixes.
+func hasLabelPrefix(label string, prefixes []string) bool {
+	for _, p := range prefixes {
+		if strings.HasPrefix(label, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// planAnswerKeys works out the keys that answer a with ans. Prompts are
+// option lists with a cursor, in Claude Code, Codex and opencode, so an
+// option is chosen by moving the cursor to it with prev/next and
+// pressing Enter. A non-empty problem is the reply when ans isn't an
+// answer a takes.
+func planAnswerKeys(a *registry.Attention, ans attentionAnswer, prev, next string) (plan answerPlan, problem string) {
+	find := func(prefixes []string) int {
+		for _, p := range prefixes {
+			for i, o := range a.Options {
+				if strings.HasPrefix(strings.ToLower(o.Label), p) {
+					return i
+				}
 			}
 		}
 		return -1
 	}
 	choose := func(i int) []keyStep {
-		return append(moveCursor(a.Selected, i), keyStep{key: "Enter"})
+		return append(moveCursorKeys(a.Selected, i, prev, next), keyStep{key: "Enter"})
 	}
 	deny := func() []keyStep {
-		if i := find("no"); i >= 0 {
+		if i := find(denyLabels); i >= 0 {
 			return choose(i)
 		}
 		return []keyStep{{key: "Escape"}}
 	}
 	switch ans.kind {
 	case answerApprove:
-		i := find("yes")
+		i := find(approveLabels)
 		if i < 0 {
 			return plan, "That prompt has no option to approve. Pick one by its number."
 		}
@@ -397,18 +432,18 @@ func planAnswer(a *registry.Attention, ans attentionAnswer) (plan answerPlan, pr
 			return plan, fmt.Sprintf("There's no option %d. Pick one from 1 to %d.", ans.option, len(a.Options))
 		}
 		label := strings.ToLower(a.Options[ans.option-1].Label)
-		if strings.HasPrefix(label, "type something") {
+		if hasLabelPrefix(label, ownWordsLabels) {
 			return plan, "Type your answer instead of picking that option."
 		}
 		return answerPlan{answer: "option " + strconv.Itoa(ans.option), steps: choose(ans.option - 1),
-			settle: strings.HasPrefix(label, "no")}, ""
+			settle: hasLabelPrefix(label, denyLabels)}, ""
 	}
 	switch a.Kind {
 	case registry.AttentionTrust:
 		return plan, `Answer "approve" to trust the folder or "deny".`
 	case registry.AttentionQuestion:
-		if i := find("type something"); i >= 0 {
-			steps := append(moveCursor(a.Selected, i), keyStep{text: ans.text}, keyStep{key: "Enter"})
+		if i := find(ownWordsLabels); i >= 0 {
+			steps := append(moveCursorKeys(a.Selected, i, prev, next), keyStep{text: ans.text}, keyStep{key: "Enter"})
 			return answerPlan{answer: "reply", steps: steps}, ""
 		}
 		return answerPlan{answer: "reply", steps: []keyStep{{key: "Escape"}}, settle: true, followUp: ans.text}, ""
@@ -418,15 +453,15 @@ func planAnswer(a *registry.Attention, ans attentionAnswer) (plan answerPlan, pr
 	return answerPlan{answer: "reply", steps: deny(), settle: true, followUp: ans.text}, ""
 }
 
-// moveCursor is the arrow keys that move a prompt's cursor from option
-// from to option to.
-func moveCursor(from, to int) []keyStep {
+// moveCursorKeys is the keys, prev and next, that move a prompt's
+// cursor from option from to option to.
+func moveCursorKeys(from, to int, prev, next string) []keyStep {
 	var steps []keyStep
 	for ; from < to; from++ {
-		steps = append(steps, keyStep{key: "Down"})
+		steps = append(steps, keyStep{key: next})
 	}
 	for ; from > to; from-- {
-		steps = append(steps, keyStep{key: "Up"})
+		steps = append(steps, keyStep{key: prev})
 	}
 	return steps
 }

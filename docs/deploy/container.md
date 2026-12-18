@@ -285,7 +285,11 @@ argument). It's a JSON object keyed by agent type, e.g.
 malformed value, an unknown key, or an unknown agent type is a startup
 error. Defaults and what each flag permits: `agents/README.md`. The
 effective profile per agent type is logged at startup as
-`agent launch profile`.
+`agent launch profile`. `LOOMUX_AGENT_TYPES` registers opt-in agent types
+beside `claude-code` and `codex`, comma-separated; the only one today is
+`opencode` (LOOM-301). Unset, nothing changes: an opt-in agent type isn't
+probed on targets or offered to the routing model. An unknown name is a
+startup error.
 
 **Notifications (LOOM-102, optional):** `LOOMUX_NTFY_URL` and
 `LOOMUX_NTFY_TOPIC` (both or neither) turn on an ntfy notification when a

@@ -12,7 +12,7 @@ sets). Never edit the target's own agent config (`~/.claude/settings.json`,
 
 ## Completion hooks (LOOM-75)
 
-Both agents are `completion.TierMarker`: a turn is finished when
+Every agent is `completion.TierMarker`: a turn is finished when
 `$LOOMUX_MARKER_PATH` exists on the target. The adapter injects the hook
 that creates it:
 
@@ -20,6 +20,7 @@ that creates it:
 |---|---|---|---|
 | `claude-code` | `--settings '{"hooks":{"Stop":[…]}}'` | `Stop` (each finished turn) | Layered over the user's settings for this process only. The user's own hooks still run. |
 | `codex` | `-c 'notify=["sh","-c","…","loomux-notify"]'` | notify event `agent-turn-complete` | Replaces the user's own `notify` program for this process only. |
+| `opencode` (opt-in) | none: a launch setup writes a plugin and sets `OPENCODE_CONFIG_CONTENT` | the top-level session's `session.execution.*` end | Plugin file in the marker directory; merged over the user's config for this process only. See [opencode](#opencode-loom-301-opt-in). |
 
 The marker directory is created by the router before launch: a per-user
 `0700` directory on the target, or the configured `LOOMUX_MARKER_DIR`
@@ -144,3 +145,97 @@ Unknown keys and unknown agent types fail startup, so a typo can't leave
 the default posture in force. The effective profiles are logged at
 startup (`agent launch profile`). Per-target overrides (a stricter
 posture on a shared host than on a dedicated one) are LOOM-89.
+
+## opencode (LOOM-301, opt-in)
+
+`OpenCode()` is the `opencode` agent type: opencode's interactive TUI in
+the pane, so a person can attach and steer it like the others. It is
+**opt-in**: `app.OptionalAgentTypes` holds it, and it is registered only
+when `LOOMUX_AGENT_TYPES=opencode` is set. Without that nothing changes:
+targets aren't probed for it and the routing model isn't offered it. Its
+description tells the routing model to pick it only when the user asks for
+opencode by name.
+
+Launch, for each task:
+
+```
+sh -c '<launch setup>' loomux-launch /abs/opencode --standalone --prompt='<first message>'
+```
+
+- **Completion: a plugin, not a flag.** opencode has no `Stop` hook and
+  takes no hook on its command line; its 2.x server loads plugins from
+  directories its config names. So the launch runs a small setup script
+  (`router.AgentType.LaunchSetup`) in the pane first. It writes
+  `opencode_plugin.js` to `<marker dir>/opencode-plugin/server.js` (the
+  marker directory is the target user's own, 0700; the file is written to
+  a temp name and renamed, and left alone when unchanged, because opencode
+  watches its plugin files and would reload it in every running
+  opencode), then exports
+  `OPENCODE_CONFIG_CONTENT={"plugin":["<that dir>"]}` and
+  `OPENCODE_DISABLE_AUTOUPDATE=1` and execs opencode. opencode merges that
+  config over the user's own, so their own plugins and providers still
+  load, and nothing of theirs is written. A setup that can't write the
+  plugin, or a marker path that can't go into JSON as it is, exits with an
+  error instead of running opencode without its completion signal.
+- **The plugin** subscribes to opencode's event stream. When a top-level
+  session's execution ends (`session.execution.succeeded`, `.failed` or
+  `.interrupted`), it saves `{"last_assistant_message": …, "outcome": …}`
+  beside the marker (`LastMessageKey` is `last_assistant_message`) and
+  then creates the marker, the same contract as the other hooks. A
+  subagent session's own end never counts. A top-level session ending
+  while a subagent still runs isn't the end either: the subagent's result
+  wakes the session again, and its next end is. An interrupt (a rejected
+  permission, Escape) always ends the turn.
+- **`--standalone`** runs opencode's server inside the launched process.
+  Without it the TUI attaches to the user's shared background service,
+  which neither loads this launch's plugin nor sees `LOOMUX_MARKER_PATH`.
+- **First message:** opencode's positional argument is the directory to
+  start in, so the first message goes in `--prompt=<message>`
+  (`LaunchProfile.PromptFlag`), one word, so a message starting with `-`
+  stays the flag's value. Later turns are typed into the pane.
+- **Blocked:** `DetectOpenCodePrompt` reads opencode's own prompts off the
+  pane: a permission request (`△ Permission required`, choices in a row:
+  `Allow once  Always allow  Reject`, keys `⇆ select  enter confirm`) and
+  its question tool (`Questions`, numbered options, the last
+  `Type your own answer`, keys `↑↓ select  enter submit`). Both become
+  needs-attention. `OptionKeys` moves the permission row with Left/Right;
+  "approve" picks `Allow once`, "deny" picks `Reject` (which interrupts
+  opencode's turn, so the plugin ends it). The screens it is tested
+  against, `testdata/opencode-*.txt`, were captured from opencode 2.5.1.
+  A plain capture keeps no colour, so the selected option is taken to be
+  the first, as on a fresh prompt.
+- **Wedged:** if no marker ever comes (the plugin didn't load), the usual
+  bounds end the turn: no pane change for `NoProgressTimeout`, or
+  `MaxTurnDuration`. The pane is left to attach to.
+- **Interrupt:** opencode stops a running turn on a *second* Escape (the
+  first shows "esc again to interrupt"), and two sent back to back read as
+  one sequence, so `InterruptKeys` is `Escape, Escape` and the router
+  pauses 300 ms between keys.
+- **Permissions:** no flags by default: opencode's own permission rules,
+  from the target user's opencode config, decide, and an `ask` rule stops
+  at a prompt Loomux surfaces. Never `--auto` by default: it approves
+  everything not explicitly denied, with no sandbox or classifier, the
+  "skip everything" posture ruled out on 2026-10-04. An operator can opt in
+  with `LOOMUX_AGENT_PROFILES={"opencode":{"permission_args":["--auto"]}}`.
+  opencode has no flag for a stricter posture, so on a target whose
+  `permission_mode` is `accept-edits` or `manual` it doesn't launch
+  (`LaunchProfile.StrictModes`, error `permission mode not supported`).
+- **No model pin:** the TUI has no `--model` or effort flag (only
+  `opencode run -m` does), so a target's `agent_args` pin for opencode
+  fails the launch rather than run unpinned. The model is whatever the
+  target user's opencode config picks.
+- **Sign-in:** the probe runs `opencode auth list` (a row per credential,
+  `… stored` or `… environment`; nothing at all when signed out). Sign-in
+  opens `opencode auth login` for a person to finish.
+- **Version floor 2.5.1**, the release this was verified on (2026-12-18):
+  the plugin needs opencode 2.x's plugin API (`setup(ctx)`,
+  `ctx.event.subscribe`) and its `session.execution.*` events.
+
+`TestOpenCode_LiveTUI` drives a real opencode in tmux through the real
+launch setup: a first turn from `--prompt`, a typed second turn, a
+permission prompt read off the pane and rejected, and a long turn
+interrupted with `InterruptKeys`, each ended by the plugin's marker. It
+spends a few model calls, so it runs only with `LOOMUX_TEST_OPENCODE=1`
+(`LOOMUX_TEST_OPENCODE_MODEL=provider/model` picks the model). The plugin's
+own logic is tested under Node (`TestOpenCode_PluginSignalsTurnEnds`,
+skipped without `node`).

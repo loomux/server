@@ -6,6 +6,7 @@
 package router
 
 import (
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -89,6 +90,64 @@ type AgentType struct {
 	// Install, if set, is how to put the CLI on a target that lacks it —
 	// offered to the user, and run only on their explicit confirmation.
 	Install *AgentInstall
+	// LaunchSetup, if set, is a fixed POSIX shell script the pane runs
+	// just before the CLI, in the same process environment (LOOM-301):
+	// the launch becomes `sh -c LaunchSetup loomux-launch <cli> <args…>`,
+	// and the script ends by exec'ing "$@". It sees the LOOMUX_* env vars
+	// and can export more for the CLI. For a CLI whose completion hook
+	// can't be passed on its command line (opencode loads plugins only
+	// from files). Like CompletionHookArgs it must not change the
+	// target's own agent config. A script that can't set up the hook
+	// must exit non-zero rather than exec the CLI without it: the pane's
+	// exit fails the turn at once, where a CLI with no hook would only
+	// time out. Empty means the CLI is run directly.
+	LaunchSetup string
+	// OptionKeys, if set, are the keys that move a prompt's cursor to the
+	// previous and next option, for prompt a (LOOM-301: opencode lays its
+	// permission choices out in a row). nil means Up and Down.
+	OptionKeys func(a *registry.Attention) (prev, next string)
+}
+
+// launchSetupName is $0 of a LaunchSetup script: what ps shows for the
+// shell until it execs the CLI.
+const launchSetupName = "loomux-launch"
+
+// withLaunchSetup wraps launch, an already shell-quoted CLI invocation,
+// in the agent type's LaunchSetup script, if it has one.
+func (at AgentType) withLaunchSetup(launch string) string {
+	if at.LaunchSetup == "" {
+		return launch
+	}
+	return "sh -c " + shellQuote(at.LaunchSetup) + " " + launchSetupName + " " + launch
+}
+
+// optionKeys are the keys that move a's cursor back and forward.
+func (at AgentType) optionKeys(a *registry.Attention) (prev, next string) {
+	if at.OptionKeys != nil {
+		if prev, next = at.OptionKeys(a); prev != "" && next != "" {
+			return prev, next
+		}
+	}
+	return "Up", "Down"
+}
+
+// ErrPermissionModeUnsupported: the target's permission mode is one the
+// agent type has no flags for (LOOM-301), so it isn't launched there
+// rather than run with a looser posture than the target asks for.
+var ErrPermissionModeUnsupported = errors.New("permission mode not supported")
+
+// checkPermissionMode reports whether the agent type can run under a
+// target's permission mode: with StrictModes, only a mode its
+// PermissionModes lists (or none) can; otherwise every mode can, a
+// missing one using PermissionArgs.
+func (at AgentType) checkPermissionMode(mode string) error {
+	if mode == "" || !at.Profile.StrictModes {
+		return nil
+	}
+	if _, ok := at.Profile.PermissionModes[mode]; !ok {
+		return fmt.Errorf("%w: %q", ErrPermissionModeUnsupported, mode)
+	}
+	return nil
 }
 
 // AuthCheck asks an agent CLI whether it is signed in (LOOM-86): the
@@ -225,8 +284,9 @@ func (at AgentType) permissionArgs(mode string) []string {
 // permission args, the target's pinned args (pinnedArgs, LOOM-307), its
 // trust args for workspaceDir, StartupArgs,
 // CompletionHookArgs, then — when the profile passes the first prompt as
-// an argument and there is one — "--" and the prompt. "--" keeps a
-// message that starts with "-" from being read as a flag.
+// an argument and there is one — "--" and the prompt, or the profile's
+// PromptFlag=prompt. "--" keeps a message that starts with "-" from
+// being read as a flag.
 func (at AgentType) launchCommand(workspaceDir, prompt, permissionMode string, pinned []string) string {
 	args := append([]string{}, at.permissionArgs(permissionMode)...)
 	args = append(args, pinned...)
@@ -236,7 +296,13 @@ func (at AgentType) launchCommand(workspaceDir, prompt, permissionMode string, p
 	args = append(args, at.StartupArgs...)
 	args = append(args, at.CompletionHookArgs...)
 	if at.Profile.PromptAsArg && prompt != "" {
-		args = append(args, "--", prompt)
+		if at.Profile.PromptFlag != "" {
+			// One word, "--prompt=<message>": a message that starts with
+			// "-" stays the flag's value.
+			args = append(args, at.Profile.PromptFlag+"="+prompt)
+		} else {
+			args = append(args, "--", prompt)
+		}
 	}
 
 	var b strings.Builder

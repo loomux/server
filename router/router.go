@@ -1318,8 +1318,11 @@ func AsksUser(reply string) bool {
 	return false
 }
 
+// interruptKeyGap is the pause between an agent type's interrupt keys.
+const interruptKeyGap = 300 * time.Millisecond
+
 // interruptAgent sends the agent-type's interrupt keys to task's pane,
-// best effort: a failure is logged, not returned.
+// interruptKeyGap apart, best effort: a failure is logged, not returned.
 func (r *Router) interruptAgent(ctx context.Context, task *registry.Task) {
 	entry, err := r.agentTypes.Get(task.AgentType)
 	if err != nil || len(entry.InterruptKeys) == 0 {
@@ -1330,7 +1333,17 @@ func (r *Router) interruptAgent(ctx context.Context, task *registry.Task) {
 		r.logger.Error("agent not interrupted", "task_id", task.ID, "error", err)
 		return
 	}
-	for _, key := range entry.InterruptKeys {
+	for i, key := range entry.InterruptKeys {
+		if i > 0 {
+			// Two keys sent back to back can reach the TUI as one escape
+			// sequence; opencode's second Escape must arrive on its own
+			// (LOOM-301).
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(interruptKeyGap):
+			}
+		}
 		if err := exec.SendKey(ctx, task.TmuxSession, key); err != nil {
 			r.logger.Error("agent not interrupted", "task_id", task.ID, "error", err)
 			return
@@ -1616,13 +1629,16 @@ func (r *Router) launchAgent(ctx context.Context, workspaceID, conversationID, a
 	if err != nil {
 		return nil, false, fmt.Errorf("router: dispatch: target %q pins agent_args[%q]: %w", target.Name, agentType, err)
 	}
+	if err := entry.checkPermissionMode(target.PermissionMode); err != nil {
+		return nil, false, fmt.Errorf("router: dispatch: target %q: %s: %w", target.Name, agentType, err)
+	}
 	r.trustWorkspace(ctx, target, ws, entry)
 
 	prompt := ""
 	if entry.Profile.PromptAsArg {
 		prompt = message
 	}
-	launch := withResolvedBinary(entry.launchCommand(ws.Path, prompt, target.PermissionMode, pinned), entry.Binary, resolvedPath)
+	launch := entry.withLaunchSetup(withResolvedBinary(entry.launchCommand(ws.Path, prompt, target.PermissionMode, pinned), entry.Binary, resolvedPath))
 	task, err = r.orch.LaunchWithID(ctx, workspaceID, conversationID, registry.TaskKindAgent, agentType, taskID,
 		prefix+envPrefix+launch, orchestrator.WithAgentArgs(pin))
 	if err != nil {
