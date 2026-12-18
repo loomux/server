@@ -164,14 +164,23 @@ func (r *Router) reconcileTask(ctx context.Context, t *registry.Task) error {
 	log := r.logger.With("task_id", t.ID, "workspace_id", t.WorkspaceID, "task_kind", string(t.Kind))
 	if t.Kind == registry.TaskKindOneShot {
 		// Its run belonged to a dispatch of the previous process (LOOM-351);
-		// nothing collects its output now. Its process is bounded on the
-		// target by its own timeout.
+		// nothing collects its output now. It is failed, then its process
+		// is stopped and its files removed, best effort: on a target
+		// without timeout(1), loomuxd is all that bounds it (review of
+		// #608).
 		if err := r.orch.Fail(ctx, t.ID, t.Status, registry.TaskFailure{Class: registry.ErrorClassSessionLost,
 			Reason: "loomuxd restarted while the one-shot ran; its output was not collected"}); err != nil {
 			log.Error("task not reconciled", "error", err)
 			return nil
 		}
 		log.Info("failed a one-shot task a restart cut off")
+		if exec, err := r.executorFor(ctx, t); err != nil {
+			log.Warn("one-shot not stopped after the restart", "error", err)
+		} else if jobDir, err := r.oneShotJobDir(ctx, exec, t.ID); err != nil {
+			log.Warn("one-shot not stopped after the restart", "error", err)
+		} else {
+			r.abandonOneShot(ctx, log, exec, jobDir)
+		}
 		return nil
 	}
 	exec, err := r.executorFor(ctx, t)

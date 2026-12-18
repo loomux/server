@@ -97,21 +97,21 @@ session is guarded:
   interrupts it, never asks the target whether its session lives.
 - the reaper marks it reaped without a session to kill.
 - startup reconciliation fails one a previous loomuxd left running
-  (`session_lost`, "its output was not collected"), and never resumes its
-  dispatch.
+  (`session_lost`, "its output was not collected"), then stops its
+  process (TERM, then KILL) and removes its directory, best effort; it
+  never resumes its dispatch.
+- a start call that fails (a cancel, a dropped connection) may have
+  started the run anyway: it is stopped and its directory removed.
 
 ## Not covered
 
-- After a loomuxd restart mid-run, the process goes on to its own
-  `timeout(1)` limit and its directory stays under the marker directory;
-  its output is not collected.
+- After a loomuxd restart mid-run, its output is not collected. Its
+  process is stopped at startup, but only if the target answers then;
+  otherwise it runs to its own `timeout(1)` limit (none without it) and
+  its directory stays.
 - A target without `timeout(1)` relies on loomuxd's own limit, TERM and
   KILL; if loomuxd is gone, nothing bounds the run. Without it, KILL
   reaches the agent's process but not processes it started.
 - The prompt file stays in the run's directory (0600, in a 0700 directory)
-  while it runs; it is removed with the directory, except after a restart
-  (above).
-- Stopping a run that no dispatch drives (after a restart) fails its task
-  but cannot signal the process: there is no record of it but the
-  directory.
+  while it runs; it is removed with the directory.
 - The limit is the server's (30 minutes), not per request.

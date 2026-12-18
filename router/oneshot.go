@@ -227,12 +227,6 @@ func (r *Router) runOneShot(ctx context.Context, workspaceID, conversationID, ag
 	if err != nil {
 		return "", fmt.Errorf("router: dispatch: %w", err)
 	}
-	dir := r.markerDir
-	if dir == "" {
-		if dir, err = completion.ResolveMarkerDir(ctx, exec, ""); err != nil {
-			return "", fmt.Errorf("router: dispatch: %w", err)
-		}
-	}
 
 	id := uuid.NewString()
 	env, err := r.writeAgentEnv(ctx, workspaceID, id, secrets)
@@ -266,11 +260,18 @@ func (r *Router) runOneShot(ctx context.Context, workspaceID, conversationID, ag
 		return "", fmt.Errorf("router: dispatch: launch: %w", err)
 	}
 	log = log.With("task_id", task.ID)
-	jobDir := dir + "/oneshot-" + task.ID
+	jobDir, err := r.oneShotJobDir(ctx, exec, task.ID)
+	if err != nil {
+		return "", fmt.Errorf("router: dispatch: %w", err)
+	}
 	limit := r.oneShotTimeout
 
 	// Started: the agent sources the env file and deletes it itself.
 	if out, err := exec.RunOnce(ctx, oneShotStartScript(jobDir, ws.Path, oneShotPrefix(env.source, envPrefix, launch), prompt, limit+oneShotKillAfter)); err != nil {
+		// The target may have started it before the call failed (a cancel,
+		// a dropped connection): stopped and removed, best effort (review
+		// of #608).
+		r.abandonOneShot(ctx, log, exec, jobDir)
 		// Never wrapped: the error quotes the script, prompt and all.
 		msg := "router: dispatch: could not start the one-shot on the target"
 		if line, _, _ := strings.Cut(strings.TrimSpace(out), "\n"); line != "" {
@@ -376,6 +377,28 @@ func (r *Router) stopOneShot(ctx context.Context, log *slog.Logger, exec targets
 	}
 }
 
+// oneShotJobDir is where taskID's run keeps its files on exec's target:
+// under the marker directory.
+func (r *Router) oneShotJobDir(ctx context.Context, exec targets.TargetExecutor, taskID string) (string, error) {
+	dir := r.markerDir
+	if dir == "" {
+		var err error
+		if dir, err = completion.ResolveMarkerDir(ctx, exec, ""); err != nil {
+			return "", err
+		}
+	}
+	return dir + "/oneshot-" + taskID, nil
+}
+
+// abandonOneShot stops a run nobody will collect, if it runs, and removes
+// its files, best effort, whatever ctx's state.
+func (r *Router) abandonOneShot(ctx context.Context, log *slog.Logger, exec targets.TargetExecutor, jobDir string) {
+	r.stopOneShot(ctx, log, exec, jobDir)
+	if _, err := exec.RunOnce(context.WithoutCancel(ctx), "rm -rf "+shellQuote(jobDir)); err != nil {
+		log.Warn("one-shot files not removed", "error", err)
+	}
+}
+
 // oneShotStopScript is stopOneShot's script: TERM, wait up to wait for rc,
 // then KILL.
 func oneShotStopScript(jobDir string, wait time.Duration) string {
@@ -401,8 +424,14 @@ func (r *Router) collectOneShot(ctx context.Context, exec targets.TargetExecutor
 		return "", "", errors.New("could not read the one-shot's output on the target")
 	}
 	output = r.redactAllSecrets(ctx, out)
+	// Cut if what is kept is over the bound, or if the read hit its own
+	// limit: redaction can shrink a read that stopped short of the end
+	// (review of #608).
+	readAll := len(out) < registry.MaxOneShotOutput+oneShotRedactMargin
 	if len(output) > registry.MaxOneShotOutput {
 		output = trimPartialRune(output[:registry.MaxOneShotOutput]) + oneShotTruncatedNote
+	} else if !readAll {
+		output += oneShotTruncatedNote
 	}
 	if failed {
 		tail, err := exec.RunOnce(ctx, `tail -c `+strconv.Itoa(oneShotStderrTail+oneShotRedactMargin)+` `+shellQuote(jobDir+"/err")+` 2>/dev/null || true`)

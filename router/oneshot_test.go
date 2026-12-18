@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"github.com/google/uuid"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -41,6 +42,7 @@ type oneShotTarget struct {
 	stdout   string
 	stderr   string
 	killed   bool
+	startErr error
 	removed  bool
 	commands []string
 }
@@ -52,7 +54,7 @@ func (o *oneShotTarget) runOnce(command string) (string, error) {
 	switch {
 	case strings.Contains(command, `mkdir -p "$D"`):
 		o.started = command
-		return "", nil
+		return "", o.startErr
 	case strings.HasPrefix(command, "cat ") && strings.Contains(command, "/rc'"):
 		o.polls++
 		if o.finishAt >= 0 && o.polls > o.finishAt {
@@ -60,8 +62,14 @@ func (o *oneShotTarget) runOnce(command string) (string, error) {
 		}
 		return "", nil
 	case strings.HasPrefix(command, "head -c "):
+		if n := byteCount(command); n < len(o.stdout) {
+			return o.stdout[:n], nil
+		}
 		return o.stdout, nil
 	case strings.HasPrefix(command, "tail -c "):
+		if n := byteCount(command); n < len(o.stderr) {
+			return o.stderr[len(o.stderr)-n:], nil
+		}
 		return o.stderr, nil
 	case strings.Contains(command, "kill -TERM"):
 		o.killed = true
@@ -340,14 +348,18 @@ func TestReconcileTasks_OneShot(t *testing.T) {
 	if _, run := r.ResumeDispatch(ctx, &registry.Dispatch{ID: "d1", ConversationID: "conv-1"}); run != nil {
 		t.Error("ResumeDispatch would resume a one-shot")
 	}
-	asked := 0
+	var asked []string
 	exec.set(func() {
-		exec.runOnce = func(command string) (string, error) { asked++; return "", nil }
+		exec.runOnce = func(command string) (string, error) { asked = append(asked, command); return "", nil }
 	})
 	r.ReconcileTasks(ctx, leftRunning(t, r), nil)
 	assertFailed(t, mustTask(t, store, task.ID), registry.ErrorClassSessionLost, "output was not collected")
-	if asked != 0 || len(exec.sessions) != 0 {
-		t.Errorf("the target was asked %d times / sessions %d; want neither", asked, len(exec.sessions))
+	// Its process is stopped and its files removed (review of #608), and
+	// no tmux session is asked about.
+	all := strings.Join(asked, "\n")
+	if !strings.Contains(all, "kill -TERM") || !strings.Contains(all, "rm -rf ") || !strings.Contains(all, "oneshot-one-shot-1") ||
+		len(exec.sessions) != 0 {
+		t.Errorf("target asked %q, sessions %d; want the run stopped and removed", asked, len(exec.sessions))
 	}
 }
 
@@ -459,5 +471,50 @@ func TestDispatch_OneShotRedactsBeforeCutting(t *testing.T) {
 		if task.Status == registry.TaskStatusFailed && strings.Contains(task.OutputTail, secret[len(secret)-6:]) {
 			t.Errorf("stderr tail keeps the secret's end: %q", task.OutputTail[:40])
 		}
+	}
+}
+
+func byteCount(command string) int {
+	f := strings.Fields(command)
+	n, _ := strconv.Atoi(f[2])
+	return n
+}
+
+// A start call that fails may have started the run anyway (a cancel, a
+// dropped connection): it is stopped and its files removed (review of
+// #608).
+func TestDispatch_OneShotStartFailureStopsTheRun(t *testing.T) {
+	target := &oneShotTarget{finishAt: 0, rc: "0", startErr: errors.New("connection reset")}
+	store, ws, _, r := oneShotRouter(t, oneShotAgent(), target)
+	if _, err := r.Dispatch(context.Background(), "conv-1", "review", router.WithOneShot()); err == nil ||
+		!strings.Contains(err.Error(), "could not start the one-shot") {
+		t.Fatalf("Dispatch = %v, want a start failure", err)
+	}
+	if !target.killed || !target.removed {
+		t.Errorf("killed %v, removed %v; want the run stopped and removed", target.killed, target.removed)
+	}
+	if task := oneShotTasks(t, store, ws.ID)[0]; task.Status != registry.TaskStatusFailed {
+		t.Errorf("task = %s, want failed", task.Status)
+	}
+}
+
+// Redaction can shrink a read that stopped short of the end below the
+// bound: the reply still says it was cut (review of #608).
+func TestDispatch_OneShotCutNoteSurvivesRedaction(t *testing.T) {
+	const secret = "sk-ONESHOT-repeated-secret-0123456789"
+	stdout := strings.Repeat(secret+" ", (registry.MaxOneShotOutput+(64<<10))/len(secret)+10)
+	target := &oneShotTarget{finishAt: 0, rc: "0", stdout: stdout}
+	store, _, _, r := oneShotRouter(t, oneShotAgent(), target)
+	if err := store.CreateCredential(context.Background(), &registry.Credential{
+		ID: uuid.NewString(), Name: "MY_TOKEN", Value: secret,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	reply, err := r.Dispatch(context.Background(), "conv-1", "review", router.WithOneShot())
+	if err != nil {
+		t.Fatalf("Dispatch: %v", err)
+	}
+	if len(reply) >= registry.MaxOneShotOutput || !strings.HasSuffix(reply, "[output cut at 128 KiB]") || strings.Contains(reply, secret) {
+		t.Errorf("reply is %d bytes ending %q; want it short of the bound, redacted and marked cut", len(reply), reply[len(reply)-40:])
 	}
 }
