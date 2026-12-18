@@ -55,7 +55,8 @@ func TestEntrypointUtilityRunsSkipSSH(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, args := range [][]string{
-		{"-hash-password"}, {"loomuxd", "-hash-password"}, {"--hash-password"},
+		{"-hash-password"}, {"loomuxd", "-hash-password"}, {"--hash-password"}, {"-hash-password=true"},
+		{"-message", "hi", "-hash-password"}, {"-message=hi", "-version"},
 		{"-version"}, {"-help"}, {"agents", "list"}, {"loomuxd", "agents", "list"},
 	} {
 		for _, from := range []string{src, filepath.Join(t.TempDir(), "absent")} {
@@ -67,6 +68,24 @@ func TestEntrypointUtilityRunsSkipSSH(t *testing.T) {
 			if _, err := os.Stat(filepath.Join(home, ".ssh")); !os.IsNotExist(err) {
 				t.Errorf("%v: made ~/.ssh (%v)", args, err)
 			}
+		}
+	}
+}
+
+// Runs that start the server (or dispatch with -message) keep the SSH
+// set-up, however the utility flags appear in them.
+func TestEntrypointServerRunsKeepSSH(t *testing.T) {
+	absent := filepath.Join(t.TempDir(), "absent")
+	for _, args := range [][]string{
+		{}, {"-message", "hi"}, {"-hash-password=false", "-message", "hi"}, {"-message", "-hash-password"},
+		{"-message", "hi", "--", "-version"}, {"stray", "-version"},
+	} {
+		stdout, stderr, _ := runEntrypoint(t, absent, args...)
+		if !strings.Contains(stderr, "no hand-written SSH config installed") {
+			t.Errorf("%q: stderr %q, want the SSH step's line", args, stderr)
+		}
+		if want := strings.TrimRight("loomuxd "+strings.Join(args, " "), " ") + "\n"; strings.TrimRight(stdout, " \n")+"\n" != want {
+			t.Errorf("%q: stdout %q, want %q", args, stdout, want)
 		}
 	}
 }

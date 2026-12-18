@@ -45,6 +45,8 @@ const seedAfterInstance = "after its plugin instance"
 // machines not made because their plugin instance isn't there or
 // running yet, which a later ApplyMachineSeed may complete.
 func (m *Manager) ApplyMachineSeed(ctx context.Context, s *plugins.Seed, dryRun bool) (actions []plugins.SeedAction, pending bool) {
+	m.seedMu.Lock()
+	defer m.seedMu.Unlock()
 	owned, err := m.machineSeedOwned(ctx)
 	if err != nil {
 		return []plugins.SeedAction{{Do: plugins.SeedError, Detail: err.Error()}}, true

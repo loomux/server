@@ -136,6 +136,10 @@ type Manager struct {
 	// warnedSizes is each plugin/size name warnDroppedSize has logged.
 	warnMu      sync.Mutex
 	warnedSizes map[string]bool
+
+	// seedMu runs one seed application at a time: each reads, then
+	// writes, the record of what the seed made (LOOM-349).
+	seedMu sync.Mutex
 }
 
 // NewManager makes a Manager over store and the plugin manager.

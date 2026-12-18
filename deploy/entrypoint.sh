@@ -34,12 +34,37 @@ fi
 
 # A one-shot utility (hashing a password, the version, the help, the
 # agents client) reaches no target: it gets no SSH set-up, and so prints
-# nothing of its own around the utility's output (LOOM-349).
-case "${1:-}" in
--hash-password | --hash-password | -version | --version | -h | -help | --help | agents)
+# nothing of its own around the utility's output (LOOM-349). The flags
+# are read as loomuxd's flag package reads them: up to the first
+# argument that isn't a flag, a flag that takes a value consuming the
+# next argument unless given as -flag=value, and a boolean one set by
+# -flag or -flag=true (1, t, T, TRUE, True).
+utility=""
+if [ "${1:-}" = agents ]; then
+	utility=1
+fi
+value=""
+for arg in "$@"; do
+	if [ -n "${value}" ]; then
+		value=""
+		continue
+	fi
+	case "${arg}" in
+	--) break ;;
+	-message | --message | -conversation | --conversation | -workspace-hint | --workspace-hint) value=1 ;;
+	-hash-password | --hash-password | -version | --version | -h | --h | -help | --help) utility=1 ;;
+	-hash-password=* | --hash-password=* | -version=* | --version=*)
+		case "${arg#*=}" in
+		1 | t | T | true | TRUE | True) utility=1 ;;
+		esac
+		;;
+	-*) ;;
+	*) break ;;
+	esac
+done
+if [ -n "${utility}" ]; then
 	exec "${LOOMUXD}" "$@"
-	;;
-esac
+fi
 
 if [ -d "${SSH_SRC}" ]; then
 	mkdir -p "${SSH_DIR}"

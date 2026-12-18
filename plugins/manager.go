@@ -141,6 +141,10 @@ type Manager struct {
 	checks    map[string]protocol.CheckResult
 	secrets   map[string][]string    // every secret value configured in this process, for redaction
 	locks     map[string]*sync.Mutex // the lifecycle lock per plugin id
+
+	// seedMu runs one seed application at a time: each reads, then
+	// writes, the record of what the seed made (LOOM-349).
+	seedMu sync.Mutex
 }
 
 // NewManager makes a Manager over store and catalog. host is what every

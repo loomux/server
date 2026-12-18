@@ -252,6 +252,8 @@ type SeedAction struct {
 // anything was made (their plugin isn't in the catalog yet: a sidecar
 // still starting), which a later ApplySeed may complete.
 func (m *Manager) ApplySeed(ctx context.Context, s *Seed, dryRun bool) (actions []SeedAction, pending bool) {
+	m.seedMu.Lock()
+	defer m.seedMu.Unlock()
 	owned, err := m.seedOwned(ctx)
 	if err != nil {
 		return []SeedAction{{Do: SeedError, Detail: err.Error()}}, true
