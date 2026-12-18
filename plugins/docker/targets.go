@@ -428,6 +428,13 @@ func (p *Plugin) ensureContainer(ctx context.Context, eng *engine, cfg Config, h
 	return p.inspect(ctx, eng, containerName(spec.ID))
 }
 
+// containerMatches reports whether have runs what want would: the
+// image, the CPUs and the memory a size gives.
+func containerMatches(have *containerInspect, want containerCreate) bool {
+	return have.Config.Image == want.Image && have.HostConfig.NanoCPUs == want.HostConfig.NanoCPUs &&
+		have.HostConfig.Memory == want.HostConfig.Memory
+}
+
 // startContainer starts a container; one already running is fine.
 func (p *Plugin) startContainer(ctx context.Context, eng *engine, name string) error {
 	if err := eng.post(ctx, "/containers/"+name+"/start", nil, nil, nil); err != nil {
@@ -472,12 +479,14 @@ func (p *Plugin) build(ctx context.Context, eng *engine, cfg Config, host protoc
 			// A container with no record is a lost machine's (its record
 			// volume removed by hand): the record is always made before
 			// the container, and removed after it. ensureContainer
-			// would keep it, with its old image, size and port, so a
-			// create standing in for a recreate (the host's Retry on a
-			// machine in error, LOOM-348) would leave it running. It
-			// goes, its port kept so the address stays (a port taken by
-			// now is found at start, below); a persistent machine's data
-			// volume stays.
+			// would keep it, so a create standing in for a recreate (the
+			// host's Retry on a machine in error, LOOM-348) would leave
+			// its old image and size running: one that isn't what spec
+			// asks for goes. One that is stays, with an ephemeral
+			// machine's data (a start remaking a lost record). Either
+			// way its port is kept, so the address stays (a port taken
+			// by now is found at start, below), and another Loomux
+			// instance's container is refused.
 			stale, err := p.inspect(ctx, eng, containerName(spec.ID))
 			if err != nil {
 				return protocol.Environment{}, err
@@ -489,12 +498,11 @@ func (p *Plugin) build(ctx context.Context, eng *engine, cfg Config, host protoc
 				if port == 0 {
 					port = portFrom(stale.Config.Labels)
 				}
-				if err := p.removeContainer(ctx, eng, containerName(spec.ID)); err != nil {
-					return protocol.Environment{}, err
+				if size, ok := cfg.size(spec.Size); ok && !containerMatches(stale, containerFor(spec, size, cfg, host.InstanceID, port)) {
+					if err := p.removeContainer(ctx, eng, containerName(spec.ID)); err != nil {
+						return protocol.Environment{}, err
+					}
 				}
-			}
-			if err := p.removeContainer(ctx, eng, helperName(spec.ID)); err != nil {
-				return protocol.Environment{}, err
 			}
 			if rec, port, err = p.newRecord(ctx, eng, cfg, host, spec, port, created, op); err != nil {
 				return protocol.Environment{}, err

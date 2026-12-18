@@ -741,6 +741,51 @@ func TestCreateReplacesALostRecordsStalePod(t *testing.T) {
 	if _, err := cs.CoreV1().PersistentVolumeClaims(testNS).Get(ctx, "lx-abc123-data", metav1.GetOptions{}); err != nil {
 		t.Errorf("the data claim: %v", err)
 	}
+
+	// Repeatable: a create cut short after making the record (the
+	// Secret is there) still replaces a pod that doesn't match.
+	stale := spec("abc123")
+	if _, err := p.RecreateTarget(ctx, "abc123", stale); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.CreateTarget(ctx, re); err != nil {
+		t.Fatalf("create with the record there: %v", err)
+	}
+	if pod, _ := cs.CoreV1().Pods(testNS).Get(ctx, "lx-abc123", metav1.GetOptions{}); pod.Spec.Containers[0].Image != re.Image {
+		t.Errorf("pod image = %s, want %s", pod.Spec.Containers[0].Image, re.Image)
+	}
+
+	// Another instance's pod is refused, not deleted.
+	loseRecord()
+	pod, _ = cs.CoreV1().Pods(testNS).Get(ctx, "lx-abc123", metav1.GetOptions{})
+	pod.Labels[protocol.LabelInstance] = "another-instance"
+	if _, err := cs.CoreV1().Pods(testNS).Update(ctx, pod, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	before := podDeletes()
+	if _, err := p.CreateTarget(ctx, stale); rpcCode(err) != rpc.CodeInvalidParams {
+		t.Errorf("create over another instance's pod: %v", err)
+	}
+	if n := podDeletes(); n != before {
+		t.Error("another instance's pod was deleted")
+	}
+}
+
+// podMatches tells sizes apart by disk too: two sizes with the same CPU
+// and memory are different pods.
+func TestPodMatchesComparesDisk(t *testing.T) {
+	cfg := Config{AgentImage: "x", Timezone: "UTC"}
+	sp := spec("abc123")
+	sp.Persistent = false
+	small := protocol.Size{Name: "small", CPU: "1", Memory: "2Gi", Disk: "10Gi"}
+	big := small
+	big.Disk = "50Gi"
+	if !podMatches(podFor(sp, small, cfg, testInstance), podFor(sp, small, cfg, testInstance)) {
+		t.Error("a pod doesn't match itself")
+	}
+	if podMatches(podFor(sp, small, cfg, testInstance), podFor(sp, big, cfg, testInstance)) {
+		t.Error("pods with different disks match")
+	}
 }
 
 func TestCreateRefusesBadSpecs(t *testing.T) {

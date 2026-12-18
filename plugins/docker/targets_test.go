@@ -220,6 +220,34 @@ func TestCreateWithNoRecordReplacesAStaleContainer(t *testing.T) {
 	}
 }
 
+// A start remaking a lost record (the host's create after not_found)
+// keeps a container that is what the spec asks for, and with it an
+// ephemeral machine's data (LOOM-348 review).
+func TestCreateWithNoRecordKeepsAMatchingContainer(t *testing.T) {
+	p, f := fakePlugin(t, nil)
+	sp := spec("eph1")
+	sp.Persistent = false
+	if _, err := p.CreateTarget(ctx, sp); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	old := f.container("lx-eph1")
+	anon := append([]string{}, old.anon...)
+	f.mu.Lock()
+	delete(f.volumes, "lx-eph1-ssh")
+	f.mu.Unlock()
+	env, err := p.CreateTarget(ctx, sp)
+	if err != nil || env.Status != protocol.EnvRunning {
+		t.Fatalf("create over a matching container = %+v, %v", env, err)
+	}
+	c := f.container("lx-eph1")
+	if c != old || !slices.Equal(c.anon, anon) || len(anon) != 1 {
+		t.Errorf("the container was made again (anonymous volumes %v, were %v)", c.anon, anon)
+	}
+	if env.Address.Port != 32768 {
+		t.Errorf("address = %+v, want port 32768", env.Address)
+	}
+}
+
 func TestAttachCommandForSSHEngine(t *testing.T) {
 	cfg, err := parseConfig(map[string]any{"engine": "ssh://docker@host-a.example:2200", "ssh_private_key": firstTestKey(t), "bind_address": "192.0.2.5", "agent_image": "x"})
 	if err != nil {
