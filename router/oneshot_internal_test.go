@@ -186,3 +186,53 @@ func TestOneShotStop_KillsWhatIgnoresTerm(t *testing.T) {
 		t.Fatal("the process outlived the stop")
 	}
 }
+
+// A run given up on while its start was still running on the target
+// (review of #608, round 3): a start that finds the abandoned mark runs
+// nothing, and the abandon steps stop one that did start, keeping the
+// mark and removing the rest.
+func TestOneShotAbandon_RealShell(t *testing.T) {
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("no sh")
+	}
+	run := func(script string) error {
+		cmd := exec.Command(sh)
+		cmd.Stdin = strings.NewReader("{\n" + script + "\n} </dev/null\n")
+		return cmd.Run()
+	}
+	dir := t.TempDir()
+
+	early := filepath.Join(dir, "early")
+	ran := filepath.Join(dir, "ran")
+	if err := os.MkdirAll(early, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(early, "abandoned"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := run(oneShotStartScript(early, dir, oneShotPrefix("", "", "touch "+shellQuote(ran)), "p", time.Minute)); err == nil {
+		t.Error("a start marked abandoned succeeded")
+	}
+	time.Sleep(200 * time.Millisecond)
+	if _, err := os.Stat(ran); err == nil {
+		t.Error("a start marked abandoned ran the agent")
+	}
+
+	late := filepath.Join(dir, "late")
+	if err := run(oneShotStartScript(late, dir, oneShotPrefix("", "", "sleep 60"), "p", time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	// abandonOneShot's three steps, as it runs them.
+	d := shellQuote(late)
+	for _, step := range []string{"mkdir -p " + d + " && : >" + d + "/abandoned", oneShotStopScript(late, 20*time.Second),
+		"cd " + d + " && rm -f prompt out err pid pid.tmp rc rc.tmp"} {
+		if err := run(step); err != nil {
+			t.Fatalf("%q: %v", step, err)
+		}
+	}
+	entries, _ := os.ReadDir(late)
+	if len(entries) != 1 || entries[0].Name() != "abandoned" {
+		t.Errorf("left in the run's directory: %v; want only the mark", entries)
+	}
+}

@@ -101,7 +101,11 @@ session is guarded:
   process (TERM, then KILL) and removes its directory, best effort; it
   never resumes its dispatch.
 - a start call that fails (a cancel, a dropped connection) may have
-  started the run anyway: it is stopped and its directory removed.
+  started the run anyway, or may still be starting it on the target: the
+  run is marked `abandoned` (before its `pid` is read), stopped, and its
+  files removed. The start script checks the mark after writing `pid`,
+  so a start still running stops its own agent. The directory stays,
+  holding only the mark.
 
 ## Not covered
 
@@ -115,3 +119,8 @@ session is guarded:
 - The prompt file stays in the run's directory (0600, in a 0700 directory)
   while it runs; it is removed with the directory.
 - The limit is the server's (30 minutes), not per request.
+- Redaction reads 64 KiB past each cut. A vault value split by more
+  whitespace than that (the redactor matches values with whitespace
+  inside them) across a cut could leave a fragment in what is kept.
+- A run given up on leaves its directory holding only the `abandoned`
+  mark, which nothing removes yet.

@@ -74,7 +74,7 @@ func (o *oneShotTarget) runOnce(command string) (string, error) {
 	case strings.Contains(command, "kill -TERM"):
 		o.killed = true
 		return "", nil
-	case strings.HasPrefix(command, "rm -rf "):
+	case strings.HasPrefix(command, "rm -rf ") || strings.Contains(command, "rm -f prompt"):
 		o.removed = true
 		return "", nil
 	}
@@ -357,7 +357,7 @@ func TestReconcileTasks_OneShot(t *testing.T) {
 	// Its process is stopped and its files removed (review of #608), and
 	// no tmux session is asked about.
 	all := strings.Join(asked, "\n")
-	if !strings.Contains(all, "kill -TERM") || !strings.Contains(all, "rm -rf ") || !strings.Contains(all, "oneshot-one-shot-1") ||
+	if !strings.Contains(all, "kill -TERM") || !strings.Contains(all, "rm -f prompt") || !strings.Contains(all, "oneshot-one-shot-1'/abandoned") ||
 		len(exec.sessions) != 0 {
 		t.Errorf("target asked %q, sessions %d; want the run stopped and removed", asked, len(exec.sessions))
 	}

@@ -149,14 +149,18 @@ func oneShotStartScript(jobDir, dir, command, prompt string, limit time.Duration
 	return "umask 077\n" +
 		"D=" + d + "\n" +
 		`mkdir -p "$D" || exit 1` + "\n" +
+		`[ -e "$D/abandoned" ] && exit 1` + "\n" +
 		`cat >"$D/prompt" <<'` + terminator + "' || exit 1\n" + prompt + "\n" + terminator + "\n" +
 		"cd " + shellQuote(dir) + " || exit 1\n" +
 		"T=\n" +
 		`if command -v timeout >/dev/null 2>&1; then T="timeout -k ` + kill + " " + secs + `"; fi` + "\n" +
 		"(\n" +
 		"  " + command + ` <"$D/prompt" >"$D/out" 2>"$D/err" &` + "\n" +
-		`  echo $! >"$D/pid.tmp" && mv -f "$D/pid.tmp" "$D/pid"` + "\n" +
-		"  wait $!\n" +
+		"  p=$!\n" +
+		// Given up on while starting (abandonOneShot marks that before it
+		// reads pid), or pid not recorded: the run stops itself.
+		`  if ! { echo "$p" >"$D/pid.tmp" && mv -f "$D/pid.tmp" "$D/pid"; } || [ -e "$D/abandoned" ]; then kill -TERM "$p" 2>/dev/null; fi` + "\n" +
+		`  wait "$p"` + "\n" +
 		`  echo $? >"$D/rc.tmp" && mv -f "$D/rc.tmp" "$D/rc"` + "\n" +
 		`) </dev/null >/dev/null 2>&1 &` + "\n" +
 		"i=0\n" +
@@ -391,10 +395,18 @@ func (r *Router) oneShotJobDir(ctx context.Context, exec targets.TargetExecutor,
 }
 
 // abandonOneShot stops a run nobody will collect, if it runs, and removes
-// its files, best effort, whatever ctx's state.
+// its files, best effort, whatever ctx's state. It marks the run
+// abandoned before it reads pid, and the start script checks the mark
+// after it writes pid: so a start still running on the target when its
+// call failed is stopped either here or by itself (review of #608,
+// round 3). The directory and the mark stay, for that start to see.
 func (r *Router) abandonOneShot(ctx context.Context, log *slog.Logger, exec targets.TargetExecutor, jobDir string) {
+	d := shellQuote(jobDir)
+	if _, err := exec.RunOnce(context.WithoutCancel(ctx), "mkdir -p "+d+" && : >"+d+"/abandoned"); err != nil {
+		log.Warn("one-shot not marked abandoned", "error", err)
+	}
 	r.stopOneShot(ctx, log, exec, jobDir)
-	if _, err := exec.RunOnce(context.WithoutCancel(ctx), "rm -rf "+shellQuote(jobDir)); err != nil {
+	if _, err := exec.RunOnce(context.WithoutCancel(ctx), "cd "+d+" && rm -f prompt out err pid pid.tmp rc rc.tmp"); err != nil {
 		log.Warn("one-shot files not removed", "error", err)
 	}
 }
