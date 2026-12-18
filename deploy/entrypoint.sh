@@ -37,12 +37,22 @@ fi
 # nothing of its own around the utility's output (LOOM-349). The flags
 # are read as loomuxd's flag package reads them: up to the first
 # argument that isn't a flag, a flag that takes a value consuming the
-# next argument unless given as -flag=value, and a boolean one set by
-# -flag or -flag=true (1, t, T, TRUE, True).
-utility=""
+# next argument unless given as -flag=value, a boolean one set by -flag
+# or -flag=true (1, t, T, TRUE, True) and the last of its values the
+# one that counts, and -h or -help asking for the help whatever follows.
+truthy() {
+	case "$1" in
+	1 | t | T | true | TRUE | True) return 0 ;;
+	esac
+	return 1
+}
+agents=""
 if [ "${1:-}" = agents ]; then
-	utility=1
+	agents=1
 fi
+hash=""
+version=""
+help=""
 value=""
 for arg in "$@"; do
 	if [ -n "${value}" ]; then
@@ -52,17 +62,16 @@ for arg in "$@"; do
 	case "${arg}" in
 	--) break ;;
 	-message | --message | -conversation | --conversation | -workspace-hint | --workspace-hint) value=1 ;;
-	-hash-password | --hash-password | -version | --version | -h | --h | -help | --help) utility=1 ;;
-	-hash-password=* | --hash-password=* | -version=* | --version=*)
-		case "${arg#*=}" in
-		1 | t | T | true | TRUE | True) utility=1 ;;
-		esac
-		;;
+	-hash-password | --hash-password) hash=1 ;;
+	-hash-password=* | --hash-password=*) if truthy "${arg#*=}"; then hash=1; else hash=""; fi ;;
+	-version | --version) version=1 ;;
+	-version=* | --version=*) if truthy "${arg#*=}"; then version=1; else version=""; fi ;;
+	-h | --h | -help | --help | -h=* | --h=* | -help=* | --help=*) help=1 ;;
 	-*) ;;
 	*) break ;;
 	esac
 done
-if [ -n "${utility}" ]; then
+if [ -n "${agents}${hash}${version}${help}" ]; then
 	exec "${LOOMUXD}" "$@"
 fi
 

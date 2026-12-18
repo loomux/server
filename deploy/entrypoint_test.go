@@ -57,6 +57,7 @@ func TestEntrypointUtilityRunsSkipSSH(t *testing.T) {
 	for _, args := range [][]string{
 		{"-hash-password"}, {"loomuxd", "-hash-password"}, {"--hash-password"}, {"-hash-password=true"},
 		{"-message", "hi", "-hash-password"}, {"-message=hi", "-version"},
+		{"-version=false", "-version"}, {"-hash-password=false", "-help"},
 		{"-version"}, {"-help"}, {"agents", "list"}, {"loomuxd", "agents", "list"},
 	} {
 		for _, from := range []string{src, filepath.Join(t.TempDir(), "absent")} {
@@ -79,6 +80,7 @@ func TestEntrypointServerRunsKeepSSH(t *testing.T) {
 	for _, args := range [][]string{
 		{}, {"-message", "hi"}, {"-hash-password=false", "-message", "hi"}, {"-message", "-hash-password"},
 		{"-message", "hi", "--", "-version"}, {"stray", "-version"},
+		{"-version", "-version=false"}, {"-hash-password", "--hash-password=0"},
 	} {
 		stdout, stderr, _ := runEntrypoint(t, absent, args...)
 		if !strings.Contains(stderr, "no hand-written SSH config installed") {
