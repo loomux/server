@@ -4,13 +4,15 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 )
 
-// LOOM-351: the start script runs the agent detached, with stdin closed
-// and no terminal, its stdout and stderr to files, and records its exit
+// LOOM-351: the start script runs the agent detached, with the prompt as
+// its stdin (a file: no terminal, nothing written to it later, and not on
+// the command line), its stdout and stderr to files, and records its exit
 // status last. Run here by a real sh against a stand-in CLI.
 func TestOneShotStartScript_RealShell(t *testing.T) {
 	sh, err := exec.LookPath("sh")
@@ -28,7 +30,7 @@ func TestOneShotStartScript_RealShell(t *testing.T) {
 	script := `#!/bin/sh
 pwd
 printf 'args:'; for a in "$@"; do printf ' [%s]' "$a"; done; echo
-if [ -t 0 ]; then echo "stdin: tty"; else echo "stdin: $(cat | wc -c) bytes"; fi
+if [ -t 0 ]; then echo "stdin: tty"; else echo "stdin: [$(cat)]"; fi
 echo "task: $LOOMUX_TASK_ID"
 echo "progress on stderr" >&2
 exit 3
@@ -37,8 +39,12 @@ exit 3
 		t.Fatal(err)
 	}
 	job := filepath.Join(dir, "job")
-	launch := shellQuote(cli) + " exec -- " + shellQuote("review; $(touch "+filepath.Join(dir, "pwned")+")")
-	start := oneShotStartScript(job, ws, oneShotPrefix("", "LOOMUX_TASK_ID='t-1' ", launch), time.Minute)
+	prompt := "review; $(touch " + filepath.Join(dir, "pwned") + ")\n'quoted' \"too\" `x`\nLOOMUX_PROMPT_end"
+	launch := shellQuote(cli) + " exec -"
+	start := oneShotStartScript(job, ws, oneShotPrefix("", "LOOMUX_TASK_ID='t-1' ", launch), prompt, time.Minute)
+	if strings.Contains(launch, "review") {
+		t.Fatal("the prompt is on the command line")
+	}
 	cmd := exec.Command(sh)
 	cmd.Stdin = strings.NewReader("{\n" + start + "\n} </dev/null\n")
 	if out, err := cmd.CombinedOutput(); err != nil {
@@ -58,8 +64,7 @@ exit 3
 	}
 	out, _ := os.ReadFile(filepath.Join(job, "out"))
 	errOut, _ := os.ReadFile(filepath.Join(job, "err"))
-	for _, want := range []string{ws + "\n", "args: [exec] [--] [review; $(touch " + filepath.Join(dir, "pwned") + ")]",
-		"stdin: 0 bytes", "task: t-1"} {
+	for _, want := range []string{ws + "\n", "args: [exec] [-]\n", "stdin: [" + prompt + "]", "task: t-1"} {
 		if !strings.Contains(string(out), want) {
 			t.Errorf("stdout = %q, want it to contain %q", out, want)
 		}
@@ -86,12 +91,13 @@ func TestOneShotCommand(t *testing.T) {
 		PermissionArgs:  []string{"--permission-mode", "auto"},
 		PermissionModes: map[string][]string{"manual": {"--permission-mode", "manual"}},
 	}}
-	got := at.oneShotCommand("-- --model fable", "manual", []string{"--agent", "reviewer", "--model", "opus"})
-	want := `claude '-p' '--output-format' 'text' '--permission-mode' 'manual' '--agent' 'reviewer' '--model' 'opus' '--' '-- --model fable'`
+	got := at.oneShotCommand("manual", []string{"--agent", "reviewer", "--model", "opus"})
+	want := `claude '-p' '--output-format' 'text' '--permission-mode' 'manual' '--agent' 'reviewer' '--model' 'opus'`
 	if got != want {
 		t.Errorf("command = %s\nwant      %s", got, want)
 	}
-	if got := at.oneShotCommand("x", "", nil); !strings.Contains(got, `'--permission-mode' 'auto'`) {
+	at.OneShot.StdinArgs = []string{"-"}
+	if got := at.oneShotCommand("", nil); !strings.HasSuffix(got, `'--permission-mode' 'auto' '-'`) {
 		t.Errorf("default permission args missing: %s", got)
 	}
 }
@@ -134,24 +140,49 @@ func TestOneShotStop_RealShell(t *testing.T) {
 			t.Fatalf("%v: %s", err, out)
 		}
 	}
-	run(oneShotStartScript(job, dir, oneShotPrefix("", "", "sleep 60"), time.Minute))
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		if _, err := os.Stat(filepath.Join(job, "pid")); err == nil {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
+	run(oneShotStartScript(job, dir, oneShotPrefix("", "", "sleep 60"), "", time.Minute))
+	// The start returns only once pid is there (review of #608).
+	if pid, err := os.ReadFile(filepath.Join(job, "pid")); err != nil || strings.TrimSpace(string(pid)) == "" {
+		t.Fatalf("pid right after the start = %q, %v", pid, err)
 	}
 	start := time.Now()
-	run(`p=$(cat ` + shellQuote(job+"/pid") + ` 2>/dev/null) && [ -n "$p" ] && kill -TERM "$p" 2>/dev/null; true`)
-	var rc []byte
-	for time.Since(start) < 10*time.Second {
-		if rc, err = os.ReadFile(filepath.Join(job, "rc")); err == nil {
-			break
-		}
-		time.Sleep(20 * time.Millisecond)
+	run(oneShotStopScript(job, 20*time.Second))
+	rc, err := os.ReadFile(filepath.Join(job, "rc"))
+	if code := strings.TrimSpace(string(rc)); err != nil || code == "" || code == "0" {
+		t.Fatalf("rc = %q, %v; want the stopped run's non-zero status, there when the stop returns", rc, err)
 	}
-	if code := strings.TrimSpace(string(rc)); code == "" || code == "0" {
-		t.Fatalf("rc = %q, %v; want the stopped run's non-zero status", rc, err)
+	if took := time.Since(start); took > 10*time.Second {
+		t.Errorf("stopping a run that honours TERM took %s", took)
+	}
+}
+
+// A run that ignores TERM (with no timeout(1) to KILL it) is KILLed once
+// the stop has waited (review of #608).
+func TestOneShotStop_KillsWhatIgnoresTerm(t *testing.T) {
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("no sh")
+	}
+	job := t.TempDir()
+	stubborn := exec.Command(sh, "-c", `trap "" TERM; while :; do sleep 1; done`)
+	if err := stubborn.Start(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- stubborn.Wait() }()
+	if err := os.WriteFile(filepath.Join(job, "pid"), []byte(strconv.Itoa(stubborn.Process.Pid)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(sh)
+	cmd.Stdin = strings.NewReader(oneShotStopScript(job, 2*time.Second))
+	out, err := cmd.CombinedOutput()
+	if err != nil || !strings.Contains(string(out), "loomux: killed") {
+		t.Errorf("stop = %q, %v; want it to report the KILL", out, err)
+	}
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		_ = stubborn.Process.Kill()
+		t.Fatal("the process outlived the stop")
 	}
 }

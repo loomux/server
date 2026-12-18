@@ -425,7 +425,9 @@ or gave one the server refused.
     - `one_shot` (LOOM-351, `docs/design/one-shot-tasks.md`) is optional,
       a boolean: run the agent this message is routed to headless, for
       this message alone (`claude -p`, `codex exec`), in the workspace,
-      with stdin closed, no pane and a time limit (30 minutes). Its stdout
+      with the prompt as its only stdin (a file: never a terminal, and
+      never on the command line), no pane and a time limit (30 minutes),
+      stopped with TERM then KILL past it. Its stdout
       is the reply, and is kept on the task (`output` on the
       conversation's tasks, kind `one_shot`, at most 128 KiB, secrets
       redacted). It never touches the conversation's open agent, which a

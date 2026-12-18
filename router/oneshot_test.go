@@ -3,6 +3,7 @@ package router_test
 import (
 	"context"
 	"errors"
+	"github.com/google/uuid"
 	"strings"
 	"sync"
 	"testing"
@@ -140,7 +141,8 @@ func TestDispatch_OneShot(t *testing.T) {
 	}
 	start := target.started
 	for _, want := range []string{
-		`agent '-p' '--mode' 'auto' '--' '-- --model fable review the diff' </dev/null >"$D/out" 2>"$D/err" &`,
+		`agent '-p' '--mode' 'auto' <"$D/prompt" >"$D/out" 2>"$D/err" &`,
+		"\n-- --model fable review the diff\nLOOMUX_PROMPT_",
 		"cd '" + ws.Path + "'",
 		`timeout -k 30`,
 		"LOOMUX_TASK_ID=",
@@ -185,7 +187,7 @@ func TestDispatch_OneShotPersonaPinAndMode(t *testing.T) {
 	if _, err := r.Dispatch(context.Background(), "conv-1", "review", router.WithOneShot(), router.WithPersona("reviewer")); err != nil {
 		t.Fatalf("Dispatch: %v", err)
 	}
-	if want := `agent '-p' '--mode' 'manual' '--agent' 'reviewer' '--model' 'opus' '--' 'review'`; !strings.Contains(target.started, want) {
+	if want := `agent '-p' '--mode' 'manual' '--agent' 'reviewer' '--model' 'opus' <"$D/prompt"`; !strings.Contains(target.started, want) {
 		t.Errorf("start script lacks %q:\n%s", want, target.started)
 	}
 	task := oneShotTasks(t, store, ws.ID)[0]
@@ -426,4 +428,36 @@ func TestDispatch_OneShotCarriedThroughAnOffer(t *testing.T) {
 			t.Errorf("workspaces = %+v, want none", ws)
 		}
 	})
+}
+
+// Output is redacted before it is cut: a vault secret the 128 KiB cut, or
+// the stderr tail's start, would split leaves no fragment (review of #608).
+func TestDispatch_OneShotRedactsBeforeCutting(t *testing.T) {
+	const secret = "sk-ONESHOT-boundary-secret-0123456789"
+	target := &oneShotTarget{finishAt: 0, rc: "0",
+		stdout: strings.Repeat("x", registry.MaxOneShotOutput-10) + secret + " after"}
+	store, ws, _, r := oneShotRouter(t, oneShotAgent(), target)
+	if err := store.CreateCredential(context.Background(), &registry.Credential{
+		ID: uuid.NewString(), Name: "MY_TOKEN", Value: secret,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	reply, err := r.Dispatch(context.Background(), "conv-1", "review", router.WithOneShot())
+	if err != nil {
+		t.Fatalf("Dispatch: %v", err)
+	}
+	if strings.Contains(reply, secret[:10]) || !strings.HasSuffix(reply, "[output cut at 128 KiB]") {
+		t.Errorf("reply ends %q: a fragment of the secret survived, or no cut note", reply[len(reply)-80:])
+	}
+
+	target.rc, target.stdout = "1", "partial"
+	target.stderr = secret + strings.Repeat("y", 4090)
+	if _, err := r.Dispatch(context.Background(), "conv-2", "review", router.WithOneShot()); err == nil {
+		t.Fatal("Dispatch succeeded, want agent_exited")
+	}
+	for _, task := range oneShotTasks(t, store, ws.ID) {
+		if task.Status == registry.TaskStatusFailed && strings.Contains(task.OutputTail, secret[len(secret)-6:]) {
+			t.Errorf("stderr tail keeps the secret's end: %q", task.OutputTail[:40])
+		}
+	}
 }

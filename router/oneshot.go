@@ -29,16 +29,23 @@ import (
 // connection: a review takes minutes, longer than a single RunOnce may
 // last (targets' 2-minute bound), and a dropped connection mustn't lose
 // it. Its files live in a private directory under the marker directory
-// (completion.ResolveMarkerDir, 0700): out (stdout), err (stderr), pid
-// and rc (the exit status, written last, by rename).
+// (completion.ResolveMarkerDir, 0700): prompt (the agent's stdin), out
+// (stdout), err (stderr), pid and rc (the exit status, written last, by
+// rename).
+//
+// The prompt is the agent's stdin, a file: never a command-line argument,
+// which ps shows every user on the target (review of #608), and never a
+// terminal or a pipe anyone writes to.
 
 // OneShotArgs is how an agent type's CLI runs one prompt headless and
-// prints its reply on stdout (LOOM-351). The prompt follows "--" as one
-// argument.
+// prints its reply on stdout (LOOM-351). It reads the prompt from stdin.
 type OneShotArgs struct {
 	// Args follow LaunchTemplate and select the headless form, e.g.
 	// Claude Code's ["-p", "--output-format", "text"] or Codex's ["exec"].
 	Args []string
+	// StdinArgs end the command and tell the CLI its prompt is on stdin,
+	// e.g. Codex's ["-"]; Claude Code's -p reads stdin with none.
+	StdinArgs []string
 	// PermissionArgs and PermissionModes are as LaunchProfile's, in the
 	// headless form's own flags (codex exec takes a sandbox, no approval
 	// policy: nobody is there to approve).
@@ -57,6 +64,13 @@ const (
 	oneShotKillAfter = 30 * time.Second
 	// oneShotStderrTail bounds the stderr kept for a failed run.
 	oneShotStderrTail = 4 << 10
+	// oneShotRedactMargin is read past what is kept, so output is redacted
+	// before it is cut: a secret the cut would split still matches whole
+	// (review of #608).
+	oneShotRedactMargin = 64 << 10
+	// oneShotStopWait is how long stopping a run waits for it to end after
+	// its TERM before a KILL: past timeout(1)'s own KILL, when it has one.
+	oneShotStopWait = oneShotKillAfter + 15*time.Second
 	// oneShotTruncatedNote ends output cut at registry.MaxOneShotOutput.
 	oneShotTruncatedNote = "\n\n[output cut at 128 KiB]"
 )
@@ -99,13 +113,14 @@ func (at AgentType) oneShotPermissionArgs(mode string) []string {
 
 // oneShotCommand is the headless invocation: LaunchTemplate, the one-shot
 // args, its permission args for permissionMode, flags (a persona's and a
-// pin's, launchFlags), then "--" and the prompt, each shell-quoted. No
-// completion hook: the process exiting is the signal.
-func (at AgentType) oneShotCommand(prompt, permissionMode string, flags []string) string {
+// pin's, launchFlags), then StdinArgs, each shell-quoted. The prompt is
+// not on it: the run's stdin. No completion hook: the process exiting is
+// the signal.
+func (at AgentType) oneShotCommand(permissionMode string, flags []string) string {
 	args := append([]string{}, at.OneShot.Args...)
 	args = append(args, at.oneShotPermissionArgs(permissionMode)...)
 	args = append(args, flags...)
-	args = append(args, "--", prompt)
+	args = append(args, at.OneShot.StdinArgs...)
 	var b strings.Builder
 	b.WriteString(at.LaunchTemplate)
 	for _, arg := range args {
@@ -115,27 +130,40 @@ func (at AgentType) oneShotCommand(prompt, permissionMode string, flags []string
 	return b.String()
 }
 
-// oneShotStartScript starts command detached in dir with stdin closed, its
-// stdout and stderr to files in jobDir, under the target's timeout(1)
-// when it has one, and returns at once. rc is written last, by rename,
-// with the exit status; pid is the process to signal to stop it (timeout,
-// which passes the signal on, or the agent itself).
-func oneShotStartScript(jobDir, dir, command string, limit time.Duration) string {
+// oneShotStartScript writes prompt to a file in jobDir (0600, in a 0700
+// directory, from a quoted heredoc, so it is only ever data) and starts
+// command detached in dir with that file as its stdin, its stdout and
+// stderr to files in jobDir, under the target's timeout(1) when it has
+// one. It returns once pid is written (review of #608: a stop must find
+// it), or fails. rc is written last, by rename, with the exit status; pid
+// is the process to signal to stop it (timeout, which passes the signal
+// on, or the agent itself).
+func oneShotStartScript(jobDir, dir, command, prompt string, limit time.Duration) string {
 	d := shellQuote(jobDir)
 	secs := strconv.Itoa(int(limit.Seconds()))
 	kill := strconv.Itoa(int(oneShotKillAfter.Seconds()))
+	terminator := "LOOMUX_PROMPT_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	for strings.Contains(prompt, terminator) {
+		terminator = "LOOMUX_PROMPT_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	}
 	return "umask 077\n" +
 		"D=" + d + "\n" +
 		`mkdir -p "$D" || exit 1` + "\n" +
+		`cat >"$D/prompt" <<'` + terminator + "' || exit 1\n" + prompt + "\n" + terminator + "\n" +
 		"cd " + shellQuote(dir) + " || exit 1\n" +
 		"T=\n" +
 		`if command -v timeout >/dev/null 2>&1; then T="timeout -k ` + kill + " " + secs + `"; fi` + "\n" +
 		"(\n" +
-		"  " + command + ` </dev/null >"$D/out" 2>"$D/err" &` + "\n" +
-		`  echo $! >"$D/pid"` + "\n" +
+		"  " + command + ` <"$D/prompt" >"$D/out" 2>"$D/err" &` + "\n" +
+		`  echo $! >"$D/pid.tmp" && mv -f "$D/pid.tmp" "$D/pid"` + "\n" +
 		"  wait $!\n" +
 		`  echo $? >"$D/rc.tmp" && mv -f "$D/rc.tmp" "$D/rc"` + "\n" +
-		`) </dev/null >/dev/null 2>&1 &` + "\n"
+		`) </dev/null >/dev/null 2>&1 &` + "\n" +
+		"i=0\n" +
+		`while [ ! -s "$D/pid" ]; do` + "\n" +
+		`  i=$((i+1)); [ "$i" -gt 100 ] && { echo "loomux: the one-shot didn't start" >&2; exit 1; }` + "\n" +
+		"  sleep 0.1 2>/dev/null || sleep 1\n" +
+		"done\n"
 }
 
 // oneShotPrefix puts $T (timeout(1), when the target has it) in front of
@@ -227,7 +255,7 @@ func (r *Router) runOneShot(ctx context.Context, workspaceID, conversationID, ag
 	if err != nil {
 		return "", err
 	}
-	launch := withResolvedBinary(entry.oneShotCommand(prompt, target.PermissionMode, flags), entry.Binary, resolvedPath)
+	launch := withResolvedBinary(entry.oneShotCommand(target.PermissionMode, flags), entry.Binary, resolvedPath)
 
 	task, err := r.orch.StartOneShot(ctx, workspaceID, conversationID, agentType, id,
 		orchestrator.WithAgentArgs(pin), orchestrator.WithPersona(persona))
@@ -242,7 +270,7 @@ func (r *Router) runOneShot(ctx context.Context, workspaceID, conversationID, ag
 	limit := r.oneShotTimeout
 
 	// Started: the agent sources the env file and deletes it itself.
-	if out, err := exec.RunOnce(ctx, oneShotStartScript(jobDir, ws.Path, oneShotPrefix(env.source, envPrefix, launch), limit+oneShotKillAfter)); err != nil {
+	if out, err := exec.RunOnce(ctx, oneShotStartScript(jobDir, ws.Path, oneShotPrefix(env.source, envPrefix, launch), prompt, limit+oneShotKillAfter)); err != nil {
 		// Never wrapped: the error quotes the script, prompt and all.
 		msg := "router: dispatch: could not start the one-shot on the target"
 		if line, _, _ := strings.Cut(strings.TrimSpace(out), "\n"); line != "" {
@@ -335,38 +363,67 @@ func (r *Router) awaitOneShot(ctx context.Context, exec targets.TargetExecutor, 
 	}
 }
 
-// stopOneShot signals a run that is being given up on, best effort: TERM
-// to its pid (timeout(1) passes it to the agent), whatever ctx's state.
+// stopOneShot stops a run that is being given up on, whatever ctx's
+// state: TERM to its pid (timeout(1) passes it to the agent, and KILLs it
+// oneShotKillAfter later), then, if the run hasn't ended within
+// oneShotStopWait, KILL (review of #608: an agent that ignores TERM, on a
+// target without timeout(1), would otherwise run on).
 func (r *Router) stopOneShot(ctx context.Context, log *slog.Logger, exec targets.TargetExecutor, jobDir string) {
-	pid := shellQuote(jobDir + "/pid")
-	script := `p=$(cat ` + pid + ` 2>/dev/null) && [ -n "$p" ] && kill -TERM "$p" 2>/dev/null; true`
-	if _, err := exec.RunOnce(context.WithoutCancel(ctx), script); err != nil {
-		log.Warn("one-shot not stopped; its own timeout will", "error", err)
+	if out, err := exec.RunOnce(context.WithoutCancel(ctx), oneShotStopScript(jobDir, oneShotStopWait)); err != nil {
+		log.Warn("one-shot not confirmed stopped", "error", err)
+	} else if strings.Contains(out, "loomux: killed") {
+		log.Warn("one-shot ignored TERM; killed")
 	}
+}
+
+// oneShotStopScript is stopOneShot's script: TERM, wait up to wait for rc,
+// then KILL.
+func oneShotStopScript(jobDir string, wait time.Duration) string {
+	d := shellQuote(jobDir)
+	return "D=" + d + "\n" +
+		`p=$(cat "$D/pid" 2>/dev/null)` + "\n" +
+		`[ -n "$p" ] || exit 0` + "\n" +
+		`kill -TERM "$p" 2>/dev/null || exit 0` + "\n" +
+		"i=0\n" +
+		`while [ ! -e "$D/rc" ] && kill -0 "$p" 2>/dev/null; do` + "\n" +
+		`  i=$((i+1)); [ "$i" -gt ` + strconv.Itoa(int(wait.Seconds())) + ` ] && { kill -KILL "$p" 2>/dev/null; echo "loomux: killed"; exit 0; }` + "\n" +
+		"  sleep 1\n" +
+		"done\n"
 }
 
 // collectOneShot reads a finished run's stdout, bounded and redacted, and,
 // when it failed, the end of its stderr, redacted.
 func (r *Router) collectOneShot(ctx context.Context, exec targets.TargetExecutor, jobDir string, failed bool) (output, stderrTail string, err error) {
-	out, err := exec.RunOnce(ctx, `head -c `+strconv.Itoa(registry.MaxOneShotOutput+1)+` `+shellQuote(jobDir+"/out"))
+	// Redacted before it is cut, never after: a secret the cut would split
+	// no longer matches (review of #608).
+	out, err := exec.RunOnce(ctx, `head -c `+strconv.Itoa(registry.MaxOneShotOutput+oneShotRedactMargin)+` `+shellQuote(jobDir+"/out"))
 	if err != nil {
 		return "", "", errors.New("could not read the one-shot's output on the target")
 	}
-	truncated := len(out) > registry.MaxOneShotOutput
-	if truncated {
-		out = trimPartialRune(out[:registry.MaxOneShotOutput])
-	}
 	output = r.redactAllSecrets(ctx, out)
-	if truncated {
-		output += oneShotTruncatedNote
+	if len(output) > registry.MaxOneShotOutput {
+		output = trimPartialRune(output[:registry.MaxOneShotOutput]) + oneShotTruncatedNote
 	}
 	if failed {
-		tail, err := exec.RunOnce(ctx, `tail -c `+strconv.Itoa(oneShotStderrTail)+` `+shellQuote(jobDir+"/err")+` 2>/dev/null || true`)
+		tail, err := exec.RunOnce(ctx, `tail -c `+strconv.Itoa(oneShotStderrTail+oneShotRedactMargin)+` `+shellQuote(jobDir+"/err")+` 2>/dev/null || true`)
 		if err == nil {
-			stderrTail = r.redactAllSecrets(ctx, strings.TrimSpace(tail))
+			tail = r.redactAllSecrets(ctx, tail)
+			if len(tail) > oneShotStderrTail {
+				tail = trimPartialRuneStart(tail[len(tail)-oneShotStderrTail:])
+			}
+			stderrTail = strings.TrimSpace(tail)
 		}
 	}
 	return output, stderrTail, nil
+}
+
+// trimPartialRuneStart drops the continuation bytes of a rune s begins in
+// the middle of, if any.
+func trimPartialRuneStart(s string) string {
+	for i := 0; i < utf8.UTFMax-1 && s != "" && !utf8.RuneStart(s[0]); i++ {
+		s = s[1:]
+	}
+	return s
 }
 
 // trimPartialRune drops a rune s was cut in the middle of, if any.

@@ -134,8 +134,9 @@ func TestAdapters_OneShot(t *testing.T) {
 	if got := cc.OneShot.PermissionModes["manual"]; !slices.Equal(got, []string{"--permission-mode", "manual"}) {
 		t.Errorf("claude-code manual = %q", got)
 	}
-	if cx.OneShot == nil || !slices.Equal(cx.OneShot.Args, []string{"exec", "--skip-git-repo-check", "--color", "never"}) {
-		t.Errorf("codex one-shot = %+v", cx.OneShot)
+	if cx.OneShot == nil || !slices.Equal(cx.OneShot.Args, []string{"exec", "--skip-git-repo-check", "--color", "never"}) ||
+		!slices.Equal(cx.OneShot.StdinArgs, []string{"-"}) || len(cc.OneShot.StdinArgs) != 0 {
+		t.Errorf("one-shot = claude %+v, codex %+v; want codex to read its prompt from stdin with -", cc.OneShot, cx.OneShot)
 	}
 	for mode, want := range map[string]string{"manual": "read-only", "auto": "workspace-write", "accept-edits": "workspace-write"} {
 		if got := cx.OneShot.PermissionModes[mode]; !slices.Equal(got, []string{"--sandbox", want}) {

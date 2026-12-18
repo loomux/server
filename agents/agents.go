@@ -108,8 +108,9 @@ func ClaudeCode() router.AgentType {
 		Persona: &router.PersonaArgs{
 			Args: func(name string) []string { return []string{"--agent", name} },
 		},
-		// A one-shot (LOOM-351): `claude -p` prints the reply on stdout and
-		// exits; it skips the folder-trust dialog by design (2.1.351
+		// A one-shot (LOOM-351): `claude -p` reads its prompt from stdin
+		// when given none (checked 2026-12-18, 2.1.351), prints the reply on
+		// stdout and exits; it skips the folder-trust dialog by design (2.1.351
 		// --help), so no pre-trust. The permission modes are the pane's:
 		// in -p nobody can approve, so what a mode would ask about is
 		// refused instead.
@@ -252,9 +253,11 @@ func Codex() router.AgentType {
 		// stdout, its progress on stderr. It takes a sandbox but no
 		// approval policy (0.163.0): the pane's modes map to the sandbox
 		// alone. --skip-git-repo-check: a workspace needn't be a git repo.
+		// "-": the prompt is on stdin.
 		// --color never: plain text for the task's output.
 		OneShot: &router.OneShotArgs{
 			Args:           []string{"exec", "--skip-git-repo-check", "--color", "never"},
+			StdinArgs:      []string{"-"},
 			PermissionArgs: []string{"--sandbox", "workspace-write"},
 			PermissionModes: map[string][]string{
 				registry.PermissionModeAuto:        {"--sandbox", "workspace-write"},

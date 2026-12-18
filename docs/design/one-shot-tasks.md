@@ -38,8 +38,10 @@ its "yes"; a one-shot "yes" to an offer made for a pane runs nothing.
    anything to the conversation's open agent.
 3. The command: `LaunchTemplate`, the headless form's args, its own
    permission flags for the target's `permission_mode`, the persona's
-   flags, the pin's flags, then `--` and the prompt, every argument
-   shell-quoted.
+   flags, the pin's flags, then whatever tells the CLI its prompt is on
+   stdin (Codex's `-`; `claude -p` reads stdin with nothing), every
+   argument shell-quoted. The prompt is never on the command line, which
+   `ps` shows every user on the target: it is the run's stdin, a file.
 
    | | Claude Code | Codex |
    | --- | --- | --- |
@@ -56,19 +58,27 @@ its "yes"; a one-shot "yes" to an offer made for a pane runs nothing.
    one ssh connection: a review takes minutes, longer than a single
    RunOnce may last (2 minutes), and a dropped connection must not lose
    it. A private directory (`umask 077`) under the marker directory,
-   `oneshot-<task id>`, holds `out` (stdout), `err` (stderr), `pid` and
-   `rc`, the exit status, written last by rename. The command runs with
-   `</dev/null`, under the target's `timeout -k 30 <limit+30s>` when it
-   has `timeout(1)`, and its environment as a pane's: credentials from the
-   env file it sources and deletes, `LOOMUX_TASK_ID`.
+   `oneshot-<task id>`, holds `prompt` (written from a quoted heredoc, so
+   it is only ever data), `out` (stdout), `err` (stderr), `pid` and `rc`,
+   the exit status, written last by rename. The command's stdin is
+   `prompt`: a file, never a terminal or a pipe anyone writes to later,
+   so the CLI reads its prompt, reaches end of file and can wait on no
+   input. It runs under the target's `timeout -k 30 <limit+30s>` when it
+   has `timeout(1)`, with its environment as a pane's: credentials from
+   the env file it sources and deletes, `LOOMUX_TASK_ID`. The start
+   returns once `pid` is written, so a stop always finds it.
 5. loomuxd polls `rc` every 2 seconds (a failed poll is retried: the run
    goes on without us) until it appears, the limit passes (30 minutes,
    `router.WithOneShotTimeout`) or the dispatch is cancelled. Past the
-   limit, or cancelled, it sends TERM to `pid` (timeout(1) passes it on)
-   and fails the task as `timeout` or `cancelled`.
+   limit, or cancelled, it sends TERM to `pid` (timeout(1) passes it on,
+   and KILLs the agent 30 seconds later itself), waits up to 45 seconds
+   for the run to end, then sends KILL; and fails the task as `timeout`
+   or `cancelled`.
 6. Then it reads `out` (at most 128 KiB, cut on a rune boundary with a
    note), and on a non-zero exit the last 4 KiB of `err`; both are
-   redacted against the vault and the secret patterns. The task ends
+   redacted against the vault and the secret patterns **before** they are
+   cut (64 KiB more is read for that), so a secret the cut would split
+   leaves no fragment. The task ends
    `completed` (exit 0) or `failed`/`agent_exited` (the exit status and
    stderr's last line in the error), with `exit_code`, `output` and, on
    failure, `output_tail` (stderr). The directory is removed.
@@ -95,8 +105,12 @@ session is guarded:
 - After a loomuxd restart mid-run, the process goes on to its own
   `timeout(1)` limit and its directory stays under the marker directory;
   its output is not collected.
-- A target without `timeout(1)` relies on loomuxd's own limit and TERM; if
-  loomuxd is gone, nothing bounds the run.
+- A target without `timeout(1)` relies on loomuxd's own limit, TERM and
+  KILL; if loomuxd is gone, nothing bounds the run. Without it, KILL
+  reaches the agent's process but not processes it started.
+- The prompt file stays in the run's directory (0600, in a 0700 directory)
+  while it runs; it is removed with the directory, except after a restart
+  (above).
 - Stopping a run that no dispatch drives (after a restart) fails its task
   but cannot signal the process: there is no record of it but the
   directory.
