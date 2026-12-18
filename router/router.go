@@ -1525,7 +1525,8 @@ func (r *Router) launchAgent(ctx context.Context, workspaceID, conversationID, a
 		return nil, false, fmt.Errorf("router: dispatch: %w", err)
 	}
 	// A target whose permission mode the agent type can't honour is
-	// refused before anything touches it (LOOM-301).
+	// refused before anything touches it (LOOM-301), and again below on
+	// the row the launch is built from.
 	if entry.Profile.StrictModes {
 		target, err := r.store.GetTarget(ctx, ws.TargetID)
 		if err != nil {
@@ -1631,6 +1632,11 @@ func (r *Router) launchAgent(ctx context.Context, workspaceID, conversationID, a
 	target, err := r.store.GetTarget(ctx, ws.TargetID)
 	if err != nil {
 		return nil, false, fmt.Errorf("router: dispatch: %w", err)
+	}
+	// Checked again on the row the launch is built from: the mode may
+	// have changed since the early check.
+	if err := entry.checkPermissionMode(target.PermissionMode); err != nil {
+		return nil, false, fmt.Errorf("router: dispatch: target %q: %s: %w", target.Name, agentType, err)
 	}
 	// The target's pin for this agent type (LOOM-307), read with the
 	// permission mode from the same row. One the CLI can't take fails

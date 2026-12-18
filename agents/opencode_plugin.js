@@ -10,14 +10,14 @@
 // contract as the claude-code and codex hooks. It does nothing when
 // LOOMUX_MARKER_PATH is unset.
 //
-// A turn has finished when a top-level session's execution ends
-// (session.execution.succeeded, .failed or .interrupted) while none of
-// its subagent sessions is still running: a subagent's result wakes the
-// parent session again, and the parent's next end is the real one.
-// Subagent sessions' own ends never count. Any top-level session counts,
-// not only the first: a person attached to the pane may start another,
-// and Loomux's next message goes to whichever one the TUI shows (as with
-// the other agents, whose hooks fire for every turn in the pane).
+// A turn has finished when the top-level session it was sent to ends its
+// execution (session.execution.succeeded, .failed or .interrupted) with
+// none of its subagents still running: a subagent's result wakes the
+// session again, and its next end is the real one. Subagent sessions'
+// own ends never count, nor do those of another top-level session a
+// person opened in the same TUI; a person's message to that one makes
+// it the session the turn belongs to (Loomux types its next message
+// into whichever session the TUI shows). See createTracker.
 //
 // opencode 2.x plugin API: a default export with an id and setup(ctx);
 // ctx.event.subscribe() yields { type, data } events.
@@ -34,42 +34,64 @@ const ENDS = {
 // lastText) when a turn is over. Its handler is async; feed it events
 // one at a time, in order. Exported for Loomux's own tests.
 //
-// lookupParent(sessionID) asks opencode for a session's parent, for a
-// session first seen without its session.created event (one that
-// existed before this plugin subscribed); a session it can't place is
-// taken to be top-level. A top-level session whose end was held back
-// for a running subagent ends once every subagent has finished, if it
-// hasn't started again within graceMs: opencode wakes it with the
-// subagent's result, so normally its next end is the one that counts.
+// The turn belongs to the active session: the top-level session that
+// last received a person's (or Loomux's) message. Only its end counts;
+// until one has, any top-level session's does. A session is a subagent
+// if its session.created event names a parent or, for one first seen
+// without that event, if lookupSession(sessionID) does. A failed lookup
+// isn't remembered: the next event asks again.
+//
+// The active session ending while subagents it started still run is
+// held: opencode wakes it with their results, and its next end is the
+// one that counts. When its last subagent finishes, the held end counts
+// after graceMs unless it is woken (or another subagent starts) first.
+// Before holding, subagents that lookupSession says are idle are dropped
+// (an end event this plugin missed). A subagent that really runs on
+// holds the turn: Loomux's own turn bounds end it.
 export function createTracker(signal, opts = {}) {
-  const lookupParent = opts.lookupParent || (async () => undefined);
+  const lookupSession = opts.lookupSession || (async () => undefined);
   const graceMs = opts.graceMs ?? 10000;
   const setTimer = opts.setTimer || setTimeout;
   const clearTimer = opts.clearTimer || clearTimeout;
-  const children = new Set(); // sessions that have a parent: subagents
+  const parentOf = new Map(); // subagent session -> its parent
   const roots = new Set(); // sessions known to be top-level
-  const running = new Set(); // subagent sessions executing now
+  const running = new Map(); // subagent session executing now -> its top-level session
   const lastText = new Map(); // top-level session -> its turn's last text
-  const held = new Map(); // top-level session -> { outcome, timer } held for subagents
+  const held = new Map(); // top-level session -> { outcome, timer }
+  let active; // the top-level session the turn belongs to
 
-  async function isChild(id) {
-    if (children.has(id)) return true;
+  // place reports whether id is a subagent, learning its parent.
+  async function place(id) {
+    if (parentOf.has(id)) return true;
     if (roots.has(id)) return false;
-    let parent;
+    let info;
     try {
-      parent = await lookupParent(id);
+      info = await lookupSession(id);
     } catch {}
-    if (parent) {
-      children.add(id);
+    if (info && info.parentID) {
+      parentOf.set(id, info.parentID);
       return true;
     }
-    roots.add(id);
-    return false;
+    if (info) roots.add(id);
+    return false; // unplaced: top-level for now, asked again next time
+  }
+  function rootOf(id) {
+    for (let i = 0; i < 64 && parentOf.has(id); i++) id = parentOf.get(id);
+    return id;
+  }
+  function runningUnder(root) {
+    let n = 0;
+    for (const r of running.values()) if (r === root) n++;
+    return n;
+  }
+  function stopTimer(h) {
+    if (h && h.timer !== undefined) {
+      clearTimer(h.timer);
+      h.timer = undefined;
+    }
   }
   function release(id) {
-    const h = held.get(id);
-    if (!h) return;
-    if (h.timer !== undefined) clearTimer(h.timer);
+    stopTimer(held.get(id));
     held.delete(id);
   }
   function finish(id, outcome) {
@@ -78,6 +100,28 @@ export function createTracker(signal, opts = {}) {
     lastText.delete(id);
     signal(id, outcome, text);
   }
+  function armGrace(root) {
+    const h = held.get(root);
+    if (!h || h.timer !== undefined || runningUnder(root) > 0) return;
+    h.timer = setTimer(() => {
+      h.timer = undefined;
+      if (held.get(root) !== h) return;
+      if (active !== undefined && root !== active) held.delete(root); // the turn moved on
+      else if (runningUnder(root) === 0) finish(root, h.outcome);
+    }, graceMs);
+  }
+  // pruneIdle drops subagents of root that opencode says aren't busy.
+  async function pruneIdle(root) {
+    for (const [id, r] of [...running]) {
+      if (r !== root) continue;
+      let info;
+      try {
+        info = await lookupSession(id);
+      } catch {}
+      const t = info && info.time;
+      if (t && typeof t.busy === "number" && typeof t.idle === "number" && t.idle >= t.busy) running.delete(id);
+    }
+  }
 
   return async function handle(event) {
     const type = event && event.type;
@@ -85,16 +129,23 @@ export function createTracker(signal, opts = {}) {
     const id = data.sessionID;
     if (typeof type !== "string" || typeof id !== "string") return;
     if (type === "session.created") {
-      if (data.parentID) children.add(id);
+      if (data.parentID) parentOf.set(id, data.parentID);
       else roots.add(id);
+      return;
+    }
+    if (type === "session.inbox.enqueued") {
+      if (data.item && data.item.type === "user" && !(await place(id))) active = id;
       return;
     }
     const outcome = ENDS[type];
     if (type !== "session.execution.started" && type !== "session.text.ended" && !outcome) return;
-    const child = await isChild(id);
+    const child = await place(id);
     if (type === "session.execution.started") {
-      if (child) running.add(id);
-      else {
+      if (child) {
+        const root = rootOf(id);
+        running.set(id, root);
+        stopTimer(held.get(root)); // more work: wait for it too
+      } else {
         release(id); // woken again: its next end is the one that counts
         if (!lastText.has(id)) lastText.set(id, "");
       }
@@ -105,18 +156,21 @@ export function createTracker(signal, opts = {}) {
       return;
     }
     if (child) {
+      const root = running.get(id) || rootOf(id);
       running.delete(id);
-      if (running.size === 0) {
-        for (const [root, h] of held) {
-          if (h.timer === undefined) h.timer = setTimer(() => finish(root, h.outcome), graceMs);
-        }
-      }
+      armGrace(root);
       return;
     }
-    // A subagent still running will wake this session again with its
-    // result. An interrupt (a person's Escape, a rejected permission)
-    // hands control back now.
-    if (outcome !== "interrupted" && running.size > 0) {
+    // Another top-level session than the one the turn belongs to (a
+    // person's, opened in the same TUI) doesn't end it.
+    if (active !== undefined && id !== active) {
+      lastText.delete(id);
+      return;
+    }
+    // An interrupt (a person's Escape, a rejected permission) hands
+    // control back now.
+    if (outcome !== "interrupted" && runningUnder(id) > 0) await pruneIdle(id);
+    if (outcome !== "interrupted" && runningUnder(id) > 0) {
       release(id);
       held.set(id, { outcome, timer: undefined });
       return;
@@ -148,10 +202,10 @@ export default {
     const marker = process.env.LOOMUX_MARKER_PATH;
     if (!marker) return;
     const handle = createTracker((id, outcome, text) => writeMarker(marker, id, outcome, text), {
-      // Bounded: events wait on it, in order.
-      lookupParent: (sessionID) =>
+      // Bounded: events wait on it, in order. Undefined on a timeout.
+      lookupSession: (sessionID) =>
         Promise.race([
-          Promise.resolve(ctx.session.get({ sessionID })).then((info) => info && info.parentID),
+          Promise.resolve(ctx.session.get({ sessionID })),
           new Promise((resolve) => setTimeout(resolve, 5000).unref?.()),
         ]),
     });

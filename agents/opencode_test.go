@@ -347,6 +347,13 @@ func TestOpenCode_LaunchSetupRefusesSharedDirectories(t *testing.T) {
 			}
 			return m
 		},
+		"writable non-sticky parent": func(t *testing.T, base string) string {
+			open := filepath.Join(base, "open")
+			mustMkdir(t, open, 0o777)
+			m := filepath.Join(open, "m")
+			mustMkdir(t, m, 0o700)
+			return m
+		},
 		"symlinked marker dir": func(t *testing.T, base string) string {
 			real := filepath.Join(base, "real")
 			mustMkdir(t, real, 0o700)
@@ -364,10 +371,25 @@ func TestOpenCode_LaunchSetupRefusesSharedDirectories(t *testing.T) {
 			if err == nil || strings.Contains(out, "args:") {
 				t.Fatalf("setup started opencode (err %v):\n%s", err, out)
 			}
-			if !strings.Contains(out, "no one else can write") {
+			if !strings.Contains(out, "loomux: ") || !strings.Contains(out, "not starting opencode") {
 				t.Errorf("reason = %q", out)
 			}
 		})
+	}
+
+	// A sticky world-writable parent (as /tmp is) is fine: no one else
+	// can rename what's in it.
+	sticky := filepath.Join(t.TempDir(), "sticky")
+	mustMkdir(t, sticky, 0o777|os.ModeSticky)
+	m := filepath.Join(sticky, "m")
+	mustMkdir(t, m, 0o700)
+	if out, err := runOpenCodeSetup(t, []string{"LOOMUX_MARKER_PATH=" + filepath.Join(m, "t.done")}, "x"); err != nil || !strings.Contains(out, "args:") {
+		t.Errorf("under a sticky parent: err %v\n%s", err, out)
+	}
+
+	// A relative marker path has no directories to check.
+	if out, err := runOpenCodeSetup(t, []string{"LOOMUX_MARKER_PATH=markers/t.done"}, "x"); err == nil || !strings.Contains(out, "not absolute") {
+		t.Errorf("relative marker path: err %v\n%s", err, out)
 	}
 }
 
@@ -510,24 +532,102 @@ assert.deepEqual(await run([
 ]), [{ id: "root", outcome: "interrupted", text: "" }], "interrupt");
 
 // A session first seen without its session.created event is placed by
-// asking opencode: a subagent's end then doesn't count. One it can't
-// place is taken to be top-level.
-const asked = [];
+// asking opencode: a subagent's end then doesn't count. A placed
+// session isn't asked about again; one whose lookup failed is, and
+// meanwhile counts as top-level.
+{
+  const asked = [];
+  let flaky = true;
+  const got = await run([
+    ev("session.execution.started", { sessionID: "early-kid" }),
+    ev("session.execution.succeeded", { sessionID: "early-kid" }),
+    ev("session.execution.succeeded", { sessionID: "root" }),
+    ev("session.execution.started", { sessionID: "late-kid" }),
+    ev("session.execution.succeeded", { sessionID: "late-kid" }),
+  ], { lookupSession: async (id) => {
+    asked.push(id);
+    if (id === "early-kid") return { id, parentID: "root" };
+    if (id === "late-kid") {
+      if (flaky) { flaky = false; throw new Error("busy"); }
+      return { id, parentID: "root" };
+    }
+    return { id };
+  } });
+  assert.deepEqual(got, [{ id: "root", outcome: "succeeded", text: "" }], "ancestry from opencode");
+  assert.deepEqual(asked, ["early-kid", "root", "late-kid", "late-kid"], "placed once; a failed lookup asked again");
+}
+
+// The turn belongs to the session that got the user's message: another
+// top-level session (a person's, in the same TUI) ending doesn't end it,
+// nor does a subagent of that one hold it. A user message to the other
+// session moves the turn there.
+{
+  const user = (id) => ev("session.inbox.enqueued", { sessionID: id, item: { type: "user", payload: { text: "hi" } } });
+  assert.deepEqual(await run([
+    ev("session.created", { sessionID: "mine" }),
+    ev("session.created", { sessionID: "theirs" }),
+    ev("session.created", { sessionID: "their-kid", parentID: "theirs" }),
+    user("mine"),
+    ev("session.execution.started", { sessionID: "mine" }),
+    ev("session.execution.started", { sessionID: "their-kid" }),
+    ev("session.execution.succeeded", { sessionID: "theirs" }),
+    ev("session.text.ended", { sessionID: "mine", text: "MINE" }),
+    ev("session.execution.succeeded", { sessionID: "mine" }),
+  ]), [{ id: "mine", outcome: "succeeded", text: "MINE" }], "only the active session's end counts");
+
+  assert.deepEqual(await run([
+    user("mine"),
+    ev("session.execution.succeeded", { sessionID: "mine" }),
+    user("theirs"),
+    ev("session.inbox.enqueued", { sessionID: "mine", item: { type: "synthetic" } }),
+    ev("session.execution.succeeded", { sessionID: "mine" }),
+    ev("session.execution.succeeded", { sessionID: "theirs" }),
+  ]), [
+    { id: "mine", outcome: "succeeded", text: "" },
+    { id: "theirs", outcome: "succeeded", text: "" },
+  ], "a user message moves the turn; other inbox items don't");
+}
+
+// A subagent starting while the held end's grace timer runs cancels it;
+// the timer is set again when that one finishes too.
+{
+  const timers = fakeTimers();
+  const got = [];
+  const handle = plugin.createTracker((id, outcome, text) => got.push({ id, outcome, text }), timers);
+  for (const e of [
+    ev("session.created", { sessionID: "a", parentID: "root" }),
+    ev("session.created", { sessionID: "b", parentID: "root" }),
+    ev("session.execution.started", { sessionID: "a" }),
+    ev("session.execution.succeeded", { sessionID: "root" }),
+    ev("session.execution.succeeded", { sessionID: "a" }),
+  ]) await handle(e);
+  assert.equal(timers.pending.size, 1);
+  await handle(ev("session.execution.started", { sessionID: "b" }));
+  assert.equal(timers.pending.size, 0, "a new subagent cancels the grace timer");
+  timers.fire();
+  assert.deepEqual(got, []);
+  await handle(ev("session.execution.succeeded", { sessionID: "b" }));
+  assert.equal(timers.pending.size, 1, "set again when the last one finishes");
+  timers.fire();
+  assert.deepEqual(got, [{ id: "root", outcome: "succeeded", text: "" }]);
+}
+
+// A subagent whose end this plugin missed doesn't hold the turn: before
+// holding, opencode is asked, and one that is idle is dropped.
 assert.deepEqual(await run([
-  ev("session.execution.started", { sessionID: "early-kid" }),
-  ev("session.execution.succeeded", { sessionID: "early-kid" }),
+  ev("session.created", { sessionID: "kid", parentID: "root" }),
+  ev("session.execution.started", { sessionID: "kid" }),
   ev("session.execution.succeeded", { sessionID: "root" }),
-  ev("session.execution.succeeded", { sessionID: "unknown" }),
-], { lookupParent: async (id) => {
-  asked.push(id);
-  if (id === "early-kid") return "root";
-  if (id === "unknown") throw new Error("no such session");
-  return undefined;
-} }), [
-  { id: "root", outcome: "succeeded", text: "" },
-  { id: "unknown", outcome: "succeeded", text: "" },
-], "ancestry from opencode");
-assert.deepEqual(asked, ["early-kid", "root", "unknown"], "each session asked about once");
+], { lookupSession: async (id) => (id === "kid"
+  ? { id, parentID: "root", time: { busy: 100, idle: 200 } }
+  : { id }) }), [{ id: "root", outcome: "succeeded", text: "" }], "idle subagent dropped");
+assert.deepEqual(await run([
+  ev("session.created", { sessionID: "kid", parentID: "root" }),
+  ev("session.execution.started", { sessionID: "kid" }),
+  ev("session.execution.succeeded", { sessionID: "root" }),
+], { lookupSession: async (id) => (id === "kid"
+  ? { id, parentID: "root", time: { busy: 300, idle: 200 } }
+  : { id }) }), [], "busy subagent holds");
 
 // Other events and malformed ones are ignored.
 assert.deepEqual(await run([

@@ -28,9 +28,11 @@ var openCodePlugin string
 // writes the plugin: in the marker directory. opencode runs the code it
 // loads from there, so the setup refuses to start it unless both
 // directories are the target user's own, not symlinks, and writable by
-// no one else. The default marker directory is (0700, checked by
+// no one else, and every directory above them is root's or the user's
+// and writable by no one else unless sticky. The default marker
+// directory passes (0700 under the user's home, checked by
 // completion.ResolveMarkerDir); a configured LOOMUX_MARKER_DIR is used
-// as it is, so it must be too.
+// as it is, so it must too.
 const openCodePluginDir = "opencode-plugin"
 
 // OpenCode is the "opencode" agent-type (LOOM-301): opencode's
@@ -153,30 +155,47 @@ func openCodeLaunchSetup() string {
 		plugin += "\n"
 	}
 	return `[ -n "$LOOMUX_MARKER_PATH" ] || exec "$@"
+fail() {
+	echo "loomux: $*; not starting opencode" >&2
+	exit 1
+}
 m=$(dirname "$LOOMUX_MARKER_PATH")
+case $m in
+/*) ;;
+*) fail "the marker path is not absolute: $LOOMUX_MARKER_PATH" ;;
+esac
+umask 077
+mkdir -p "$m/` + openCodePluginDir + `" 2>/dev/null
+[ -L "$m" ] && fail "the marker directory $m is a symlink"
+m=$(cd -P "$m" 2>/dev/null && pwd -P) || fail "no marker directory at $(dirname "$LOOMUX_MARKER_PATH")"
 d=$m/` + openCodePluginDir + `
 case $d in
 *'"'* | *'\'* | *[![:print:]]*)
-	echo "loomux: the marker directory's path can't be passed to opencode: $d" >&2
-	exit 1 ;;
+	fail "the marker directory's path can't be passed to opencode: $d" ;;
 esac
-umask 077
-mkdir -p "$m" "$d" 2>/dev/null
-# opencode runs what it loads from $d: only this user may write there,
-# or in the marker directory that holds it.
-for x in "$m" "$d"; do
-	if [ -L "$x" ] || [ ! -d "$x" ] || [ ! -O "$x" ] ||
-		[ -n "$(find "$x" -prune \( -perm -0020 -o -perm -0002 \) -print)" ]; then
-		echo "loomux: $x must be a directory of this user's that no one else can write; not starting opencode" >&2
-		exit 1
-	fi
+# opencode runs what it loads from $d. Only this user may write there or
+# in the marker directory, and no other user may rename or replace
+# anything on the way to them: every directory above is root's or this
+# user's, and writable by no one else unless sticky (as /tmp is).
+me=$(id -u) || fail "can't tell who this user is"
+for x in "$d" "$m"; do
+	[ -L "$x" ] || [ ! -d "$x" ] || [ ! -O "$x" ] &&
+		fail "$x must be a directory of this user's that no one else can write"
+	w=$(find "$x" -prune \( -perm -0020 -o -perm -0002 \) -print) || fail "can't check $x"
+	[ -z "$w" ] || fail "$x must be a directory of this user's that no one else can write"
+done
+a=$m
+while [ "$a" != / ]; do
+	a=$(dirname "$a")
+	w=$(find "$a" -prune \( \( ! -user 0 ! -user "$me" \) -o \( \( -perm -0020 -o -perm -0002 \) ! -perm -1000 \) \) -print) ||
+		fail "can't check $a"
+	[ -z "$w" ] || fail "$a, above the marker directory, can be changed by another user"
 done
 if ! { cat > "$d/server.js.$$" &&
 	{ cmp -s "$d/server.js.$$" "$d/server.js" && rm -f "$d/server.js.$$" ||
 		mv -f "$d/server.js.$$" "$d/server.js"; }; }; then
-	echo "loomux: could not write opencode's completion plugin in $d" >&2
 	rm -f "$d/server.js.$$"
-	exit 1
+	fail "could not write opencode's completion plugin in $d"
 fi <<'` + eof + `'
 ` + plugin + eof + `
 OPENCODE_CONFIG_CONTENT="{\"plugin\":[\"$d\"]}"

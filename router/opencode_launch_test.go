@@ -6,10 +6,15 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Loomux/server/agents"
+	"github.com/Loomux/server/completion"
+	"github.com/Loomux/server/credentials"
+	"github.com/Loomux/server/orchestrator"
 	"github.com/Loomux/server/registry"
 	"github.com/Loomux/server/router"
+	"github.com/Loomux/server/router/routertest"
 )
 
 // LOOM-301: a PromptFlag profile passes the first message as one
@@ -119,6 +124,61 @@ func TestDispatch_StrictModesAllowAListedMode(t *testing.T) {
 	if cmd := onlySession(t, exec).command; !strings.Contains(cmd, `agent '--mode' 'auto'`) {
 		t.Errorf("command = %q", cmd)
 	}
+}
+
+// The mode is checked again on the target row the launch is built from:
+// one changed to a mode the agent can't honour after the early check
+// still refuses the launch (review of #606).
+func TestDispatch_StrictModesRecheckTheLaunchRow(t *testing.T) {
+	store := newTestStore(t)
+	ws := createFixtureWorkspace(t, store)
+	setPermissionMode(t, store, ws, registry.PermissionModeAuto)
+	flipping := &modeFlipStore{Store: store}
+	exec := newFakeExecutor()
+	at := router.AgentType{
+		LaunchTemplate: "agent",
+		AgentConfig:    completion.AgentConfig{Tier: completion.TierIdle, IdleTimeout: 20 * time.Millisecond},
+		Profile: router.LaunchProfile{
+			PermissionModes: map[string][]string{registry.PermissionModeAuto: {}},
+			StrictModes:     true,
+		},
+	}
+	agentTypes := router.AgentTypeRegistry{"": router.AgentType{AgentConfig: at.AgentConfig}, "claude-code": at}
+	markerDir := t.TempDir()
+	detector := completion.NewDetector(flipping, exec.factory(), agentTypes.CompletionConfig(), markerDir)
+	orch := orchestrator.New(flipping, exec.factory(), detector)
+	model := &routertest.StubRoutingModel{
+		DecideFunc: func(ctx context.Context, message string, workspaces []router.WorkspaceSnapshot) (router.Decision, error) {
+			return router.Decision{Action: router.ActionUseWorkspace, WorkspaceID: ws.ID, AgentType: "claude-code"}, nil
+		},
+	}
+	r := router.New(flipping, orch, exec.factory(), credentials.NewResolver(flipping), agentTypes, model, markerDir)
+	_, err := r.Dispatch(context.Background(), "conv-1", "do the work")
+	if !errors.Is(err, router.ErrPermissionModeUnsupported) {
+		t.Fatalf("Dispatch err = %v, want ErrPermissionModeUnsupported", err)
+	}
+	if flipping.reads < 2 {
+		t.Fatalf("target read %d times; the test needs the early check and the launch row", flipping.reads)
+	}
+	if len(exec.sessions) != 0 {
+		t.Errorf("sessions = %d, want no launch", len(exec.sessions))
+	}
+}
+
+// modeFlipStore answers the first GetTarget with the stored row and
+// every later one with the mode changed to manual.
+type modeFlipStore struct {
+	registry.Store
+	reads int
+}
+
+func (s *modeFlipStore) GetTarget(ctx context.Context, id string) (*registry.Target, error) {
+	t, err := s.Store.GetTarget(ctx, id)
+	s.reads++
+	if err == nil && s.reads > 1 {
+		t.PermissionMode = registry.PermissionModeManual
+	}
+	return t, err
 }
 
 func setPermissionMode(t *testing.T, store registry.Store, ws *registry.Workspace, mode string) {

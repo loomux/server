@@ -185,18 +185,24 @@ sh -c '<launch setup>' loomux-launch /abs/opencode --standalone --prompt='<first
   session's execution ends (`session.execution.succeeded`, `.failed` or
   `.interrupted`), it saves `{"last_assistant_message": …, "outcome": …}`
   beside the marker (`LastMessageKey` is `last_assistant_message`) and
-  then creates the marker, the same contract as the other hooks. A
-  subagent session's own end never counts: a session is a subagent if
-  its `session.created` event names a parent, or, for one first seen
-  without that event, if opencode's `session.get` does. A top-level
-  session ending while a subagent still runs isn't the end either: the
-  subagent's result wakes the session again, and its next end is; if it
-  isn't woken within 10 s of its last subagent finishing, the end it was
-  held at counts. An interrupt (a rejected permission, Escape) always
-  ends the turn. Every top-level session counts, not only the first: a
-  person attached to the pane may open another, and Loomux's next
-  message goes to whichever one the TUI shows, as with the other agents,
-  whose hooks fire for every turn in the pane.
+  then creates the marker, the same contract as the other hooks. The
+  turn belongs to the top-level session that last got a user message
+  (`session.inbox.enqueued` with a `user` item: Loomux's `--prompt` and
+  typed turns, or a person's): only its end counts, so a person who opens
+  another session in the same TUI neither ends Loomux's turn nor holds
+  it, and their message to that session moves the turn there (Loomux's
+  next message goes to whichever session the TUI shows). A subagent
+  session's own end never counts: a session is a subagent if its
+  `session.created` event names a parent or, for one first seen without
+  that event, if opencode's `session.get` does (a failed lookup is asked
+  again). The session ending while subagents it started still run isn't
+  the end either: their results wake it again, and its next end is.
+  When its last subagent finishes, the end it was held at counts after
+  10 s unless it is woken, or another subagent starts, first. Before
+  holding, subagents `session.get` reports idle are dropped (an end this
+  plugin missed); one that really keeps running holds the turn until
+  Loomux's own turn bounds end it. An interrupt (a rejected permission,
+  Escape) always ends the turn.
 - **`--standalone`** runs opencode's server inside the launched process.
   Without it the TUI attaches to the user's shared background service,
   which neither loads this launch's plugin nor sees `LOOMUX_MARKER_PATH`.
