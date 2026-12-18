@@ -1177,11 +1177,16 @@ func (m *Manager) Recreate(ctx context.Context, targetID, size string) error {
 	}
 	var pe protocol.Environment
 	err = m.plugins.Call(ctx, env.PluginID, protocol.MethodTargetsRecreate, protocol.RecreateParams{ID: env.ID, Spec: spec}, &pe)
-	if isNotFound(err) {
-		// The plugin never built it (a create that failed) or no longer
-		// has it: there is nothing to replace, so make it, as Start
-		// does, with the image and size the recreate asked for, under
-		// the same id, key and host key (LOOM-348).
+	if isNotFound(err) && env.Status == registry.EnvironmentError {
+		// Retry on a machine whose create failed before the plugin
+		// built anything: there is nothing to replace, so make it, as
+		// Start does, with the image and size the recreate asked for,
+		// under the same id, key and host key (LOOM-348). Only for
+		// error: a running or stopped machine the plugin has lost is
+		// reconcile's (lost) and Start's to make again, and a plugin
+		// that lost only its record (a Kubernetes Secret deleted by
+		// hand) may still have the old machine, which its create would
+		// keep rather than replace.
 		env.Image = info.Image
 		if err := m.setStatus(ctx, env, registry.EnvironmentCreating, ""); err != nil {
 			return err

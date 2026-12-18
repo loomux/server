@@ -382,6 +382,28 @@ func TestRecreateNeverBuilt(t *testing.T) {
 	}
 }
 
+// TestRecreateLostRunningMachineIsRefused (LOOM-348): the fallback is
+// for a machine in error only; a running machine the plugin no longer
+// has is refused as before, and left to reconcile (lost) and Start.
+func TestRecreateLostRunningMachineIsRefused(t *testing.T) {
+	h := newHarness(t, nil)
+	ctx := context.Background()
+	target, env := h.create(t, "gone", true)
+	h.waitStatus(t, target.ID, registry.EnvironmentRunning)
+	if err := h.pm.Call(ctx, h.pluginID, protocol.MethodTargetsDestroy, protocol.IDParams{ID: env.ID}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.m.Recreate(ctx, target.ID, "medium"); err == nil || !strings.Contains(err.Error(), "not_found") {
+		t.Errorf("Recreate of a running machine the plugin lost = %v, want its not_found", err)
+	}
+	if e, _ := h.m.Get(ctx, target.ID); e.Status != registry.EnvironmentRunning || e.Size != "small" {
+		t.Errorf("after the refused recreate: %s, size %s", e.Status, e.Size)
+	}
+	if h.pluginHas(t, env.ID) {
+		t.Error("the refused recreate made the machine")
+	}
+}
+
 func perEnvID(t *testing.T, h *harness, targetID string) string {
 	t.Helper()
 	e, err := h.m.Get(context.Background(), targetID)
