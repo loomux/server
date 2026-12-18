@@ -41,23 +41,19 @@ const ENDS = {
 // without that event, if lookupSession(sessionID) does. A failed lookup
 // isn't remembered: the next event asks again.
 //
-// The active session ending while subagents it started still run is
-// held: opencode wakes it with their results, and its next end is the
-// one that counts. When its last subagent finishes, the held end counts
-// after graceMs unless it is woken (or another subagent starts) first.
-// Before holding, subagents that lookupSession says are idle are dropped
-// (an end event this plugin missed). A subagent that really runs on
-// holds the turn: Loomux's own turn bounds end it.
+// The active session ending while subagents it started still run isn't
+// the end: opencode wakes it with their results, and its next end is the
+// one that counts. No delay stands in for that wake (a slow one would
+// end the turn while the agent still works): a session that is never
+// woken, like a subagent that never finishes, is left to Loomux's own
+// turn bounds. Before waiting, subagents that lookupSession says are idle
+// are dropped (an end event this plugin missed).
 export function createTracker(signal, opts = {}) {
   const lookupSession = opts.lookupSession || (async () => undefined);
-  const graceMs = opts.graceMs ?? 10000;
-  const setTimer = opts.setTimer || setTimeout;
-  const clearTimer = opts.clearTimer || clearTimeout;
   const parentOf = new Map(); // subagent session -> its parent
   const roots = new Set(); // sessions known to be top-level
   const running = new Map(); // subagent session executing now -> its top-level session
   const lastText = new Map(); // top-level session -> its turn's last text
-  const held = new Map(); // top-level session -> { outcome, timer }
   let active; // the top-level session the turn belongs to
 
   // place reports whether id is a subagent, learning its parent.
@@ -84,31 +80,10 @@ export function createTracker(signal, opts = {}) {
     for (const r of running.values()) if (r === root) n++;
     return n;
   }
-  function stopTimer(h) {
-    if (h && h.timer !== undefined) {
-      clearTimer(h.timer);
-      h.timer = undefined;
-    }
-  }
-  function release(id) {
-    stopTimer(held.get(id));
-    held.delete(id);
-  }
   function finish(id, outcome) {
-    release(id);
     const text = lastText.get(id) || "";
     lastText.delete(id);
     signal(id, outcome, text);
-  }
-  function armGrace(root) {
-    const h = held.get(root);
-    if (!h || h.timer !== undefined || runningUnder(root) > 0) return;
-    h.timer = setTimer(() => {
-      h.timer = undefined;
-      if (held.get(root) !== h) return;
-      if (active !== undefined && root !== active) held.delete(root); // the turn moved on
-      else if (runningUnder(root) === 0) finish(root, h.outcome);
-    }, graceMs);
   }
   // pruneIdle drops subagents of root that opencode says aren't busy.
   async function pruneIdle(root) {
@@ -141,14 +116,8 @@ export function createTracker(signal, opts = {}) {
     if (type !== "session.execution.started" && type !== "session.text.ended" && !outcome) return;
     const child = await place(id);
     if (type === "session.execution.started") {
-      if (child) {
-        const root = rootOf(id);
-        running.set(id, root);
-        stopTimer(held.get(root)); // more work: wait for it too
-      } else {
-        release(id); // woken again: its next end is the one that counts
-        if (!lastText.has(id)) lastText.set(id, "");
-      }
+      if (child) running.set(id, rootOf(id));
+      else if (!lastText.has(id)) lastText.set(id, "");
       return;
     }
     if (type === "session.text.ended") {
@@ -156,9 +125,7 @@ export function createTracker(signal, opts = {}) {
       return;
     }
     if (child) {
-      const root = running.get(id) || rootOf(id);
       running.delete(id);
-      armGrace(root);
       return;
     }
     // Another top-level session than the one the turn belongs to (a
@@ -170,11 +137,7 @@ export function createTracker(signal, opts = {}) {
     // An interrupt (a person's Escape, a rejected permission) hands
     // control back now.
     if (outcome !== "interrupted" && runningUnder(id) > 0) await pruneIdle(id);
-    if (outcome !== "interrupted" && runningUnder(id) > 0) {
-      release(id);
-      held.set(id, { outcome, timer: undefined });
-      return;
-    }
+    if (outcome !== "interrupted" && runningUnder(id) > 0) return; // woken again later
     finish(id, outcome);
   };
 }

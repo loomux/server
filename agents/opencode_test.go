@@ -158,7 +158,11 @@ func TestDetectOpenCodePrompt(t *testing.T) {
 	}
 	// A reply that quotes the key line isn't a prompt: it isn't the last
 	// thing on the pane.
-	quoted := strings.Replace(read("opencode-idle.txt"), "I'll go with.", "I'll go with.\n  ┃   Allow once   Reject   ⇆ select  enter confirm", 1)
+	idle := read("opencode-idle.txt")
+	quoted := strings.Replace(idle, "I'll go with.", "I'll go with.\n  ┃   Allow once   Reject   ⇆ select  enter confirm", 1)
+	if quoted == idle {
+		t.Fatal(`opencode-idle.txt no longer has "I'll go with.": the quoted-keys case tests nothing`)
+	}
 	if a := agents.DetectOpenCodePrompt(quoted); a != nil {
 		t.Errorf("quoted keys: prompt %+v, want none", a)
 	}
@@ -464,25 +468,13 @@ assert.deepEqual(await run([
   ev("session.execution.succeeded", { sessionID: "root" }),
 ]), [{ id: "root", outcome: "succeeded", text: "DONE" }], "subagent turn");
 
-// Timers the test fires by hand.
-function fakeTimers() {
-  const pending = new Map();
-  let n = 0;
-  return {
-    setTimer: (fn, ms) => { pending.set(++n, { fn, ms }); return n; },
-    clearTimer: (id) => pending.delete(id),
-    fire() { for (const [id, t] of [...pending]) { pending.delete(id); t.fn(); } },
-    pending,
-  };
-}
-
 // The parent ending while a subagent still runs isn't the end: the
-// subagent's result wakes it, and its next end is. The grace timer set
-// when the subagent finished is cancelled by the wake.
+// subagent's result wakes it, and its next end is. No delay stands in
+// for the wake: a parent not woken yet, however long after its subagent
+// finished, hasn't ended the turn.
 {
-  const timers = fakeTimers();
   const got = [];
-  const handle = plugin.createTracker((id, outcome, text) => got.push({ id, outcome, text }), { ...timers, graceMs: 10000 });
+  const handle = plugin.createTracker((id, outcome, text) => got.push({ id, outcome, text }));
   for (const e of [
     ev("session.execution.started", { sessionID: "root" }),
     ev("session.created", { sessionID: "kid", parentID: "root" }),
@@ -491,38 +483,32 @@ function fakeTimers() {
     ev("session.execution.succeeded", { sessionID: "root" }),
     ev("session.execution.succeeded", { sessionID: "kid" }),
   ]) await handle(e);
-  assert.deepEqual(got, [], "ended while its subagent ran");
-  assert.equal(timers.pending.size, 1, "a grace timer once the subagent finished");
-  assert.equal([...timers.pending.values()][0].ms, 10000);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.deepEqual(got, [], "ended while its subagent ran, not woken yet");
   for (const e of [
     ev("session.execution.started", { sessionID: "root" }),
     ev("session.text.ended", { sessionID: "root", text: "all done" }),
     ev("session.execution.succeeded", { sessionID: "root" }),
   ]) await handle(e);
-  assert.equal(timers.pending.size, 0, "the wake cancels the grace timer");
   assert.deepEqual(got, [{ id: "root", outcome: "succeeded", text: "all done" }], "background subagent");
 }
 
-// A parent that isn't woken after its subagent finishes still ends,
-// once the grace period is over, with the end it was held at.
-{
-  const timers = fakeTimers();
-  const got = [];
-  const handle = plugin.createTracker((id, outcome, text) => got.push({ id, outcome, text }), timers);
-  for (const e of [
-    ev("session.execution.started", { sessionID: "root" }),
-    ev("session.created", { sessionID: "kid", parentID: "root" }),
-    ev("session.execution.started", { sessionID: "kid" }),
-    ev("session.text.ended", { sessionID: "root", text: "started it" }),
-    ev("session.execution.succeeded", { sessionID: "root" }),
-    ev("session.execution.failed", { sessionID: "kid" }),
-  ]) await handle(e);
-  assert.deepEqual(got, []);
-  timers.fire();
-  assert.deepEqual(got, [{ id: "root", outcome: "succeeded", text: "started it" }], "held end released");
-  timers.fire();
-  assert.equal(got.length, 1, "released once");
-}
+// Two subagents, one after the other, around a held end: still one end,
+// the parent's last.
+assert.deepEqual(await run([
+  ev("session.created", { sessionID: "a", parentID: "root" }),
+  ev("session.created", { sessionID: "b", parentID: "root" }),
+  ev("session.execution.started", { sessionID: "a" }),
+  ev("session.execution.succeeded", { sessionID: "root" }),
+  ev("session.execution.succeeded", { sessionID: "a" }),
+  ev("session.execution.started", { sessionID: "b" }),
+  ev("session.execution.started", { sessionID: "root" }),
+  ev("session.execution.succeeded", { sessionID: "root" }),
+  ev("session.execution.succeeded", { sessionID: "b" }),
+  ev("session.execution.started", { sessionID: "root" }),
+  ev("session.text.ended", { sessionID: "root", text: "both done" }),
+  ev("session.execution.succeeded", { sessionID: "root" }),
+]), [{ id: "root", outcome: "succeeded", text: "both done" }], "subagents in turn");
 
 // An interrupt hands control back at once, subagent or not.
 assert.deepEqual(await run([
@@ -586,30 +572,6 @@ assert.deepEqual(await run([
     { id: "mine", outcome: "succeeded", text: "" },
     { id: "theirs", outcome: "succeeded", text: "" },
   ], "a user message moves the turn; other inbox items don't");
-}
-
-// A subagent starting while the held end's grace timer runs cancels it;
-// the timer is set again when that one finishes too.
-{
-  const timers = fakeTimers();
-  const got = [];
-  const handle = plugin.createTracker((id, outcome, text) => got.push({ id, outcome, text }), timers);
-  for (const e of [
-    ev("session.created", { sessionID: "a", parentID: "root" }),
-    ev("session.created", { sessionID: "b", parentID: "root" }),
-    ev("session.execution.started", { sessionID: "a" }),
-    ev("session.execution.succeeded", { sessionID: "root" }),
-    ev("session.execution.succeeded", { sessionID: "a" }),
-  ]) await handle(e);
-  assert.equal(timers.pending.size, 1);
-  await handle(ev("session.execution.started", { sessionID: "b" }));
-  assert.equal(timers.pending.size, 0, "a new subagent cancels the grace timer");
-  timers.fire();
-  assert.deepEqual(got, []);
-  await handle(ev("session.execution.succeeded", { sessionID: "b" }));
-  assert.equal(timers.pending.size, 1, "set again when the last one finishes");
-  timers.fire();
-  assert.deepEqual(got, [{ id: "root", outcome: "succeeded", text: "" }]);
 }
 
 // A subagent whose end this plugin missed doesn't hold the turn: before

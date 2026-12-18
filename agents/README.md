@@ -196,13 +196,13 @@ sh -c '<launch setup>' loomux-launch /abs/opencode --standalone --prompt='<first
   `session.created` event names a parent or, for one first seen without
   that event, if opencode's `session.get` does (a failed lookup is asked
   again). The session ending while subagents it started still run isn't
-  the end either: their results wake it again, and its next end is.
-  When its last subagent finishes, the end it was held at counts after
-  10 s unless it is woken, or another subagent starts, first. Before
-  holding, subagents `session.get` reports idle are dropped (an end this
-  plugin missed); one that really keeps running holds the turn until
-  Loomux's own turn bounds end it. An interrupt (a rejected permission,
-  Escape) always ends the turn.
+  the end either: their results wake it again, and its next end is. No
+  delay stands in for that wake (a slow one would end the turn while the
+  agent still works): a session never woken, like a subagent that never
+  finishes, is left to Loomux's own turn bounds (`NoProgressTimeout`,
+  `MaxTurnDuration`). Before waiting, subagents `session.get` reports
+  idle are dropped (an end this plugin missed). An interrupt (a rejected
+  permission, Escape) always ends the turn.
 - **`--standalone`** runs opencode's server inside the launched process.
   Without it the TUI attaches to the user's shared background service,
   which neither loads this launch's plugin nor sees `LOOMUX_MARKER_PATH`.
