@@ -93,12 +93,23 @@ func oneShotRouter(t *testing.T, at router.AgentType, target *oneShotTarget, opt
 func oneShotRouterRouted(t *testing.T, at router.AgentType, target *oneShotTarget, route func(*registry.Workspace) router.Decision,
 	opts ...router.Option) (registry.Store, *registry.Workspace, *fakeExecutor, *router.Router) {
 	t.Helper()
+	return oneShotRouterAgents(t, map[string]router.AgentType{"claude-code": at}, target, route, opts...)
+}
+
+// oneShotRouterAgents is oneShotRouterRouted with every agent type given.
+func oneShotRouterAgents(t *testing.T, agents map[string]router.AgentType, target *oneShotTarget, route func(*registry.Workspace) router.Decision,
+	opts ...router.Option) (registry.Store, *registry.Workspace, *fakeExecutor, *router.Router) {
+	t.Helper()
 	store := newTestStore(t)
 	ws := createFixtureWorkspace(t, store)
 	exec := newFakeExecutor()
 	exec.runOnce = target.runOnce
-	at.AgentConfig = completion.AgentConfig{Tier: completion.TierIdle, IdleTimeout: 20 * time.Millisecond}
-	agentTypes := router.AgentTypeRegistry{"": router.AgentType{AgentConfig: at.AgentConfig}, "claude-code": at}
+	cfg := completion.AgentConfig{Tier: completion.TierIdle, IdleTimeout: 20 * time.Millisecond}
+	agentTypes := router.AgentTypeRegistry{"": router.AgentType{AgentConfig: cfg}}
+	for name, at := range agents {
+		at.AgentConfig = cfg
+		agentTypes[name] = at
+	}
 	markerDir := t.TempDir()
 	detector := completion.NewDetector(store, exec.factory(), agentTypes.CompletionConfig(), markerDir)
 	orch := orchestrator.New(store, exec.factory(), detector)
@@ -516,5 +527,93 @@ func TestDispatch_OneShotCutNoteSurvivesRedaction(t *testing.T) {
 	}
 	if len(reply) >= registry.MaxOneShotOutput || !strings.HasSuffix(reply, "[output cut at 128 KiB]") || strings.Contains(reply, secret) {
 		t.Errorf("reply is %d bytes ending %q; want it short of the bound, redacted and marked cut", len(reply), reply[len(reply)-40:])
+	}
+}
+
+// A one-shot beside an open task runs the agent type the routing model
+// chose for it, not the open task's (review of #608): affinity keeps a
+// follow-up in the open pane's agent, but a one-shot never goes into that
+// pane. Its choice is checked against what the target has installed, as
+// any fresh launch's is.
+func TestDispatch_OneShotKeepsItsAgentTypeBesideAnOpenTask(t *testing.T) {
+	codex := oneShotAgent()
+	codex.LaunchTemplate = "codex"
+	codex.OneShot.Args = []string{"exec"}
+	agent := "claude-code"
+	target := &oneShotTarget{finishAt: 0, rc: "0", stdout: "ok"}
+	store, ws, exec, r := oneShotRouterAgents(t, map[string]router.AgentType{"claude-code": oneShotAgent(), "codex": codex}, target,
+		func(ws *registry.Workspace) router.Decision {
+			return router.Decision{Action: router.ActionUseWorkspace, WorkspaceID: ws.ID, AgentType: agent}
+		})
+	ctx := context.Background()
+	if _, err := r.Dispatch(ctx, "conv-1", "build it"); err != nil {
+		t.Fatalf("Dispatch (pane): %v", err)
+	}
+	if len(exec.sessions) != 1 {
+		t.Fatalf("sessions = %d, want the open claude-code pane", len(exec.sessions))
+	}
+
+	agent = "codex"
+	if _, err := r.Dispatch(ctx, "conv-1", "have codex review it", router.WithOneShot()); err != nil {
+		t.Fatalf("Dispatch (one-shot): %v", err)
+	}
+	if !strings.Contains(target.started, `codex 'exec' '--mode' 'auto' <"$D/prompt"`) {
+		t.Errorf("start script runs the wrong agent:\n%s", target.started)
+	}
+	tasks := oneShotTasks(t, store, ws.ID)
+	if len(tasks) != 1 || tasks[0].AgentType != "codex" {
+		t.Fatalf("one-shot tasks = %+v, want one codex task", tasks)
+	}
+
+	// The choice is checked like a fresh launch's: codex recorded as not
+	// installed on the target is swapped for one that is, and the reply
+	// says so.
+	if err := store.SetTargetAgent(ctx, &registry.TargetAgent{TargetID: ws.TargetID, AgentType: "codex", Available: false}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetTargetAgent(ctx, &registry.TargetAgent{TargetID: ws.TargetID, AgentType: "claude-code", Available: true}); err != nil {
+		t.Fatal(err)
+	}
+	reply, err := r.Dispatch(ctx, "conv-1", "review it again", router.WithOneShot())
+	if err != nil {
+		t.Fatalf("Dispatch (one-shot, codex missing): %v", err)
+	}
+	if !strings.HasPrefix(reply, "Using claude-code: codex isn't installed") {
+		t.Errorf("reply = %q, want the substitution note", reply)
+	}
+	if tasks := oneShotTasks(t, store, ws.ID); len(tasks) != 2 || tasks[1].AgentType != "claude-code" {
+		t.Errorf("one-shot tasks = %+v, want the second one substituted to claude-code", tasks)
+	}
+}
+
+// A one-shot naming no persona runs as the conversation's (LOOM-350,
+// review of #607): it is a fresh agent like a relaunched pane, so the
+// persona the conversation's last agent ran as carries over, and is
+// checked against the allow-list again.
+func TestDispatch_OneShotKeepsTheConversationsPersona(t *testing.T) {
+	target := &oneShotTarget{finishAt: 0, rc: "0", stdout: "ok"}
+	store, ws, _, r := oneShotRouter(t, oneShotAgent(), target)
+	allowPersonas(t, store, ws.TargetID, map[string][]string{"claude-code": {"reviewer"}})
+	ctx := context.Background()
+	if _, err := r.Dispatch(ctx, "conv-1", "review", router.WithOneShot(), router.WithPersona("reviewer")); err != nil {
+		t.Fatalf("Dispatch: %v", err)
+	}
+	target.started = ""
+	if _, err := r.Dispatch(ctx, "conv-1", "and once more", router.WithOneShot()); err != nil {
+		t.Fatalf("Dispatch (follow-up): %v", err)
+	}
+	if !strings.Contains(target.started, `'--agent' 'reviewer'`) {
+		t.Errorf("follow-up start script lacks the persona:\n%s", target.started)
+	}
+	if tasks := oneShotTasks(t, store, ws.ID); len(tasks) != 2 || tasks[1].Persona != "reviewer" {
+		t.Errorf("one-shot tasks = %+v, want the follow-up to record reviewer", tasks)
+	}
+
+	allowPersonas(t, store, ws.TargetID, map[string][]string{"claude-code": {"builder"}})
+	target.started = ""
+	_, err := r.Dispatch(ctx, "conv-1", "a third time", router.WithOneShot())
+	wantPersonaRefused(t, err, `persona "reviewer" is not allowed for claude-code`)
+	if target.started != "" {
+		t.Errorf("a run started after the refusal:\n%s", target.started)
 	}
 }

@@ -201,9 +201,15 @@ func (r *Router) runOneShot(ctx context.Context, workspaceID, conversationID, ag
 	if err != nil {
 		return "", fmt.Errorf("router: dispatch: %w", err)
 	}
-	persona := launchRequestFrom(ctx).persona
-	if err := r.checkPersonaEarly(ctx, ws, entry, agentType, persona); err != nil {
+	// A one-shot is a fresh agent: naming no persona, it runs as the
+	// conversation's (LOOM-350, review of #607), checked as any other.
+	if ctx, err = r.withConversationPersona(ctx, conversationID); err != nil {
 		return "", err
+	}
+	lr := launchRequestFrom(ctx)
+	persona := lr.persona
+	if err := r.checkPersonaEarly(ctx, ws, entry, agentType, persona); err != nil {
+		return "", lr.explain(err)
 	}
 	resolvedPath, secrets, err := r.agentPreflight(ctx, ws, entry, agentType)
 	if err != nil {
@@ -251,7 +257,7 @@ func (r *Router) runOneShot(ctx context.Context, workspaceID, conversationID, ag
 	// shell like the one launchFlags checked in, not a tmux pane.
 	target, flags, pin, _, err := r.launchFlags(ctx, workspaceID, ws, entry, agentType, persona, env)
 	if err != nil {
-		return "", err
+		return "", lr.explain(err)
 	}
 	launch := withResolvedBinary(entry.oneShotCommand(target.PermissionMode, flags), entry.Binary, resolvedPath)
 

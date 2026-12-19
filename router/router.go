@@ -514,7 +514,14 @@ func (r *Router) dispatch(ctx context.Context, conversationID, message string, o
 		decision = Decision{Action: ActionAnswerDirectly, DirectAnswer: NoMachinePluginReply, LeaveOpenTask: true,
 			Model: decision.Model, Tier: decision.Tier}
 	}
+	routedAgent := decision.AgentType
 	decision, affinityFrom := ApplyAffinity(decision, openTask)
+	// A one-shot (LOOM-351) runs its own agent beside the open task, never
+	// in its pane, so affinity doesn't swap in the open task's agent type
+	// for the one the routing model chose (review of #608).
+	if o.oneShot && routedAgent != "" && decision.Action == ActionUseWorkspace {
+		decision.AgentType = routedAgent
+	}
 	// A bare "yes" starts nothing this conversation didn't ask for.
 	decided := decision.Action
 	decision, askedFirst, err := r.guardBareAffirmative(ctx, conversationID, message, decision, openTask)
@@ -532,7 +539,8 @@ func (r *Router) dispatch(ctx context.Context, conversationID, message string, o
 	}
 	var substitutedFrom, targetName string
 	// The open task's pane is already running its agent: nothing to check.
-	if openTask == nil || decision.WorkspaceID != openTask.WorkspaceID {
+	// A one-shot starts its own, which is (review of #608).
+	if openTask == nil || decision.WorkspaceID != openTask.WorkspaceID || o.oneShot {
 		decision, substitutedFrom, targetName = r.checkAgentChoice(ctx, decision, message)
 	}
 	if substitutedFrom != "" {
