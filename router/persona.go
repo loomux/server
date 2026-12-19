@@ -40,6 +40,8 @@ func WithPersona(persona string) DispatchOption {
 // kept with an offer so the turn its "yes" runs asks the same.
 type launchRequest struct {
 	persona string
+	// oneShot runs the agent headless for this one message (LOOM-351).
+	oneShot bool
 	// inherited says persona wasn't asked for by this dispatch but carried
 	// over from the conversation's last agent (conversationPersona), so a
 	// refusal can say where it came from.
@@ -73,12 +75,16 @@ func (r *Router) withConversationPersona(ctx context.Context, conversationID str
 	if err != nil || persona == "" {
 		return ctx, err
 	}
-	return withLaunchRequest(ctx, launchRequest{persona: persona, inherited: true}), nil
+	// Copied, not rebuilt: the rest of the request (a one-shot,
+	// LOOM-351) stands.
+	lr := launchRequestFrom(ctx)
+	lr.persona, lr.inherited = persona, true
+	return withLaunchRequest(ctx, lr), nil
 }
 
 // conversationPersona is the persona the conversation's newest agent task
-// was launched as, whatever its status; "" when it ran as none or there
-// is no agent task yet.
+// (a pane's or a one-shot's, LOOM-351) was launched as, whatever its
+// status; "" when it ran as none or there is no agent task yet.
 func (r *Router) conversationPersona(ctx context.Context, conversationID string) (string, error) {
 	tasks, err := r.store.ListTasksByConversation(ctx, conversationID)
 	if err != nil {
@@ -86,7 +92,7 @@ func (r *Router) conversationPersona(ctx context.Context, conversationID string)
 	}
 	var latest *registry.Task
 	for _, t := range tasks {
-		if t.Kind != registry.TaskKindAgent {
+		if t.Kind != registry.TaskKindAgent && t.Kind != registry.TaskKindOneShot {
 			continue
 		}
 		if latest == nil || !t.CreatedAt.Before(latest.CreatedAt) {

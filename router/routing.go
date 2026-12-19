@@ -270,6 +270,8 @@ type DispatchOptions struct {
 	// WithPersona). Unexported, so a routing model, which gets these
 	// options, can neither read it nor set it.
 	persona string
+	// oneShot is set by WithOneShot (LOOM-351); unexported like persona.
+	oneShot bool
 
 	// History, OpenTask and LastWorkspaceID/Name are the conversation's
 	// context (LOOM-87), filled in by the router itself — not callers —

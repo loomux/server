@@ -56,6 +56,11 @@ type dispatchRequest struct {
 	// turn's own target and agent type don't. Never taken from the
 	// message or chosen by the router.
 	Persona string `json:"persona,omitempty"`
+	// OneShot (LOOM-351) is optional: run the agent headless for this one
+	// message (`claude -p`, `codex exec`), stdin closed, no pane, under a
+	// time limit, its stdout the reply and kept on the task. It never
+	// touches the conversation's open agent.
+	OneShot bool `json:"one_shot,omitempty"`
 }
 
 // dispatchResponse is a dispatch job as clients see it: the body of
@@ -80,7 +85,9 @@ type dispatchResponse struct {
 	// of a bare "yes" answering whichever offer is pending by then.
 	ConfirmationID string `json:"confirmation_id,omitempty"`
 	// Persona is the persona the request asked for (LOOM-350), if any.
-	Persona    string     `json:"persona,omitempty"`
+	Persona string `json:"persona,omitempty"`
+	// OneShot says the request asked for a one-shot run (LOOM-351).
+	OneShot    bool       `json:"one_shot,omitempty"`
 	CreatedAt  time.Time  `json:"created_at"`
 	StartedAt  *time.Time `json:"started_at,omitempty"`
 	FinishedAt *time.Time `json:"finished_at,omitempty"`
@@ -111,6 +118,7 @@ func newDispatchResponse(d *registry.Dispatch) dispatchResponse {
 		AgentTurnStarted: agentTurnStarted(d),
 		ConfirmationID:   d.ConfirmationID,
 		Persona:          d.Persona,
+		OneShot:          d.OneShot,
 		CreatedAt:        d.CreatedAt,
 		StartedAt:        d.StartedAt,
 		FinishedAt:       d.FinishedAt,
@@ -197,6 +205,7 @@ func (s *Server) handleDispatch(w http.ResponseWriter, r *http.Request) {
 		WorkspaceHint:  req.WorkspaceHint,
 		ConfirmationID: req.ConfirmationID,
 		Persona:        req.Persona,
+		OneShot:        req.OneShot,
 		Admit:          s.admitDispatchPersona(req.Persona),
 		IdempotencyKey: key,
 	}

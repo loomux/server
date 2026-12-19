@@ -57,6 +57,9 @@ type Request struct {
 	// persona's allow-list, LOOM-350) can change between the two. Not part
 	// of the request.
 	Admit func(context.Context) error
+	// OneShot asks for the agent to run headless for this one message
+	// (LOOM-351).
+	OneShot bool
 	// IdempotencyKey, when set, makes a repeated Submit of the same
 	// request return the original dispatch instead of starting another.
 	IdempotencyKey string
@@ -319,6 +322,7 @@ func (s *Service) Submit(ctx context.Context, req Request) (*registry.Dispatch, 
 		WorkspaceHint:  req.WorkspaceHint,
 		ConfirmationID: req.ConfirmationID,
 		Persona:        req.Persona,
+		OneShot:        req.OneShot,
 		IdempotencyKey: req.IdempotencyKey,
 		RequestHash:    hash,
 		Status:         registry.DispatchStatusQueued,
@@ -723,6 +727,9 @@ func requestHash(req Request) string {
 	// before personas existed and its key still matches across an upgrade.
 	if req.Persona != "" {
 		h.Write([]byte("persona\x00" + req.Persona + "\x00"))
+	}
+	if req.OneShot {
+		h.Write([]byte("one_shot\x00"))
 	}
 	return hex.EncodeToString(h.Sum(nil))
 }

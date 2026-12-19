@@ -54,6 +54,9 @@ type Dispatch struct {
 	// Persona is the persona the request asked its agent to run as
 	// (LOOM-350), empty for none; the request as submitted, like Message.
 	Persona string
+	// OneShot asks for the agent to run headless for this one message
+	// (LOOM-351, registry.TaskKindOneShot) instead of in a pane.
+	OneShot bool
 	Status  DispatchStatus
 	// Reply is set once the job has succeeded; Error and ErrorClass once
 	// it has failed or been interrupted.

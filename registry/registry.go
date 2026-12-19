@@ -389,6 +389,12 @@ const (
 	// Its completion is the process exiting (completion.TierExit), never
 	// an idle heuristic, and the exit code is recorded on the task.
 	TaskKindCommand TaskKind = "command"
+	// TaskKindOneShot is an agent run headless for one prompt (LOOM-351):
+	// `claude -p` or `codex exec` in the workspace, stdin closed, its
+	// stdout captured to the task (Output). It has no pane: TmuxSession
+	// is empty, so nothing can be typed or pasted into it and nobody can
+	// attach. It never takes a second turn.
+	TaskKindOneShot TaskKind = "one_shot"
 )
 
 // TaskStatus tracks a task's current lifecycle state.
@@ -440,9 +446,14 @@ type Task struct {
 	// every other kind: an agent's launch command carries injected
 	// credentials (credentials.ShellEnvPrefix) and is never stored.
 	Command string
-	// ExitCode is a TaskKindCommand task's exit status once its process
-	// has exited; nil while it is still running or for any other kind.
+	// ExitCode is a TaskKindCommand or TaskKindOneShot task's exit status
+	// once its process has exited; nil while it is still running or for
+	// any other kind.
 	ExitCode *int
+	// Output is what a TaskKindOneShot task printed on stdout (LOOM-351),
+	// bounded (MaxOneShotOutput, then cut with a note) and credentials
+	// redacted. Empty for every other kind.
+	Output string
 	// FailureReason, ErrorClass and OutputTail say why a
 	// TaskStatusFailed task failed (LOOM-77): a human-readable reason, a
 	// stable machine-readable class, and the last of the pane's output

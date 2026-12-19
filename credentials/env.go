@@ -3,12 +3,26 @@ package credentials
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 )
 
 // validEnvName matches POSIX-safe shell/env variable identifiers.
 var validEnvName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// reservedNames would change how the agent's shell itself runs, not hand
+// it a secret.
+var reservedNames = []string{"PATH", "HOME", "SHELL", "USER", "LOGNAME", "PWD", "IFS", "ENV", "BASH_ENV", "LD_PRELOAD", "LD_LIBRARY_PATH", "TMUX"}
+
+// ReservedName reports whether a credential can't be named name: the
+// shell's own variables, and LOOMUX_*, which are Loomux's. The vault API
+// refuses such a name, and a one-shot refuses a credential stored with
+// one before that rule (LOOM-351).
+func ReservedName(name string) bool {
+	up := strings.ToUpper(name)
+	return slices.Contains(reservedNames, up) || strings.HasPrefix(up, "LOOMUX_")
+}
 
 // ShellEnvPrefix turns a resolved secret map into a POSIX-shell-safe
 // "VAR='value' " prefix, ready to prepend to a launch command (e.g.

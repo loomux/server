@@ -172,6 +172,11 @@ func (o *Orchestrator) ArchiveWorkspace(ctx context.Context, id string) error {
 		if err != nil {
 			return fmt.Errorf("orchestrator: archive workspace: %w", err)
 		}
+		if live != nil && live.Kind == registry.TaskKindOneShot {
+			// It has no session to name (review of #608).
+			return &registry.ConflictError{Reason: fmt.Sprintf("the workspace is active: one-shot task %s (%s) is still running",
+				live.ID, live.Status)}
+		}
 		if live != nil {
 			return &registry.ConflictError{Reason: fmt.Sprintf("the workspace is active: task %s (%s) is starting or still has its session %s running",
 				live.ID, live.Status, live.TmuxSession)}
@@ -223,6 +228,11 @@ func (o *Orchestrator) liveOpenTask(ctx context.Context, ws *registry.Workspace,
 	}
 	var check []*registry.Task
 	for _, t := range tasks {
+		// A one-shot (LOOM-351) has no session to look for: while it is
+		// open its process runs under the dispatch that started it.
+		if openTask(t) && t.Kind == registry.TaskKindOneShot {
+			return t, nil
+		}
 		if openTask(t) && t.TmuxSession != "" {
 			check = append(check, t)
 		}

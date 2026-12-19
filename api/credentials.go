@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/Loomux/server/credentials"
 	"github.com/Loomux/server/registry"
 )
 
@@ -33,13 +34,9 @@ func WithCredentials(c CredentialStore) Option {
 // environment variable in the agent's launch shell.
 var credentialName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`)
 
-// reservedCredentialNames would change how the agent's shell itself runs,
-// not hand it a secret; LOOMUX_* are Loomux's own.
-var reservedCredentialNames = []string{"PATH", "HOME", "SHELL", "USER", "LOGNAME", "PWD", "IFS", "ENV", "BASH_ENV", "LD_PRELOAD", "LD_LIBRARY_PATH", "TMUX"}
-
 // maxCredentialValue bounds one secret; an API key or token is far
-// smaller.
-const maxCredentialValue = 64 << 10
+// smaller. A one-shot's redaction margin is this long (LOOM-351).
+const maxCredentialValue = registry.MaxCredentialValue
 
 // credentialResponse is a credential without its value: the API never
 // returns one.
@@ -133,7 +130,7 @@ func (s *Server) handleCreateCredential(w http.ResponseWriter, r *http.Request) 
 	case !credentialName.MatchString(req.Name):
 		writeError(w, http.StatusBadRequest, "name must be an environment variable name: letters, digits and underscores, not starting with a digit")
 		return
-	case slices.Contains(reservedCredentialNames, strings.ToUpper(req.Name)) || strings.HasPrefix(strings.ToUpper(req.Name), "LOOMUX_"):
+	case credentials.ReservedName(req.Name):
 		writeError(w, http.StatusBadRequest, "that name is used by the shell or by Loomux itself")
 		return
 	case req.AgentType != "" && len(s.agentTypes) > 0 && !slices.Contains(s.agentTypes, req.AgentType):

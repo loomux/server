@@ -744,12 +744,12 @@ func (s *Store) CreateTask(ctx context.Context, t *registry.Task) error {
 		INSERT INTO tasks (
 			id, workspace_id, kind, agent_type, tmux_session, status, conversation_id,
 			created_at, updated_at, started_at, completed_at, reaped_at, command, exit_code,
-			failure_reason, error_class, output_tail, attention, agent_model, agent_effort, persona
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			failure_reason, error_class, output_tail, attention, agent_model, agent_effort, persona, output
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		t.ID, t.WorkspaceID, string(t.Kind), t.AgentType, t.TmuxSession, string(t.Status), t.ConversationID,
 		t.CreatedAt, t.UpdatedAt, t.StartedAt, t.CompletedAt, t.ReapedAt, t.Command, t.ExitCode,
 		t.FailureReason, string(t.ErrorClass), t.OutputTail, attentionJSON(t.Attention), t.AgentArgs.Model, t.AgentArgs.Effort,
-		t.Persona,
+		t.Persona, t.Output,
 	)
 	if isForeignKeyConstraintErr(err) {
 		return fmt.Errorf("%w: workspace %q does not exist", registry.ErrConflict, t.WorkspaceID)
@@ -763,7 +763,7 @@ func (s *Store) CreateTask(ctx context.Context, t *registry.Task) error {
 const taskColumns = `
 	id, workspace_id, kind, agent_type, tmux_session, status, conversation_id,
 	created_at, updated_at, started_at, completed_at, reaped_at, command, exit_code,
-	failure_reason, error_class, output_tail, attention, agent_model, agent_effort, persona`
+	failure_reason, error_class, output_tail, attention, agent_model, agent_effort, persona, output`
 
 func (s *Store) GetTask(ctx context.Context, id string) (*registry.Task, error) {
 	row := s.db.QueryRowContext(ctx, `SELECT `+taskColumns+` FROM tasks WHERE id = ?`, id)
@@ -825,11 +825,11 @@ func (s *Store) UpdateTask(ctx context.Context, t *registry.Task) error {
 		UPDATE tasks SET
 			kind = ?, agent_type = ?, tmux_session = ?, status = ?, conversation_id = ?,
 			updated_at = ?, started_at = ?, completed_at = ?, reaped_at = ?, command = ?, exit_code = ?,
-			failure_reason = ?, error_class = ?, output_tail = ?, attention = ?
+			failure_reason = ?, error_class = ?, output_tail = ?, attention = ?, output = ?
 		WHERE id = ?`,
 		string(t.Kind), t.AgentType, t.TmuxSession, string(t.Status), t.ConversationID,
 		t.UpdatedAt, t.StartedAt, t.CompletedAt, t.ReapedAt, t.Command, t.ExitCode,
-		t.FailureReason, string(t.ErrorClass), t.OutputTail, attentionJSON(t.Attention), t.ID,
+		t.FailureReason, string(t.ErrorClass), t.OutputTail, attentionJSON(t.Attention), t.Output, t.ID,
 	)
 	if err != nil {
 		return fmt.Errorf("sqlite: update task: %w", err)
@@ -859,10 +859,10 @@ func transitionTask(ctx context.Context, q querier, t *registry.Task, from regis
 	res, err := q.ExecContext(ctx, `
 		UPDATE tasks SET
 			status = ?, updated_at = ?, completed_at = ?, exit_code = ?,
-			failure_reason = ?, error_class = ?, output_tail = ?, attention = ?
+			failure_reason = ?, error_class = ?, output_tail = ?, attention = ?, output = ?
 		WHERE id = ? AND status = ?`,
 		string(t.Status), updatedAt, t.CompletedAt, t.ExitCode,
-		t.FailureReason, string(t.ErrorClass), t.OutputTail, attentionJSON(t.Attention), t.ID, string(from),
+		t.FailureReason, string(t.ErrorClass), t.OutputTail, attentionJSON(t.Attention), t.Output, t.ID, string(from),
 	)
 	if err != nil {
 		return false, fmt.Errorf("sqlite: transition task: %w", err)
@@ -1030,7 +1030,7 @@ func scanTask(row rowScanner) (*registry.Task, error) {
 		&t.ID, &t.WorkspaceID, &kind, &t.AgentType, &t.TmuxSession, &status, &t.ConversationID,
 		&t.CreatedAt, &t.UpdatedAt, &t.StartedAt, &t.CompletedAt, &t.ReapedAt, &t.Command, &t.ExitCode,
 		&t.FailureReason, &errorClass, &t.OutputTail, &attention, &t.AgentArgs.Model, &t.AgentArgs.Effort,
-		&t.Persona,
+		&t.Persona, &t.Output,
 	); err != nil {
 		return nil, err
 	}
