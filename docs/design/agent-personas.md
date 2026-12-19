@@ -42,7 +42,7 @@ A dispatch that names a persona never runs without it:
 | resume | the conversation's open task, when its agent is still live (at a prompt too), was launched as the same persona | same; the open task is left as it was |
 | relaunch | a follow-up naming no persona, whose conversation's agent must be launched again (its session died or its task ended), runs as the persona the conversation's last agent task ran as; that persona goes through every launch check above again | same; nothing launched |
 | provision | a `provision_workspace` turn checks the persona against the new workspace's target before any clone offer, install offer or workspace is made | same; nothing provisioned |
-| offer | a "yes" runs the offer's turn with the offer's persona; a yes naming another persona runs nothing | same; the offer is recorded denied |
+| offer | a "yes" runs the offer's turn with the offer's persona (the conversation's, when the turn that made it named none); a yes naming another persona runs nothing; the offer's persona is checked against its target's allow-list again when the yes comes, before any install, clone or workspace | same; the offer is recorded denied |
 
 The allow-list is read twice at launch (before the probe and on the row
 the launch reads its pin from), so a list changed meanwhile still holds.

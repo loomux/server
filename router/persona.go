@@ -125,11 +125,15 @@ func personaError(format string, args ...any) error {
 // checkPersonaForTask refuses to send this turn to task, an agent that is
 // already running, when the dispatch asked for another persona than the
 // one task was launched with: a running agent can't change persona, and
-// carrying on as another one would ignore the request. Asking for none
-// carries on with whatever task runs as.
+// carrying on as another one would ignore the request. Asking for none,
+// or only carrying the conversation's over, carries on with whatever
+// task runs as.
 func checkPersonaForTask(ctx context.Context, task *registry.Task) error {
-	want := launchRequestFrom(ctx).persona
-	if want == "" || task == nil || want == task.Persona {
+	lr := launchRequestFrom(ctx)
+	want := lr.persona
+	// A persona carried over from the conversation (withConversationPersona)
+	// is for a fresh agent: a live one carries on as it runs.
+	if want == "" || lr.inherited || task == nil || want == task.Persona {
 		return nil
 	}
 	have := "no persona"
@@ -175,6 +179,40 @@ func personaLaunchArgs(target *registry.Target, entry AgentType, agentType, pers
 		return nil, personaError("persona %q is not allowed for %s on target %q (allowed: %s)", persona, agentType, target.Name, allowed)
 	}
 	return entry.Persona.Args(persona), nil
+}
+
+// offerPersonaRefusal checks a confirmed offer's persona against its
+// target's allow-list as it is now, before anything the offer sets up for
+// the agent runs (review of #607): an install, a clone, or a plan a
+// policy confirmation carries out. An offer that launches no agent, or
+// whose target doesn't exist yet (a machine), has nothing to check here;
+// the launch checks again either way.
+func (r *Router) offerPersonaRefusal(ctx context.Context, p pendingInstall) error {
+	persona := p.launch.persona
+	agentType := p.agentType
+	switch p.kind {
+	case pendingInstallAgent, pendingCloneRemote:
+	case pendingPolicyConfirm:
+		if p.decision == nil || (p.decision.Action != ActionUseWorkspace && p.decision.Action != ActionProvisionWorkspace) {
+			return nil
+		}
+		agentType = p.decision.AgentType
+	default:
+		return nil
+	}
+	if persona == "" || p.targetID == "" {
+		return nil
+	}
+	entry, err := r.agentTypes.Get(agentType)
+	if err != nil {
+		return nil
+	}
+	target, err := r.store.GetTarget(ctx, p.targetID)
+	if err != nil {
+		return nil
+	}
+	_, err = personaLaunchArgs(target, entry, agentType, persona)
+	return p.launch.explain(err)
 }
 
 // checkPersonaBeforeProvision checks the persona a provision_workspace

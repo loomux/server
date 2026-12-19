@@ -6,6 +6,7 @@ import (
 	"github.com/google/uuid"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Loomux/server/registry"
 	"github.com/Loomux/server/router"
@@ -533,5 +534,73 @@ func TestDispatch_PersonaOnAnAgentAtAPrompt(t *testing.T) {
 	}
 	if cmd := exec.sessionFor(fresh.TmuxSession).command; !strings.Contains(cmd, `'--agent' 'builder'`) {
 		t.Errorf("relaunch command = %q, want --agent builder", cmd)
+	}
+}
+
+func codexPersonas(reg router.AgentTypeRegistry) {
+	at := reg["codex"]
+	at.Persona = &router.PersonaArgs{Args: func(name string) []string { return []string{"--profile", name} }}
+	reg["codex"] = at
+}
+
+// A confirmed offer's persona is checked against its target's allow-list
+// as it is when the "yes" comes (review of #607): taken off meanwhile,
+// nothing the offer would set up for that agent runs, not the install,
+// not the workspace.
+func TestDispatch_PersonaRecheckedWhenAnOfferIsConfirmed(t *testing.T) {
+	h := newAvailabilityHarnessWith(t, codexPersonas)
+	allowPersonas(t, h.store, h.target.ID, map[string][]string{"codex": {"reviewer"}})
+	h.decide(h.provisionDecision("codex")) // codex isn't installed: an install offer
+	ctx := context.Background()
+	reply, err := h.r.Dispatch(ctx, "conv-1", "review on host-a with codex", router.WithPersona("reviewer"))
+	if err != nil || !strings.Contains(reply, codexInstall) {
+		t.Fatalf("Dispatch = %q, %v; want the install offer", reply, err)
+	}
+
+	allowPersonas(t, h.store, h.target.ID, map[string][]string{"codex": {"builder"}})
+	// Were the install to run anyway, it would end at once, so the test
+	// fails rather than waits.
+	h.exec.paneExit = func(command string) *targets.PaneExit {
+		if command == codexInstall {
+			return &targets.PaneExit{Status: 0, Output: "added 1 package"}
+		}
+		return nil
+	}
+	_, err = h.r.Dispatch(ctx, "conv-1", "yes")
+	wantPersonaRefused(t, err, `persona "reviewer" is not allowed for codex`)
+	h.noSideEffects(t)
+	if ws := h.workspaces(t); len(ws) != 0 {
+		t.Errorf("workspaces = %+v, want none", ws)
+	}
+}
+
+// An offer made for a turn that carries the conversation's persona over
+// records it (review of #607): its "yes" may name that persona, and runs
+// as it either way.
+func TestDispatch_PersonaCarriedOverOntoAnOffer(t *testing.T) {
+	h := newAvailabilityHarnessWith(t, codexPersonas)
+	allowPersonas(t, h.store, h.target.ID, map[string][]string{"codex": {"reviewer"}})
+	ws := h.existingWorkspace(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	if err := h.store.CreateTask(ctx, &registry.Task{ID: uuid.NewString(), WorkspaceID: ws.ID, Kind: registry.TaskKindAgent,
+		AgentType: "codex", TmuxSession: "loomux-ended", Status: registry.TaskStatusCompleted, ConversationID: "conv-1",
+		Persona: "reviewer", CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	h.decide(router.Decision{Action: router.ActionUseWorkspace, WorkspaceID: ws.ID, AgentType: "codex"})
+	h.exec.paneExit = func(command string) *targets.PaneExit {
+		if command == codexInstall {
+			h.probes.install("codex")
+			return &targets.PaneExit{Status: 0, Output: "added 1 package"}
+		}
+		return nil
+	}
+	reply, err := h.r.Dispatch(ctx, "conv-1", "review it again")
+	if err != nil || !strings.Contains(reply, codexInstall) {
+		t.Fatalf("Dispatch = %q, %v; want the install offer", reply, err)
+	}
+	if _, err := h.r.Dispatch(ctx, "conv-1", "yes", router.WithPersona("reviewer")); err != nil {
+		t.Fatalf("Dispatch(yes, persona reviewer) = %v, want the offer's persona accepted", err)
 	}
 }

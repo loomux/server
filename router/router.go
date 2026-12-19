@@ -340,6 +340,14 @@ func (r *Router) dispatch(ctx context.Context, conversationID, message string, o
 				return "", err
 			}
 			ctx = withLaunchRequest(ctx, p.launch)
+			// The offer's persona may have been taken off its target's
+			// allow-list since the offer was made: then nothing it would
+			// set up for that agent runs (review of #607).
+			if err := r.offerPersonaRefusal(ctx, p); err != nil {
+				r.refuseOffer(ctx, log, p, err.Error())
+				m.outcome, m.errClass = metrics.OutcomeFailure, classifyDispatchError(err)
+				return "", err
+			}
 			// A machine not yet made touches no target: the turn's
 			// origin stays none.
 			if p.targetID != "" {
@@ -570,6 +578,18 @@ func (r *Router) dispatch(ctx context.Context, conversationID, message string, o
 	// in.
 	if target, err := r.policyTarget(ctx, decision); err == nil && target != nil {
 		ctx = r.withTurnOrigin(ctx, target.ID)
+	}
+
+	// A turn that may launch an agent asks for the conversation's persona
+	// when it names none (LOOM-350), from here on: an offer this turn makes
+	// (a policy confirmation, a clone, an install) then records it, so its
+	// "yes" runs as it and may name it (review of #607).
+	if decision.Action == ActionUseWorkspace || decision.Action == ActionProvisionWorkspace {
+		var perr error
+		if ctx, perr = r.withConversationPersona(ctx, conversationID); perr != nil {
+			m.outcome, m.errClass = metrics.OutcomeFailure, classifyDispatchError(perr)
+			return "", perr
+		}
 	}
 
 	// The target's policy (LOOM-89) has the last word, whatever the
