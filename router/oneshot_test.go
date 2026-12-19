@@ -52,7 +52,7 @@ func (o *oneShotTarget) runOnce(command string) (string, error) {
 	defer o.mu.Unlock()
 	o.commands = append(o.commands, command)
 	switch {
-	case strings.Contains(command, `mkdir -p "$D"`):
+	case strings.Contains(command, `mkdir -p "$LOOMUX_ONESHOT_DIR"`):
 		o.started = command
 		return "", o.startErr
 	case strings.HasPrefix(command, "cat ") && strings.Contains(command, "/rc'"):
@@ -160,7 +160,7 @@ func TestDispatch_OneShot(t *testing.T) {
 	}
 	start := target.started
 	for _, want := range []string{
-		`agent '-p' '--mode' 'auto' <"$D/prompt" >"$D/out" 2>"$D/err" &`,
+		`agent '-p' '--mode' 'auto' <"$LOOMUX_ONESHOT_DIR/prompt" >"$LOOMUX_ONESHOT_DIR/out" 2>"$LOOMUX_ONESHOT_DIR/err" &`,
 		"\n-- --model fable review the diff\nLOOMUX_PROMPT_",
 		"cd '" + ws.Path + "'",
 		`timeout -k 30`,
@@ -206,7 +206,7 @@ func TestDispatch_OneShotPersonaPinAndMode(t *testing.T) {
 	if _, err := r.Dispatch(context.Background(), "conv-1", "review", router.WithOneShot(), router.WithPersona("reviewer")); err != nil {
 		t.Fatalf("Dispatch: %v", err)
 	}
-	if want := `agent '-p' '--mode' 'manual' '--agent' 'reviewer' '--model' 'opus' <"$D/prompt"`; !strings.Contains(target.started, want) {
+	if want := `agent '-p' '--mode' 'manual' '--agent' 'reviewer' '--model' 'opus' <"$LOOMUX_ONESHOT_DIR/prompt"`; !strings.Contains(target.started, want) {
 		t.Errorf("start script lacks %q:\n%s", want, target.started)
 	}
 	task := oneShotTasks(t, store, ws.ID)[0]
@@ -557,7 +557,7 @@ func TestDispatch_OneShotKeepsItsAgentTypeBesideAnOpenTask(t *testing.T) {
 	if _, err := r.Dispatch(ctx, "conv-1", "have codex review it", router.WithOneShot()); err != nil {
 		t.Fatalf("Dispatch (one-shot): %v", err)
 	}
-	if !strings.Contains(target.started, `codex 'exec' '--mode' 'auto' <"$D/prompt"`) {
+	if !strings.Contains(target.started, `codex 'exec' '--mode' 'auto' <"$LOOMUX_ONESHOT_DIR/prompt"`) {
 		t.Errorf("start script runs the wrong agent:\n%s", target.started)
 	}
 	tasks := oneShotTasks(t, store, ws.ID)

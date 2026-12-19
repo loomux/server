@@ -137,7 +137,15 @@ func (at AgentType) oneShotCommand(permissionMode string, flags []string) string
 // one. It returns once pid is written (review of #608: a stop must find
 // it), or fails. rc is written last, by rename, with the exit status; pid
 // is the process to signal to stop it (timeout, which passes the signal
-// on, or the agent itself).
+// on, or the agent itself), and pidid that process's identity
+// (oneShotIdentFunc), written before pid, which a stop checks before it
+// signals (review of #608).
+//
+// Its variables are LOOMUX_-prefixed: the agent's env file is sourced in
+// the same shell, and a credential named D or T mustn't redirect the run
+// (review of #608). The agent runs with the target's own umask, not the
+// 077 its files are made under. A run given up on (the abandoned mark)
+// removes its own files when it ends, whichever side saw the mark first.
 func oneShotStartScript(jobDir, dir, command, prompt string, limit time.Duration) string {
 	d := shellQuote(jobDir)
 	secs := strconv.Itoa(int(limit.Seconds()))
@@ -146,36 +154,62 @@ func oneShotStartScript(jobDir, dir, command, prompt string, limit time.Duration
 	for strings.Contains(prompt, terminator) {
 		terminator = "LOOMUX_PROMPT_" + strings.ReplaceAll(uuid.NewString(), "-", "")
 	}
-	return "umask 077\n" +
-		"D=" + d + "\n" +
-		`mkdir -p "$D" || exit 1` + "\n" +
-		`[ -e "$D/abandoned" ] && exit 1` + "\n" +
-		`cat >"$D/prompt" <<'` + terminator + "' || exit 1\n" + prompt + "\n" + terminator + "\n" +
+	return "LOOMUX_ONESHOT_UMASK=$(umask)\n" +
+		"umask 077\n" +
+		"LOOMUX_ONESHOT_DIR=" + d + "\n" +
+		`mkdir -p "$LOOMUX_ONESHOT_DIR" || exit 1` + "\n" +
+		`[ -e "$LOOMUX_ONESHOT_DIR/abandoned" ] && exit 1` + "\n" +
+		`cat >"$LOOMUX_ONESHOT_DIR/prompt" <<'` + terminator + "' || exit 1\n" + prompt + "\n" + terminator + "\n" +
+		// Made here, 0600, so they stay private once the umask is the
+		// agent's: redirecting onto a file keeps its mode.
+		`: >"$LOOMUX_ONESHOT_DIR/out" && : >"$LOOMUX_ONESHOT_DIR/err" || exit 1` + "\n" +
 		"cd " + shellQuote(dir) + " || exit 1\n" +
-		"T=\n" +
-		`if command -v timeout >/dev/null 2>&1; then T="timeout -k ` + kill + " " + secs + `"; fi` + "\n" +
+		"LOOMUX_ONESHOT_TIMEOUT=\n" +
+		`if command -v timeout >/dev/null 2>&1; then LOOMUX_ONESHOT_TIMEOUT="timeout -k ` + kill + " " + secs + `"; fi` + "\n" +
+		oneShotIdentFunc +
 		"(\n" +
-		"  " + command + ` <"$D/prompt" >"$D/out" 2>"$D/err" &` + "\n" +
-		"  p=$!\n" +
+		`  umask "$LOOMUX_ONESHOT_UMASK"` + "\n" +
+		"  " + command + ` <"$LOOMUX_ONESHOT_DIR/prompt" >"$LOOMUX_ONESHOT_DIR/out" 2>"$LOOMUX_ONESHOT_DIR/err" &` + "\n" +
+		"  LOOMUX_ONESHOT_PID=$!\n" +
+		// The identity first: a stop that finds pid finds it too. One
+		// that can't be read leaves pidid empty, and nothing signals the
+		// run but timeout(1) and its own self-stop below.
+		`  loomux_ident "$LOOMUX_ONESHOT_PID" >"$LOOMUX_ONESHOT_DIR/pidid.tmp" 2>/dev/null; mv -f "$LOOMUX_ONESHOT_DIR/pidid.tmp" "$LOOMUX_ONESHOT_DIR/pidid"` + "\n" +
 		// Given up on while starting (abandonOneShot marks that before it
-		// reads pid), or pid not recorded: the run stops itself.
-		`  if ! { echo "$p" >"$D/pid.tmp" && mv -f "$D/pid.tmp" "$D/pid"; } || [ -e "$D/abandoned" ]; then kill -TERM "$p" 2>/dev/null; fi` + "\n" +
-		`  wait "$p"` + "\n" +
-		`  echo $? >"$D/rc.tmp" && mv -f "$D/rc.tmp" "$D/rc"` + "\n" +
+		// reads pid), or pid not recorded: the run stops itself. Its own
+		// child, not yet waited for, so the pid can't have been reused.
+		`  if ! { echo "$LOOMUX_ONESHOT_PID" >"$LOOMUX_ONESHOT_DIR/pid.tmp" && mv -f "$LOOMUX_ONESHOT_DIR/pid.tmp" "$LOOMUX_ONESHOT_DIR/pid"; } || [ -e "$LOOMUX_ONESHOT_DIR/abandoned" ]; then kill -TERM "$LOOMUX_ONESHOT_PID" 2>/dev/null; fi` + "\n" +
+		`  wait "$LOOMUX_ONESHOT_PID"` + "\n" +
+		`  echo $? >"$LOOMUX_ONESHOT_DIR/rc.tmp" && mv -f "$LOOMUX_ONESHOT_DIR/rc.tmp" "$LOOMUX_ONESHOT_DIR/rc"` + "\n" +
+		`  if [ -e "$LOOMUX_ONESHOT_DIR/abandoned" ]; then cd "$LOOMUX_ONESHOT_DIR" && rm -f ` + oneShotFiles + `; fi` + "\n" +
 		`) </dev/null >/dev/null 2>&1 &` + "\n" +
 		"i=0\n" +
-		`while [ ! -s "$D/pid" ]; do` + "\n" +
+		`while [ ! -s "$LOOMUX_ONESHOT_DIR/pid" ]; do` + "\n" +
+		// Given up on meanwhile: the run stops and cleans up itself.
+		`  [ -e "$LOOMUX_ONESHOT_DIR/abandoned" ] && { echo "loomux: the one-shot was given up on while starting" >&2; exit 1; }` + "\n" +
 		`  i=$((i+1)); [ "$i" -gt 100 ] && { echo "loomux: the one-shot didn't start" >&2; exit 1; }` + "\n" +
 		"  sleep 0.1 2>/dev/null || sleep 1\n" +
 		"done\n"
 }
 
-// oneShotPrefix puts $T (timeout(1), when the target has it) in front of
+// oneShotFiles are a run's files in its directory, every one but the
+// abandoned mark, which a start still running must see.
+const oneShotFiles = "prompt out err pid pid.tmp pidid pidid.tmp rc rc.tmp"
+
+// oneShotIdentFunc defines loomux_ident, which prints process $1's
+// identity: its start time, from /proc/$1/stat (field 22, counted after
+// the command name, which may hold spaces) or else ps -o lstart (BSD,
+// macOS); nothing when the process is gone. A pid, once its process has
+// ended, can name another: the start time tells them apart (review of
+// #608).
+const oneShotIdentFunc = `loomux_ident() { if [ -r "/proc/$1/stat" ]; then sed 's/.*) //' "/proc/$1/stat" 2>/dev/null | cut -d' ' -f20; else ps -o lstart= -p "$1" 2>/dev/null; fi; }` + "\n"
+
+// oneShotPrefix puts the target's timeout(1), when it has one, in front of
 // the agent's command, after its environment: credentials sourced from
 // the env file and the env assignments, which then reach the agent
 // through timeout.
 func oneShotPrefix(envFileSource, envPrefix, launch string) string {
-	return envFileSource + envPrefix + "$T " + launch
+	return envFileSource + envPrefix + "$LOOMUX_ONESHOT_TIMEOUT " + launch
 }
 
 // runOneShot runs agentType headless in workspaceID for this one message
@@ -384,6 +418,8 @@ func (r *Router) stopOneShot(ctx context.Context, log *slog.Logger, exec targets
 		log.Warn("one-shot not confirmed stopped", "error", err)
 	} else if strings.Contains(out, "loomux: killed") {
 		log.Warn("one-shot ignored TERM; killed")
+	} else if strings.Contains(out, "loomux: not stopped") {
+		log.Warn("one-shot not stopped: its pid no longer names its process, or its identity wasn't recorded")
 	}
 }
 
@@ -412,22 +448,31 @@ func (r *Router) abandonOneShot(ctx context.Context, log *slog.Logger, exec targ
 		log.Warn("one-shot not marked abandoned", "error", err)
 	}
 	r.stopOneShot(ctx, log, exec, jobDir)
-	if _, err := exec.RunOnce(context.WithoutCancel(ctx), "cd "+d+" && rm -f prompt out err pid pid.tmp rc rc.tmp"); err != nil {
+	if _, err := exec.RunOnce(context.WithoutCancel(ctx), "cd "+d+" && rm -f "+oneShotFiles); err != nil {
 		log.Warn("one-shot files not removed", "error", err)
 	}
 }
 
 // oneShotStopScript is stopOneShot's script: TERM, wait up to wait for rc,
-// then KILL.
+// then KILL. It signals nothing once rc is there (the run has ended,
+// and its pid may name another process by now: reconcile stops runs a
+// previous loomuxd left), nor a pid whose process isn't the run's: its
+// identity (oneShotIdentFunc) must match pidid, checked again before the
+// KILL (review of #608).
 func oneShotStopScript(jobDir string, wait time.Duration) string {
 	d := shellQuote(jobDir)
 	return "D=" + d + "\n" +
+		`[ -e "$D/rc" ] && exit 0` + "\n" +
 		`p=$(cat "$D/pid" 2>/dev/null)` + "\n" +
 		`[ -n "$p" ] || exit 0` + "\n" +
+		`want=$(cat "$D/pidid" 2>/dev/null)` + "\n" +
+		oneShotIdentFunc +
+		`ours() { [ -n "$want" ] && [ "$(loomux_ident "$p")" = "$want" ]; }` + "\n" +
+		`if ! ours; then [ -e "$D/rc" ] || ! kill -0 "$p" 2>/dev/null || echo "loomux: not stopped: pid $p isn't the run's process"; exit 0; fi` + "\n" +
 		`kill -TERM "$p" 2>/dev/null || exit 0` + "\n" +
 		"i=0\n" +
 		`while [ ! -e "$D/rc" ] && kill -0 "$p" 2>/dev/null; do` + "\n" +
-		`  i=$((i+1)); [ "$i" -gt ` + strconv.Itoa(int(wait.Seconds())) + ` ] && { kill -KILL "$p" 2>/dev/null; echo "loomux: killed"; exit 0; }` + "\n" +
+		`  i=$((i+1)); [ "$i" -gt ` + strconv.Itoa(int(wait.Seconds())) + ` ] && { ours && kill -KILL "$p" 2>/dev/null && echo "loomux: killed"; exit 0; }` + "\n" +
 		"  sleep 1\n" +
 		"done\n"
 }

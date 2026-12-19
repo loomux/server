@@ -59,8 +59,14 @@ its "yes"; a one-shot "yes" to an offer made for a pane runs nothing.
    RunOnce may last (2 minutes), and a dropped connection must not lose
    it. A private directory (`umask 077`) under the marker directory,
    `oneshot-<task id>`, holds `prompt` (written from a quoted heredoc, so
-   it is only ever data), `out` (stdout), `err` (stderr), `pid` and `rc`,
-   the exit status, written last by rename. The command's stdin is
+   it is only ever data), `out` (stdout), `err` (stderr), `pid`, `pidid`
+   (the process's identity: its start time, from `/proc/<pid>/stat` or
+   `ps -o lstart`, written before `pid`) and `rc`, the exit status,
+   written last by rename. `out` and `err` are made 0600 before the agent
+   starts, and the agent then runs with the target's own umask, not 077
+   (review of #608). The script's variables are `LOOMUX_ONESHOT_`-prefixed,
+   because the agent's env file is sourced in the same shell and a
+   credential named like one of them would redirect the run. The command's stdin is
    `prompt`: a file, never a terminal or a pipe anyone writes to later,
    so the CLI reads its prompt, reaches end of file and can wait on no
    input. It runs under the target's `timeout -k 30 <limit+30s>` when it
@@ -73,7 +79,11 @@ its "yes"; a one-shot "yes" to an offer made for a pane runs nothing.
    limit, or cancelled, it sends TERM to `pid` (timeout(1) passes it on,
    and KILLs the agent 30 seconds later itself), waits up to 45 seconds
    for the run to end, then sends KILL; and fails the task as `timeout`
-   or `cancelled`.
+   or `cancelled`. A stop signals nothing once `rc` is there, and nothing
+   whose identity isn't `pidid` (checked again before the KILL): a pid
+   whose run has ended can name another process by then, as after a
+   restart, when reconciliation stops runs a previous loomuxd left
+   (review of #608).
 6. Then it reads `out` (at most 128 KiB, cut on a rune boundary with a
    note), and on a non-zero exit the last 4 KiB of `err`; both are
    redacted against the vault and the secret patterns **before** they are
@@ -109,10 +119,21 @@ session is guarded:
   started the run anyway, or may still be starting it on the target: the
   run is marked `abandoned` (before its `pid` is read), stopped, and its
   files removed. The start script checks the mark after writing `pid`,
-  so a start still running stops its own agent. The directory stays,
-  holding only the mark.
+  so a start still running stops its own agent, and a run that finds the
+  mark when its agent ends removes its own files, whichever side saw the
+  mark first. The directory stays, holding only the mark.
 
 ## Not covered
+
+- A shutdown cancels a running one-shot like any dispatch, and stopping
+  it can take up to about 45 seconds (the TERM, the wait, then the KILL),
+  longer than the 5 seconds `dispatch.Service.Shutdown` gives running
+  jobs to unwind (`cancelGrace`). Shutdown then reports them still
+  unwinding, and a process exit before the stop ends leaves the run to
+  its own `timeout(1)` and to the next start's reconciliation.
+- On a target where neither `/proc/<pid>/stat` nor `ps -o lstart` gives
+  the identity, `pidid` is empty and loomuxd never signals the run: its
+  own `timeout(1)` bounds it, or nothing does.
 
 - After a loomuxd restart mid-run, its output is not collected. Its
   process is stopped at startup, but only if the target answers then;

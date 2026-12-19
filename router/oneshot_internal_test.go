@@ -170,9 +170,7 @@ func TestOneShotStop_KillsWhatIgnoresTerm(t *testing.T) {
 	}
 	done := make(chan error, 1)
 	go func() { done <- stubborn.Wait() }()
-	if err := os.WriteFile(filepath.Join(job, "pid"), []byte(strconv.Itoa(stubborn.Process.Pid)+"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	recordRun(t, sh, job, stubborn.Process.Pid)
 	cmd := exec.Command(sh)
 	cmd.Stdin = strings.NewReader(oneShotStopScript(job, 2*time.Second))
 	out, err := cmd.CombinedOutput()
@@ -226,7 +224,7 @@ func TestOneShotAbandon_RealShell(t *testing.T) {
 	// abandonOneShot's three steps, as it runs them.
 	d := shellQuote(late)
 	for _, step := range []string{"mkdir -p " + d + " && : >" + d + "/abandoned", oneShotStopScript(late, 20*time.Second),
-		"cd " + d + " && rm -f prompt out err pid pid.tmp rc rc.tmp"} {
+		"cd " + d + " && rm -f " + oneShotFiles} {
 		if err := run(step); err != nil {
 			t.Fatalf("%q: %v", step, err)
 		}
@@ -235,4 +233,218 @@ func TestOneShotAbandon_RealShell(t *testing.T) {
 	if len(entries) != 1 || entries[0].Name() != "abandoned" {
 		t.Errorf("left in the run's directory: %v; want only the mark", entries)
 	}
+}
+
+// recordRun writes pid and pidid into job as the start script would for
+// process pid.
+func recordRun(t *testing.T, sh, job string, pid int) {
+	t.Helper()
+	id := identOf(t, sh, pid)
+	if id == "" {
+		t.Skip("no process identity on this system (/proc or ps -o lstart)")
+	}
+	if err := os.WriteFile(filepath.Join(job, "pidid"), []byte(id+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(job, "pid"), []byte(strconv.Itoa(pid)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func identOf(t *testing.T, sh string, pid int) string {
+	t.Helper()
+	out, err := exec.Command(sh, "-c", oneShotIdentFunc+"loomux_ident "+strconv.Itoa(pid)).Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// startUnrelated starts a process that isn't the run, and stops it when
+// the test ends.
+func startUnrelated(t *testing.T, sh string) (pid int, alive func() bool) {
+	t.Helper()
+	other := exec.Command(sh, "-c", "sleep 60")
+	if err := other.Start(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() { _ = other.Wait(); close(done) }()
+	t.Cleanup(func() { _ = other.Process.Kill(); <-done })
+	return other.Process.Pid, func() bool {
+		select {
+		case <-done:
+			return false
+		case <-time.After(300 * time.Millisecond):
+			return true
+		}
+	}
+}
+
+// A stop signals nothing once the run has ended (rc is there), nor a pid
+// whose process isn't the run's (review of #608): after a restart,
+// reconcile stops runs a previous loomuxd left, and their pids may name
+// other processes by then.
+func TestOneShotStop_LeavesAStaleOrReusedPidAlone(t *testing.T) {
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("no sh")
+	}
+	stop := func(t *testing.T, job string) string {
+		t.Helper()
+		out, err := exec.Command(sh, "-c", oneShotStopScript(job, 2*time.Second)).CombinedOutput()
+		if err != nil {
+			t.Fatalf("stop: %v: %s", err, out)
+		}
+		return string(out)
+	}
+
+	t.Run("rc present, pid now another live process", func(t *testing.T) {
+		job := t.TempDir()
+		pid, alive := startUnrelated(t, sh)
+		recordRun(t, sh, job, pid) // even with an identity that matches
+		if err := os.WriteFile(filepath.Join(job, "rc"), []byte("0\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		stop(t, job)
+		if !alive() {
+			t.Error("the stop signalled a run that had already ended")
+		}
+	})
+	t.Run("no rc, pid reused by another process", func(t *testing.T) {
+		job := t.TempDir()
+		pid, alive := startUnrelated(t, sh)
+		recordRun(t, sh, job, pid)
+		// The run's own process had another start time.
+		if err := os.WriteFile(filepath.Join(job, "pidid"), []byte("1\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if out := stop(t, job); !strings.Contains(out, "loomux: not stopped") {
+			t.Errorf("stop = %q, want it to say it stopped nothing", out)
+		}
+		if !alive() {
+			t.Error("the stop signalled a process that isn't the run's")
+		}
+	})
+	t.Run("no identity recorded", func(t *testing.T) {
+		job := t.TempDir()
+		pid, alive := startUnrelated(t, sh)
+		if err := os.WriteFile(filepath.Join(job, "pid"), []byte(strconv.Itoa(pid)+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		stop(t, job)
+		if !alive() {
+			t.Error("the stop signalled a pid it couldn't tell was the run's")
+		}
+	})
+	t.Run("the run itself", func(t *testing.T) {
+		job := t.TempDir()
+		pid, alive := startUnrelated(t, sh)
+		recordRun(t, sh, job, pid)
+		stop(t, job)
+		if alive() {
+			t.Error("the stop left the run running")
+		}
+	})
+}
+
+// The start script records the run's identity before its pid, and a stop
+// matches it (review of #608).
+func TestOneShotStartScript_RecordsTheIdentity(t *testing.T) {
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("no sh")
+	}
+	dir := t.TempDir()
+	job := filepath.Join(dir, "job")
+	t.Cleanup(func() { _ = exec.Command(sh, "-c", oneShotStopScript(job, 2*time.Second)).Run() })
+	if out, err := exec.Command(sh, "-c", oneShotStartScript(job, dir, oneShotPrefix("", "", "sleep 60"), "", time.Minute)).CombinedOutput(); err != nil {
+		t.Fatalf("start: %v: %s", err, out)
+	}
+	pid, _ := os.ReadFile(filepath.Join(job, "pid"))
+	id, _ := os.ReadFile(filepath.Join(job, "pidid"))
+	n, _ := strconv.Atoi(strings.TrimSpace(string(pid)))
+	if want := identOf(t, sh, n); want == "" || strings.TrimSpace(string(id)) != want {
+		t.Errorf("pidid = %q, want %q (pid %d)", id, want, n)
+	}
+}
+
+// The agent runs with the target's umask, not the 077 the run's files are
+// made under, and its output files stay private; an env file defining D
+// or T, as a credential can, doesn't redirect the run (review of #608).
+func TestOneShotStartScript_UmaskAndEnvNames(t *testing.T) {
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("no sh")
+	}
+	dir := t.TempDir()
+	job := filepath.Join(dir, "job")
+	env := filepath.Join(dir, "env")
+	elsewhere := filepath.Join(dir, "elsewhere")
+	if err := os.Mkdir(elsewhere, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(env, []byte("D="+shellQuote(elsewhere)+"\nT='echo hijacked'\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	source := "set -a; . " + shellQuote(env) + "; set +a; "
+	start := "umask 022\n" + oneShotStartScript(job, dir, oneShotPrefix(source, "", "sh -c umask"), "", time.Minute)
+	if out, err := exec.Command(sh, "-c", start).CombinedOutput(); err != nil {
+		t.Fatalf("start: %v: %s", err, out)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(filepath.Join(job, "rc")); err == nil {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	out, err := os.ReadFile(filepath.Join(job, "out"))
+	if err != nil {
+		t.Fatalf("out: %v", err)
+	}
+	if got := strings.TrimSpace(string(out)); got != "0022" && got != "022" {
+		t.Errorf("the agent ran with umask %q, want the target's 022", got)
+	}
+	if fi, err := os.Stat(filepath.Join(job, "out")); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Errorf("out mode = %v, %v; want 0600", fi.Mode().Perm(), err)
+	}
+	if entries, _ := os.ReadDir(elsewhere); len(entries) != 0 {
+		t.Errorf("the env file's D redirected the run's files: %v", entries)
+	}
+	if rc, _ := os.ReadFile(filepath.Join(job, "rc")); strings.TrimSpace(string(rc)) != "0" {
+		t.Errorf("rc = %q, want 0", rc)
+	}
+}
+
+// A run given up on after its start's own check, while its agent runs,
+// removes its files itself when it ends (review of #608): only the mark
+// stays.
+func TestOneShotAbandon_RunRemovesItsFiles(t *testing.T) {
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("no sh")
+	}
+	dir := t.TempDir()
+	job := filepath.Join(dir, "job")
+	// The "agent" is given up on while it runs: it makes the mark itself,
+	// then ends.
+	agent := "touch " + shellQuote(filepath.Join(job, "abandoned")) + "; echo output"
+	// The start may report it given up on, or not, depending on which
+	// side saw the mark first: either way the files go.
+	_ = exec.Command(sh, "-c", oneShotStartScript(job, dir, oneShotPrefix("", "", "sh -c "+shellQuote(agent)), "secret prompt", time.Minute)).Run()
+	deadline := time.Now().Add(10 * time.Second)
+	var names []string
+	for time.Now().Before(deadline) {
+		entries, _ := os.ReadDir(job)
+		names = names[:0]
+		for _, e := range entries {
+			names = append(names, e.Name())
+		}
+		if len(names) == 1 && names[0] == "abandoned" {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Errorf("left in the run's directory: %v; want only the mark", names)
 }
