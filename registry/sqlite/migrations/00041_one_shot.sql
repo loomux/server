@@ -62,6 +62,13 @@ PRAGMA foreign_keys = ON;
 PRAGMA foreign_keys = OFF;
 BEGIN;
 
+-- A one-shot dispatch not yet finished would run as a pane's after the
+-- downgrade, from a row that no longer says otherwise: it ends
+-- interrupted instead (review of #608).
+UPDATE dispatches SET status = 'interrupted', error_class = 'interrupted',
+    error = 'loomuxd was downgraded to a version without one-shot dispatches before this one finished',
+    finished_at = CURRENT_TIMESTAMP
+    WHERE one_shot = 1 AND status IN ('queued', 'running');
 ALTER TABLE dispatches DROP COLUMN one_shot;
 
 -- One-shot tasks have no earlier form: they go, as their deletion would

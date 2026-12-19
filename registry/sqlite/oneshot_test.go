@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/pressly/goose/v3"
+
+	"github.com/Loomux/server/registry"
 )
 
 // LOOM-351: migration 41 rebuilds tasks to take kind 'one_shot' and keeps
@@ -84,6 +86,18 @@ func TestMigration41OneShot(t *testing.T) {
 		}
 	}
 
+	// Dispatches: a one-shot still queued, a one-shot done, a pane's
+	// queued.
+	for _, d := range []*registry.Dispatch{
+		{ID: "d1", ConversationID: "c1", Message: "review", RequestHash: "h1", Status: registry.DispatchStatusQueued, OneShot: true},
+		{ID: "d2", ConversationID: "c1", Message: "review", RequestHash: "h2", Status: registry.DispatchStatusSucceeded, OneShot: true},
+		{ID: "d3", ConversationID: "c2", Message: "build", RequestHash: "h3", Status: registry.DispatchStatusQueued},
+	} {
+		if err := store.CreateDispatch(ctx, d, nil); err != nil {
+			t.Fatalf("CreateDispatch(%s): %v", d.ID, err)
+		}
+	}
+
 	migrateMu.Lock()
 	err = goose.DownTo(store.db, "migrations", 40)
 	migrateMu.Unlock()
@@ -102,5 +116,14 @@ func TestMigration41OneShot(t *testing.T) {
 	}
 	if err := store.db.QueryRowContext(ctx, `SELECT count(*) FROM pragma_foreign_key_check`).Scan(&violations); err != nil || violations != 0 {
 		t.Errorf("foreign_key_check after down: %d, %v", violations, err)
+	}
+	// A one-shot not yet run would run as a pane's: it ends interrupted
+	// (review of #608). The others are left as they were.
+	for id, want := range map[string]string{"d1": "interrupted", "d2": "succeeded", "d3": "queued"} {
+		var status, class string
+		if err := store.db.QueryRowContext(ctx, `SELECT status, error_class FROM dispatches WHERE id = ?`, id).Scan(&status, &class); err != nil ||
+			status != want || (want == "interrupted") != (class == "interrupted") {
+			t.Errorf("after down: dispatch %s = %s (%s), %v; want %s", id, status, class, err, want)
+		}
 	}
 }

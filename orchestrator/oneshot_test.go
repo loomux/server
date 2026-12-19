@@ -3,6 +3,7 @@ package orchestrator_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/Loomux/server/orchestrator"
@@ -60,5 +61,24 @@ func TestOneShot_Lifecycle(t *testing.T) {
 	}
 	if err := o.FinishOneShot(ctx, failed.ID, registry.TaskStatusRunning, 0, "", ""); !errors.Is(err, orchestrator.ErrStatusChanged) {
 		t.Errorf("second FinishOneShot = %v, want ErrStatusChanged", err)
+	}
+}
+
+// Archiving a workspace while a one-shot runs in it is refused, naming the
+// task as a one-shot, not an empty session (review of #608).
+func TestOneShot_ArchiveRefusedWhileItRuns(t *testing.T) {
+	store, ws, exec, _, o := setup(t)
+	ctx := context.Background()
+	exec.unreachable = true // nothing asks about a session
+	task, err := o.StartOneShot(ctx, ws.ID, "conv-1", "codex", "os-1")
+	if err != nil {
+		t.Fatalf("StartOneShot: %v", err)
+	}
+	reason := conflictReason(t, o.ArchiveWorkspace(ctx, ws.ID))
+	if !strings.Contains(reason, "one-shot task "+task.ID) || strings.Contains(reason, "session") {
+		t.Errorf("reason = %q, want it to name the one-shot task and no session", reason)
+	}
+	if got, _ := store.GetWorkspace(ctx, ws.ID); got.Status != registry.WorkspaceStatusActive {
+		t.Errorf("workspace = %s, want active", got.Status)
 	}
 }

@@ -36,6 +36,13 @@ var errSessionUnknown = errors.New("its session couldn't be checked; the task is
 // leave alone.
 func (r *Router) ResumeDispatch(ctx context.Context, d *registry.Dispatch) (taskID string,
 	run func(context.Context, *registry.Dispatch) (string, error)) {
+	// A one-shot's own run is never resumed (its output isn't collected
+	// after a restart), and a pane turn running in the same conversation
+	// isn't its: waiting on that one would record the pane's reply as the
+	// one-shot's (review of #608).
+	if d.OneShot {
+		return "", nil
+	}
 	task, err := r.runningAgentTask(ctx, d.ConversationID)
 	if err != nil {
 		r.logger.Error("dispatch not resumed", "dispatch_id", d.ID, "error", err)

@@ -172,6 +172,11 @@ func (o *Orchestrator) ArchiveWorkspace(ctx context.Context, id string) error {
 		if err != nil {
 			return fmt.Errorf("orchestrator: archive workspace: %w", err)
 		}
+		if live != nil && live.Kind == registry.TaskKindOneShot {
+			// It has no session to name (review of #608).
+			return &registry.ConflictError{Reason: fmt.Sprintf("the workspace is active: one-shot task %s (%s) is still running",
+				live.ID, live.Status)}
+		}
 		if live != nil {
 			return &registry.ConflictError{Reason: fmt.Sprintf("the workspace is active: task %s (%s) is starting or still has its session %s running",
 				live.ID, live.Status, live.TmuxSession)}
