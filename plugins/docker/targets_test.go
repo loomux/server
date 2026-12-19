@@ -175,6 +175,79 @@ func TestLifecycle(t *testing.T) {
 	}
 }
 
+// TestRecreateNeverBuilt (LOOM-348): a recreate of a machine the
+// plugin never built answers not_found, which the host takes as "make
+// it" (as it does for start), and leaves nothing behind.
+func TestRecreateNeverBuilt(t *testing.T) {
+	p, f := fakePlugin(t, nil)
+	_, err := p.RecreateTarget(ctx, "k7f3q2", spec("k7f3q2"))
+	wantCode(t, err, rpc.CodeNotFound)
+	if containers, volumes := f.names(); len(containers) != 0 || len(volumes) != 0 {
+		t.Errorf("after the refused recreate: containers %v volumes %v", containers, volumes)
+	}
+}
+
+// TestCreateWithNoRecordReplacesAStaleContainer (LOOM-348): a create
+// that has to make the record again (its volume removed by hand) while
+// the old container lives on makes the container again from the spec,
+// so a Retry that falls back to create doesn't leave the old image and
+// size running; the data volume stays.
+func TestCreateWithNoRecordReplacesAStaleContainer(t *testing.T) {
+	p, f := fakePlugin(t, nil)
+	if _, err := p.CreateTarget(ctx, spec("k7f3q2")); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	old := f.container("lx-k7f3q2")
+	f.mu.Lock()
+	delete(f.volumes, "lx-k7f3q2-ssh")
+	f.mu.Unlock()
+
+	re := spec("k7f3q2")
+	re.Size, re.Image = "medium", "ghcr.io/loomux/agent:new"
+	env, err := p.CreateTarget(ctx, re)
+	if err != nil || env.Status != protocol.EnvRunning || env.Size != "medium" {
+		t.Fatalf("create over a stale container = %+v, %v", env, err)
+	}
+	c := f.container("lx-k7f3q2")
+	if c == nil || c.cfg.Image != re.Image || c.cfg.HostConfig.NanoCPUs == old.cfg.HostConfig.NanoCPUs {
+		t.Fatalf("container after the create: %+v; want one with the new image and size", c)
+	}
+	if env.Address.Port != 32768 || c.ports["2222/tcp"] != 32768 {
+		t.Errorf("the machine moved: address %+v, ports %v; want the stale container's port 32768", env.Address, c.ports)
+	}
+	if f.volume("lx-k7f3q2-data") == nil {
+		t.Error("the data volume went")
+	}
+}
+
+// A start remaking a lost record (the host's create after not_found)
+// keeps a container that is what the spec asks for, and with it an
+// ephemeral machine's data (LOOM-348 review).
+func TestCreateWithNoRecordKeepsAMatchingContainer(t *testing.T) {
+	p, f := fakePlugin(t, nil)
+	sp := spec("eph1")
+	sp.Persistent = false
+	if _, err := p.CreateTarget(ctx, sp); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	old := f.container("lx-eph1")
+	anon := append([]string{}, old.anon...)
+	f.mu.Lock()
+	delete(f.volumes, "lx-eph1-ssh")
+	f.mu.Unlock()
+	env, err := p.CreateTarget(ctx, sp)
+	if err != nil || env.Status != protocol.EnvRunning {
+		t.Fatalf("create over a matching container = %+v, %v", env, err)
+	}
+	c := f.container("lx-eph1")
+	if c != old || !slices.Equal(c.anon, anon) || len(anon) != 1 {
+		t.Errorf("the container was made again (anonymous volumes %v, were %v)", c.anon, anon)
+	}
+	if env.Address.Port != 32768 {
+		t.Errorf("address = %+v, want port 32768", env.Address)
+	}
+}
+
 func TestAttachCommandForSSHEngine(t *testing.T) {
 	cfg, err := parseConfig(map[string]any{"engine": "ssh://docker@host-a.example:2200", "ssh_private_key": firstTestKey(t), "bind_address": "192.0.2.5", "agent_image": "x"})
 	if err != nil {

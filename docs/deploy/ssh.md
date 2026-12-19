@@ -116,10 +116,12 @@ fixes the ownership problem: `cp` creates the destination owned by the
 because a Secret volume's entries are symlinks into `..data/`.
 
 Override the source path with `LOOMUX_SSH_SOURCE` if `/etc/loomux/ssh` is
-inconvenient. If the directory does not exist, the entrypoint logs that it
-is starting without SSH material and continues: only local targets can
-then work, and the image turns those off by default
-(`LOOMUX_LOCAL_TARGETS`, see [targets.md](targets.md#local-targets)).
+inconvenient. If the directory does not exist, the entrypoint says so and
+continues: machines a target-provider plugin makes (Docker, Kubernetes)
+and targets with a Loomux-managed key still work, since they bring their
+own keys; config-mode targets can't be reached. A one-shot utility run
+(`-hash-password`, `-version`, `-help`, `agents`) skips this step and
+prints nothing of its own.
 
 Building the Secret:
 
