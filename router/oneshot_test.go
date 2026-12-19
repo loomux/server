@@ -747,7 +747,7 @@ func TestDispatch_OneShotStrictModes(t *testing.T) {
 // could still have, fails the one-shot before anything starts (review of
 // #608): its env file is sourced in that script's shell.
 func TestDispatch_OneShotRefusesAReservedCredentialName(t *testing.T) {
-	for _, name := range []string{"LOOMUX_ONESHOT_DIR", "IFS"} {
+	for _, name := range []string{"LOOMUX_ONESHOT_DIR", "IFS", "PATH"} {
 		t.Run(name, func(t *testing.T) {
 			target := &oneShotTarget{finishAt: 0, rc: "0", stdout: "ok"}
 			store, _, _, r := oneShotRouter(t, oneShotAgent(), target)
@@ -757,7 +757,7 @@ func TestDispatch_OneShotRefusesAReservedCredentialName(t *testing.T) {
 				t.Fatal(err)
 			}
 			_, err := r.Dispatch(context.Background(), "conv-1", "review", router.WithOneShot())
-			if err == nil || !strings.Contains(err.Error(), "has a name Loomux reserves") ||
+			if err == nil || !strings.Contains(err.Error(), "has a name the shell or Loomux reserves") ||
 				router.ClassifyError(err) != registry.ErrorClassLaunchFailed {
 				t.Errorf("Dispatch = %v (class %q), want a launch failure naming the reserved credential", err, router.ClassifyError(err))
 			}

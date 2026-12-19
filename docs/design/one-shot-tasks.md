@@ -155,7 +155,12 @@ session is guarded:
   so a value that starts before the cut always ends inside the read. A
   vault value split by enough whitespace to stretch past that (the
   redactor matches values with whitespace inside them) across a cut could
-  leave a fragment in what is kept.
+  leave a fragment in what is kept. So could a private key block whose
+  body alone is longer than the margin with neither of its markers in the
+  read (a real key's is a few KiB).
+- Values shorter than 6 bytes are never redacted, here as everywhere in
+  Loomux (`credentials.RedactValues`): replacing them would mangle
+  ordinary text.
 - A process's identity is its start time. Linux's (`/proc`, in clock
   ticks, with the boot id) is exact; BSD's and macOS's (`ps -o lstart`)
   is to the second, so a process that took the run's pid within the

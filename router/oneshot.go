@@ -271,13 +271,14 @@ func (r *Router) runOneShot(ctx context.Context, workspaceID, conversationID, ag
 		return "", err
 	}
 	// The env file is sourced in the start script's own shell: a secret
-	// named like its state would redirect the run. The credentials API
-	// refuses such names (LOOMUX_*, IFS); one stored before it did fails
-	// the run rather than reach that shell (review of #608).
+	// named like its state, or like a variable the shell runs by (PATH,
+	// IFS), would redirect or break the run. The credentials API refuses
+	// such names; one stored before it did fails the run rather than reach
+	// that shell (review of #608).
 	for name := range secrets {
-		if up := strings.ToUpper(name); strings.HasPrefix(up, "LOOMUX_") || up == "IFS" {
+		if credentials.ReservedName(name) {
 			return "", &classedError{class: registry.ErrorClassLaunchFailed,
-				msg: fmt.Sprintf("router: dispatch: credential %q has a name Loomux reserves; rename it to run a one-shot", name)}
+				msg: fmt.Sprintf("router: dispatch: credential %q has a name the shell or Loomux reserves; rename it to run a one-shot", name)}
 		}
 	}
 
