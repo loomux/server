@@ -63,6 +63,10 @@ type AgentType struct {
 	// target pins (LOOM-307). nil: a pin for this agent type fails the
 	// launch rather than run unpinned.
 	LaunchArgs *LaunchArgs
+	// Persona, if set, is how the CLI is launched as a persona a dispatch
+	// names (LOOM-350). nil: a dispatch naming one fails the launch rather
+	// than run without it.
+	Persona *PersonaArgs
 	// Profile is how the CLI is started unattended: permission/sandbox
 	// flags, workspace pre-trust, first prompt as an argument (LOOM-78).
 	// The zero value adds nothing to the command.
