@@ -4,10 +4,14 @@ Loomux follows [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
 ## The scheme (user decisions, 2026-10-05)
 
-- **Two independent version lines.** loomux/server and loomux/web each
-  release on their own merges, so a shared number would drift.
-  `GET /api/v1/version` reports both, e.g. `0.1.7 (web 0.1.4)`, and each
-  server release says which web version it pins.
+- **Three independent version lines.** loomux/server, loomux/web and
+  loomux/tui (`loomux`, the terminal client) each release on their own
+  merges, so a shared number would drift. `GET /api/v1/version` reports
+  the server's and the web's, e.g. `0.1.7 (web 0.1.4)`, and each server
+  release says which web version it pins. The server neither pins nor
+  reports the terminal client, which `loomuxd` doesn't serve:
+  compatibility is by API version and feature detection ("The terminal
+  client's line" below).
 - **Every merge to `main` is a patch pre-release**: 0.1.0, 0.1.1, 0.1.2…
   One merged pull request is one release, however many commits it had.
   A web-ref pin bump is just another server merge, so it's a patch too.
@@ -28,6 +32,9 @@ Loomux follows [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
   newest MINOR. The release run still creates every 0.y.z as a
   pre-release (`deploy/release.sh prerelease`); a MINOR is made a full
   release by hand once its run has released it ("Cutting a MINOR").
+  The terminal client's line doesn't follow D5: every 0.y.z of it,
+  MINORs included, stays a pre-release ("The terminal client's line"
+  below).
 
 ## How the server pipeline does it (`.github/workflows/image.yml`)
 
@@ -52,6 +59,8 @@ Loomux follows [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 6. **Deploy**: pin the release's images by digest ("Images" below).
 
 loomux/web does the same in its publish job: reserve, bundle `web-<sha>`, release.
+loomux/tui does it in `release.yml`: reserve, build the binaries, release
+("The terminal client's line" below).
 
 ## Release notes and `CHANGELOG.md`
 
@@ -85,6 +94,9 @@ loomux/web does the same in its publish job: reserve, bundle `web-<sha>`, releas
    downloaded tarball). Merge, tag the merge commit `v0.1.0` and push.
 3. Deploy. From then on, every merge releases itself.
 
+The terminal client's line starts later, at its own 0.1.0, cut by hand
+the same way ("The terminal client's line" below).
+
 ## Cutting a MINOR (as for 0.2.0)
 
 1. loomux/web: a pull request runs `scripts/changelog.sh release 0.Y.0
@@ -109,6 +121,44 @@ loomux/web does the same in its publish job: reserve, bundle `web-<sha>`, releas
    `<short>` tags name the merge's patch build, so deploying by commit
    (`loomux-deploy-test-instance <sha>`) runs the same commit, built and
    stamped as that patch.
+
+## The terminal client's line (loomux/tui, LOOM-278)
+
+`loomux`, the terminal client, is the third line. Its design is
+`docs/design/tui-client-design.md` ("Releases and versioning",
+"Packaging"). How it releases, in full, is loomux/tui's
+`docs/release.md`. It follows the server's scheme, with these
+differences:
+
+- **Its own SemVer line, starting at 0.1.0.** The server doesn't pin or
+  report it, and `GET /api/v1/version` doesn't name it. The client pins
+  the server instead: `go.mod` requires a server release tag, which its
+  tests run against, `loomux version` prints and each release's notes
+  end with.
+  Its README's server versions table gives the oldest server for `main`
+  and for each milestone. At runtime it asks
+  `GET /api/v1/version` for `api_version` and detects features. A newer
+  server on API v1 only adds to it.
+- **Every merge to `main` is a patch pre-release, and a person pushes a
+  milestone's tag**, as above: `.github/workflows/release.yml` runs on a
+  push to `main` or of a `v*` tag and on nothing else. A merge reserves
+  the next patch (`deploy/release.sh reserve`, adapted from the server's),
+  and builds and releases it in the same run. A pushed tag (0.1.0, each
+  MINOR, an `-rc`, 1.0.0) needs its `CHANGELOG.md` section, made by
+  `deploy/changelog.sh release`. Before the first milestone, 0.1.0, a
+  merge reserves nothing and releases nothing.
+- **Binaries, not images.** Each release builds `loomux` with
+  `CGO_ENABLED=0` for Linux and macOS on amd64 and arm64. The version is
+  stamped with `-ldflags -X`. The release carries the binaries,
+  `SHA256SUMS`, and a build provenance attestation for each binary,
+  signed by `loomux/tui/.github/workflows/release.yml`.
+- **Every 0.y.z is a pre-release, MINORs included**, never marked
+  "latest": the client doesn't follow D5, so don't make a client MINOR
+  a full release as "Cutting a MINOR" step 3 does for the server.
+- **A patch's notes** are main's commits since the previous published
+  release (`deploy/release.sh log`): usually the one merge, plus any
+  older merge whose own run released nothing. A milestone's notes are its
+  `CHANGELOG.md` section. Either way they end with the server pin.
 
 ## Images (LOOM-194, user decisions 2026-10-10)
 
