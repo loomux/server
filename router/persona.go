@@ -201,9 +201,11 @@ func (r *Router) offerPersonaRefusal(ctx context.Context, p pendingInstall) erro
 	if err != nil {
 		return nil
 	}
+	// An allow-list that can't be read refuses the offer: nothing it would
+	// set up runs unchecked (review of #607, round 3).
 	target, err := r.store.GetTarget(ctx, p.targetID)
 	if err != nil {
-		return nil
+		return fmt.Errorf("router: dispatch: check the offer's persona: %w", err)
 	}
 	_, err = personaLaunchArgs(target, entry, agentType, persona)
 	return p.launch.explain(err)
@@ -213,8 +215,9 @@ func (r *Router) offerPersonaRefusal(ctx context.Context, p pendingInstall) erro
 // turn's agent would run as (the dispatch's, else the conversation's)
 // against the target the workspace would go on, before anything is
 // offered, probed or provisioned (review of #607). It returns ctx with
-// that persona, so the launch asks the same. A target or agent type that
-// doesn't resolve is left to the steps that already refuse it.
+// that persona, so the launch asks the same. A target that doesn't exist,
+// or an agent type that isn't registered, is left to the steps that
+// already refuse it; a target that can't be read refuses the turn.
 func (r *Router) checkPersonaBeforeProvision(ctx context.Context, conversationID string, d Decision) (context.Context, error) {
 	ctx, err := r.withConversationPersona(ctx, conversationID)
 	if err != nil {
@@ -229,8 +232,12 @@ func (r *Router) checkPersonaBeforeProvision(ctx context.Context, conversationID
 		return ctx, nil
 	}
 	target, err := r.store.GetTarget(ctx, d.NewWorkspace.TargetID)
+	if errors.Is(err, registry.ErrNotFound) {
+		return ctx, nil // provisionWorkspace refuses it, before anything is made
+	}
 	if err != nil {
-		return ctx, nil
+		// Unread, the allow-list refuses: nothing is provisioned unchecked.
+		return ctx, fmt.Errorf("router: dispatch: check persona: %w", err)
 	}
 	_, err = personaLaunchArgs(target, entry, d.AgentType, lr.persona)
 	return ctx, lr.explain(err)
