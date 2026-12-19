@@ -252,6 +252,8 @@ type SeedAction struct {
 // anything was made (their plugin isn't in the catalog yet: a sidecar
 // still starting), which a later ApplySeed may complete.
 func (m *Manager) ApplySeed(ctx context.Context, s *Seed, dryRun bool) (actions []SeedAction, pending bool) {
+	m.seedMu.Lock()
+	defer m.seedMu.Unlock()
 	owned, err := m.seedOwned(ctx)
 	if err != nil {
 		return []SeedAction{{Do: SeedError, Detail: err.Error()}}, true
@@ -275,7 +277,7 @@ func (m *Manager) ApplySeed(ctx context.Context, s *Seed, dryRun bool) (actions 
 	}
 	for _, id := range ownedBefore {
 		if !exists[id] {
-			delete(owned, id) // removed through the API since
+			delete(owned, id) // removed through the API since, or an install that failed
 			continue
 		}
 		p := rowByID(rows, id)
@@ -323,11 +325,23 @@ func (m *Manager) seedEntry(ctx context.Context, e SeedEntry, p *registry.Plugin
 		if dryRun {
 			return act, false
 		}
-		v, err := m.Install(ctx, InstallRequest{Name: e.Plugin, Source: e.Source, Label: e.Label, Config: mergedConfig(e.Config, secrets)})
+		// The instance is recorded as the seed's before its row is made
+		// (LOOM-349): a run cut short after the install (the server
+		// stopping) would otherwise leave it "made outside the seed"
+		// for good. An id recorded for an install that then failed
+		// names no instance, and the next run drops it from the record.
+		v, err := m.install(ctx, InstallRequest{Name: e.Plugin, Source: e.Source, Label: e.Label, Config: mergedConfig(e.Config, secrets)},
+			func(id string) error {
+				owned[id] = true
+				if err := m.saveSeedOwned(ctx, owned); err != nil {
+					delete(owned, id)
+					return fmt.Errorf("record the seed's instance: %w", err)
+				}
+				return nil
+			})
 		if v == nil {
 			return fail(false, "install: %v", err)
 		}
-		owned[v.ID] = true
 		if err != nil {
 			act.Detail = "installed, but: " + err.Error()
 		}
