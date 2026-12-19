@@ -1028,11 +1028,9 @@ line next to the server's and the web's:
   alike (R1 adds it, R2 checks it). The client's own version is stamped by
   the release workflow with `-ldflags -X` (R3). A `go install` build reports
   the module version from its build info instead.
-- **This third line is new to `docs/release/versioning.md`**, which today
-  says "Two independent version lines". R3 updates that doc in
-  `loomux/server` (one PR there): three lines, the client's not reported by
-  `GET /api/v1/version` and not pinned by the server. Until then, this
-  design is the authority for the client's line.
+- **`docs/release/versioning.md` describes this third line** ("The
+  terminal client's line", R3): three lines, the client's not reported by
+  `GET /api/v1/version` and not pinned by the server.
 - The server doesn't pin or report the client. Unlike the web, the client
   isn't served by `loomuxd`. Compatibility is by API version plus feature
   detection.
