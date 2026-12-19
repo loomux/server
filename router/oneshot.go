@@ -66,8 +66,9 @@ const (
 	oneShotStderrTail = 4 << 10
 	// oneShotRedactMargin is read past what is kept, so output is redacted
 	// before it is cut: a secret the cut would split still matches whole
-	// (review of #608).
-	oneShotRedactMargin = 64 << 10
+	// (review of #608). It is the longest a vault value can be, so a value
+	// that starts before the cut always ends inside the read.
+	oneShotRedactMargin = registry.MaxCredentialValue
 	// oneShotStopWait is how long stopping a run waits for it to end after
 	// its TERM before a KILL: past timeout(1)'s own KILL, when it has one.
 	oneShotStopWait = oneShotKillAfter + 15*time.Second
@@ -211,11 +212,14 @@ const oneShotFiles = "prompt out err pid pid.tmp pidid pidid.tmp rc rc.tmp"
 
 // oneShotIdentFunc defines loomux_ident, which prints process $1's
 // identity: its start time, from /proc/$1/stat (field 22, counted after
-// the command name, which may hold spaces) or else ps -o lstart (BSD,
-// macOS); nothing when the process is gone. A pid, once its process has
+// the command name, which may hold spaces, in clock ticks since boot, so
+// with the boot id in front) or else ps -o lstart (BSD, macOS: to the
+// second); nothing when the process is gone. A pid, once its process has
 // ended, can name another: the start time tells them apart (review of
-// #608).
-const oneShotIdentFunc = `loomux_ident() { if [ -r "/proc/$1/stat" ]; then sed 's/.*) //' "/proc/$1/stat" 2>/dev/null | cut -d' ' -f20; else ps -o lstart= -p "$1" 2>/dev/null; fi; }` + "\n"
+// #608). lstart's one-second resolution could only confuse a run with a
+// process that took its pid within the second it ended in, and a stop
+// looks for rc, written as the run ends, before it compares.
+const oneShotIdentFunc = `loomux_ident() { if [ -r "/proc/$1/stat" ]; then s=$(sed 's/.*) //' "/proc/$1/stat" 2>/dev/null | cut -d' ' -f20) && [ -n "$s" ] && echo "$(cat /proc/sys/kernel/random/boot_id 2>/dev/null):$s"; else ps -o lstart= -p "$1" 2>/dev/null; fi; }` + "\n"
 
 // oneShotPrefix puts the target's timeout(1), when it has one, in front of
 // the agent's command, after its environment: credentials sourced from
@@ -264,6 +268,16 @@ func (r *Router) runOneShot(ctx context.Context, workspaceID, conversationID, ag
 	resolvedPath, secrets, err := r.agentPreflight(ctx, ws, entry, agentType)
 	if err != nil {
 		return "", err
+	}
+	// The env file is sourced in the start script's own shell: a secret
+	// named like its state would redirect the run. The credentials API
+	// refuses such names (LOOMUX_*, IFS); one stored before it did fails
+	// the run rather than reach that shell (review of #608).
+	for name := range secrets {
+		if up := strings.ToUpper(name); strings.HasPrefix(up, "LOOMUX_") || up == "IFS" {
+			return "", &classedError{class: registry.ErrorClassLaunchFailed,
+				msg: fmt.Sprintf("router: dispatch: credential %q has a name Loomux reserves; rename it to run a one-shot", name)}
+		}
 	}
 
 	// A one-shot starts fresh: what was said before goes in front, as for a

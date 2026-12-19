@@ -145,8 +145,15 @@ session is guarded:
 - The prompt file stays in the run's directory (0600, in a 0700 directory)
   while it runs; it is removed with the directory.
 - The limit is the server's (30 minutes), not per request.
-- Redaction reads 64 KiB past each cut. A vault value split by more
-  whitespace than that (the redactor matches values with whitespace
-  inside them) across a cut could leave a fragment in what is kept.
+- Redaction reads 64 KiB past each cut: the longest a vault value can be
+  (the credentials API refuses a longer one, `registry.MaxCredentialValue`),
+  so a value that starts before the cut always ends inside the read. A
+  vault value split by enough whitespace to stretch past that (the
+  redactor matches values with whitespace inside them) across a cut could
+  leave a fragment in what is kept.
+- A process's identity is its start time. Linux's (`/proc`, in clock
+  ticks, with the boot id) is exact; BSD's and macOS's (`ps -o lstart`)
+  is to the second, so a process that took the run's pid within the
+  second the run ended in, before `rc` was written, would pass for it.
 - A run given up on leaves its directory holding only the `abandoned`
   mark, which nothing removes yet.

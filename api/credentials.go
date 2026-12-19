@@ -38,8 +38,8 @@ var credentialName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`)
 var reservedCredentialNames = []string{"PATH", "HOME", "SHELL", "USER", "LOGNAME", "PWD", "IFS", "ENV", "BASH_ENV", "LD_PRELOAD", "LD_LIBRARY_PATH", "TMUX"}
 
 // maxCredentialValue bounds one secret; an API key or token is far
-// smaller.
-const maxCredentialValue = 64 << 10
+// smaller. A one-shot's redaction margin is this long (LOOM-351).
+const maxCredentialValue = registry.MaxCredentialValue
 
 // credentialResponse is a credential without its value: the API never
 // returns one.
