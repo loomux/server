@@ -946,6 +946,9 @@ func build(cfg Config, agentTypes router.AgentTypeRegistry) (*App, error) {
 		if d.Persona != "" {
 			opts = append(opts, router.WithPersona(d.Persona))
 		}
+		if d.OneShot {
+			opts = append(opts, router.WithOneShot())
+		}
 		return rtr.Dispatch(ctx, d.ConversationID, d.Message, opts...)
 	}, dispatchOpts...)
 	// A restart forgot every offer awaiting a yes (fails closed): their

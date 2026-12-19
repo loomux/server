@@ -219,3 +219,17 @@ func TestReconcileTasks_UncheckableIsLeftRunning(t *testing.T) {
 		t.Errorf("task = %s, want left running", got.Status)
 	}
 }
+
+// A one-shot dispatch left running is never resumed, not even on a pane
+// turn running in its conversation: that turn's reply isn't the
+// one-shot's (review of #608).
+func TestResumeDispatch_OneShotNotResumedOnAPaneTurn(t *testing.T) {
+	store, exec, r, ws := reconcileHarness(t)
+	plantTask(t, store, exec, ws, registry.TaskKindAgent, true)
+	if _, run := r.ResumeDispatch(context.Background(), &registry.Dispatch{ID: "d1", ConversationID: "conv-1", OneShot: true}); run != nil {
+		t.Error("ResumeDispatch would wait on the pane's turn for a one-shot dispatch")
+	}
+	if _, run := r.ResumeDispatch(context.Background(), &registry.Dispatch{ID: "d2", ConversationID: "conv-1"}); run == nil {
+		t.Error("ResumeDispatch no longer resumes a pane dispatch")
+	}
+}

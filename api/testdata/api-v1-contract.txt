@@ -230,6 +230,7 @@ GET /api/v1/conversations/{id} response .dispatches[].dispatch_id string
 GET /api/v1/conversations/{id} response .dispatches[].error string omitempty
 GET /api/v1/conversations/{id} response .dispatches[].error_class string omitempty
 GET /api/v1/conversations/{id} response .dispatches[].finished_at time omitempty nullable
+GET /api/v1/conversations/{id} response .dispatches[].one_shot boolean omitempty
 GET /api/v1/conversations/{id} response .dispatches[].persona string omitempty
 GET /api/v1/conversations/{id} response .dispatches[].reply string omitempty
 GET /api/v1/conversations/{id} response .dispatches[].started_at time omitempty nullable
@@ -277,6 +278,7 @@ GET /api/v1/conversations/{id} response .tasks[].hold.task_id string
 GET /api/v1/conversations/{id} response .tasks[].hold.ttl_seconds number
 GET /api/v1/conversations/{id} response .tasks[].id string
 GET /api/v1/conversations/{id} response .tasks[].kind string
+GET /api/v1/conversations/{id} response .tasks[].output string omitempty
 GET /api/v1/conversations/{id} response .tasks[].output_tail string omitempty
 GET /api/v1/conversations/{id} response .tasks[].started_at time omitempty nullable
 GET /api/v1/conversations/{id} response .tasks[].status string
@@ -412,6 +414,7 @@ GET /api/v1/dispatches/{id} response .dispatch_id string
 GET /api/v1/dispatches/{id} response .error string omitempty
 GET /api/v1/dispatches/{id} response .error_class string omitempty
 GET /api/v1/dispatches/{id} response .finished_at time omitempty nullable
+GET /api/v1/dispatches/{id} response .one_shot boolean omitempty
 GET /api/v1/dispatches/{id} response .persona string omitempty
 GET /api/v1/dispatches/{id} response .reply string omitempty
 GET /api/v1/dispatches/{id} response .started_at time omitempty nullable
@@ -865,6 +868,7 @@ GET /api/v1/tasks/{id}/attach-info response-header Content-Type
 GET /api/v1/tasks/{id}/attach-info status 200
 GET /api/v1/tasks/{id}/attach-info status 401
 GET /api/v1/tasks/{id}/attach-info status 404
+GET /api/v1/tasks/{id}/attach-info status 409
 GET /api/v1/tasks/{id}/attach-info status 500
 GET /api/v1/tasks/{id}/transcript
 GET /api/v1/tasks/{id}/transcript query before
@@ -1012,6 +1016,7 @@ POST /api/v1/dispatch request - object
 POST /api/v1/dispatch request .confirmation_id string omitempty
 POST /api/v1/dispatch request .conversation_id string
 POST /api/v1/dispatch request .message string
+POST /api/v1/dispatch request .one_shot boolean omitempty
 POST /api/v1/dispatch request .persona string omitempty
 POST /api/v1/dispatch request .workspace_hint string omitempty
 POST /api/v1/dispatch request-header Authorization
@@ -1026,6 +1031,7 @@ POST /api/v1/dispatch response .dispatch_id string
 POST /api/v1/dispatch response .error string omitempty
 POST /api/v1/dispatch response .error_class string omitempty
 POST /api/v1/dispatch response .finished_at time omitempty nullable
+POST /api/v1/dispatch response .one_shot boolean omitempty
 POST /api/v1/dispatch response .persona string omitempty
 POST /api/v1/dispatch response .reply string omitempty
 POST /api/v1/dispatch response .started_at time omitempty nullable

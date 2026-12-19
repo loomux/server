@@ -36,6 +36,13 @@ var errSessionUnknown = errors.New("its session couldn't be checked; the task is
 // leave alone.
 func (r *Router) ResumeDispatch(ctx context.Context, d *registry.Dispatch) (taskID string,
 	run func(context.Context, *registry.Dispatch) (string, error)) {
+	// A one-shot's own run is never resumed (its output isn't collected
+	// after a restart), and a pane turn running in the same conversation
+	// isn't its: waiting on that one would record the pane's reply as the
+	// one-shot's (review of #608).
+	if d.OneShot {
+		return "", nil
+	}
 	task, err := r.runningAgentTask(ctx, d.ConversationID)
 	if err != nil {
 		r.logger.Error("dispatch not resumed", "dispatch_id", d.ID, "error", err)
@@ -162,6 +169,27 @@ func (r *Router) ReconcileTasks(ctx context.Context, left []*registry.Task, skip
 // error when the target couldn't be reached, or tmux couldn't be asked.
 func (r *Router) reconcileTask(ctx context.Context, t *registry.Task) error {
 	log := r.logger.With("task_id", t.ID, "workspace_id", t.WorkspaceID, "task_kind", string(t.Kind))
+	if t.Kind == registry.TaskKindOneShot {
+		// Its run belonged to a dispatch of the previous process (LOOM-351);
+		// nothing collects its output now. It is failed, then its process
+		// is stopped and its files removed, best effort: on a target
+		// without timeout(1), loomuxd is all that bounds it (review of
+		// #608).
+		if err := r.orch.Fail(ctx, t.ID, t.Status, registry.TaskFailure{Class: registry.ErrorClassSessionLost,
+			Reason: "loomuxd restarted while the one-shot ran; its output was not collected"}); err != nil {
+			log.Error("task not reconciled", "error", err)
+			return nil
+		}
+		log.Info("failed a one-shot task a restart cut off")
+		if exec, err := r.executorFor(ctx, t); err != nil {
+			log.Warn("one-shot not stopped after the restart", "error", err)
+		} else if jobDir, err := r.oneShotJobDir(ctx, exec, t.ID); err != nil {
+			log.Warn("one-shot not stopped after the restart", "error", err)
+		} else {
+			r.abandonOneShot(ctx, log, exec, jobDir)
+		}
+		return nil
+	}
 	exec, err := r.executorFor(ctx, t)
 	if err != nil {
 		log.Warn("task not reconciled", "error", err)

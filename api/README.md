@@ -175,6 +175,7 @@ Specific codes, where a handler tells apart a case a client can act on:
 | `detach_failed` | `POST /api/v1/tasks/{id}/release` (Take back) and a forced `POST /api/v1/tasks/{id}/takeover` `502` when the holder's tmux clients couldn't be detached (the target didn't answer): nothing changes, the hold and the task's `human_takeover` stay; try again (LOOM-265) |
 | `hold_ended` | `POST /api/v1/tasks/{id}/takeover/heartbeat` `410` when the hold has ended; the body also carries `ended_reason` and the `hold` (LOOM-264) |
 | `idempotency_conflict` | `POST /api/v1/dispatch` `422` when the `Idempotency-Key` was already used for a different request |
+| `no_pane` | `GET /api/v1/tasks/{id}/attach-info` and `POST /api/v1/tasks/{id}/takeover` (drive or watch) `409` for a `one_shot` task, which runs headless: there is no pane to attach to, and no hold is taken. Its output is on the task (LOOM-351) |
 | `task_held` | `POST /api/v1/tasks/{id}/takeover` `409` when another session holds the task; the body also carries its `hold`. `force` takes it (LOOM-264) |
 | `task_inactive` | `POST /api/v1/tasks/{id}/takeover` `409` for a task that has ended and whose pane wasn't kept for a person (LOOM-264) |
 | `unsupported_api_version` | `404` for any `/api` path outside `/api/v1`; the body also carries `supported_versions` |
@@ -424,6 +425,21 @@ or gave one the server refused.
       target's `agent_args` pins still apply on top of a persona. Only
       this field sets it: never the message, never the router. Echoed on
       the dispatch (`persona`, omitted when none).
+    - `one_shot` (LOOM-351, `docs/design/one-shot-tasks.md`) is optional,
+      a boolean: run the agent this message is routed to headless, for
+      this message alone (`claude -p`, `codex exec`), in the workspace,
+      with the prompt as its only stdin (a file: never a terminal, and
+      never on the command line), no pane and a time limit (30 minutes),
+      stopped with TERM then KILL past it. Its stdout
+      is the reply, and is kept on the task (`output` on the
+      conversation's tasks, kind `one_shot`, at most 128 KiB, secrets
+      redacted). It never touches the conversation's open agent, which a
+      later message still reaches. It fails, running nothing, if the
+      agent type has no headless form or the message is routed to a shell
+      command; a run that exits non-zero fails as `agent_exited`, one past
+      its limit as `timeout`. A `persona` and the target's `agent_args`
+      pins apply as for a pane. Echoed on the dispatch (`one_shot`,
+      omitted when false).
   - `GET /api/v1/dispatches/{id}` — auth-gated (LOOM-80), one dispatch job:
     `{dispatch_id, conversation_id, status, persona?, reply?, error?,
     error_class?, agent_turn_started?, created_at, started_at?,
@@ -551,6 +567,8 @@ or gave one the server refused.
     `watch_holds` (LOOM-271): its active watch holds, oldest first, in
     the same shape (`mode` `watch`); `[]` when nobody watches. A watch
     hold is never in `hold`.
+    A `one_shot` task (LOOM-351) has no `tmux_session` and carries
+    `output`: what it printed on stdout, bounded and redacted.
   - `GET /api/v1/conversations/{id}/events` — auth-gated (LOOM-110), the
     conversation's dispatch audit trail, oldest first: `{conversation_id,
     events: [{id, dispatch_id?, created_at, kind, model?, tier?,
@@ -632,7 +650,8 @@ or gave one the server refused.
     `watch_holds` (LOOM-271): its active watch holds, `[]` for none. Its
     `attach_command` and `attach_commands` are writable: whoever runs
     one can type into the pane. The read-only ones come only from a
-    `takeover` with `mode: "watch"` (LOOM-272).
+    `takeover` with `mode: "watch"` (LOOM-272). A `one_shot` task has no
+    pane: `409` `no_pane` (LOOM-351).
   - `POST /api/v1/tasks/{id}/takeover`,
     `POST /api/v1/tasks/{id}/takeover/heartbeat` and
     `POST /api/v1/tasks/{id}/release`: auth-gated holds (LOOM-264,

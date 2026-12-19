@@ -405,10 +405,14 @@ func relayText(captured string, scrub func(string) string) string {
 // that ran with no credentials injected (a provisioning recipe, an
 // install) but could still print one. If the vault can't be read, the
 // output is withheld rather than shown unscrubbed.
+// unredactableNote stands for text that couldn't be redacted because the
+// vault couldn't be read: it is never shown unscrubbed.
+const unredactableNote = "[output withheld: credentials could not be read to redact it]"
+
 func (r *Router) redactAllSecrets(ctx context.Context, text string) string {
 	out, err := credentials.RedactAll(ctx, r.store, text)
 	if err != nil {
-		return "[output withheld: credentials could not be read to redact it]"
+		return unredactableNote
 	}
 	return credentials.RedactPatterns(out)
 }

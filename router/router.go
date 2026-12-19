@@ -67,6 +67,10 @@ type Router struct {
 	// commandTimeout bounds how long a direct shell command's turn waits
 	// for it to exit (LOOM-72); see WithCommandTimeout.
 	commandTimeout time.Duration
+	// oneShotTimeout bounds a one-shot run and oneShotPoll paces the look
+	// for its exit (LOOM-351).
+	oneShotTimeout time.Duration
+	oneShotPoll    time.Duration
 	// provisionPrepareTimeout bounds an API provisioning's start-and-check
 	// of its target; see WithProvisionPrepareTimeout.
 	provisionPrepareTimeout time.Duration
@@ -209,6 +213,8 @@ func New(store registry.Store, orch *orchestrator.Orchestrator, newExecutor orch
 		logger:         slog.New(slog.DiscardHandler),
 		commandTimeout: defaultCommandTimeout,
 		tmuxSocket:     targets.DefaultTmuxSocket,
+		oneShotTimeout: defaultOneShotTimeout,
+		oneShotPoll:    defaultOneShotPoll,
 
 		provisionPrepareTimeout: defaultProvisionPrepareTimeout,
 		signInURLWait:           defaultSignInURLWait,
@@ -258,7 +264,7 @@ func (r *Router) dispatch(ctx context.Context, conversationID, message string, o
 	ctx = withTurnLog(ctx, turnLog{dispatchID: o.DispatchID, userMessageLogged: o.UserMessageLogged})
 	// What any agent this turn launches is asked to run as (LOOM-350),
 	// from the request alone.
-	ctx = withLaunchRequest(ctx, launchRequest{persona: o.persona})
+	ctx = withLaunchRequest(ctx, launchRequest{persona: o.persona, oneShot: o.oneShot})
 	log := r.logger.With("conversation_id", conversationID)
 	if o.DispatchID != "" {
 		log = log.With("dispatch_id", o.DispatchID)
@@ -274,12 +280,18 @@ func (r *Router) dispatch(ctx context.Context, conversationID, message string, o
 	}()
 
 	// A prompt the conversation's agent is stopped at (LOOM-97) takes
-	// this message as its answer, before anything else.
-	if task, err := r.attentionTask(ctx, conversationID); err != nil {
-		log.Error("dispatch failed", "stage", "find prompt", "error", err)
-		m.outcome, m.errClass = metrics.OutcomeFailure, classifyDispatchError(err)
-		return "", fmt.Errorf("router: dispatch: %w", err)
-	} else if task != nil {
+	// this message as its answer, before anything else — unless the
+	// message is a one-shot (LOOM-351), which never touches that agent.
+	var attention *registry.Task
+	if !o.oneShot {
+		var err error
+		if attention, err = r.attentionTask(ctx, conversationID); err != nil {
+			log.Error("dispatch failed", "stage", "find prompt", "error", err)
+			m.outcome, m.errClass = metrics.OutcomeFailure, classifyDispatchError(err)
+			return "", fmt.Errorf("router: dispatch: %w", err)
+		}
+	}
+	if task := attention; task != nil {
 		m.action = "answer_prompt"
 		reply, handled, err := r.answerAttention(ctx, log, task, message, start)
 		// Not handled with an error: refused before anything reached the
@@ -314,6 +326,15 @@ func (r *Router) dispatch(ctx context.Context, conversationID, message string, o
 			// asked (LOOM-350). A yes naming another persona runs nothing.
 			if want := launchRequestFrom(ctx).persona; want != "" && want != p.launch.persona {
 				err := personaError("persona %q differs from the one the offer was made with (%q); nothing was run", want, p.launch.persona)
+				r.refuseOffer(ctx, log, p, err.Error())
+				m.outcome, m.errClass = metrics.OutcomeFailure, classifyDispatchError(err)
+				return "", err
+			}
+			// Likewise a one-shot "yes" to an offer made for a pane: what
+			// runs is what was offered (LOOM-351).
+			if launchRequestFrom(ctx).oneShot && !p.launch.oneShot {
+				err := &classedError{class: registry.ErrorClassLaunchFailed,
+					msg: "router: dispatch: a one-shot can't answer an offer made for an agent in a pane; nothing was run"}
 				r.refuseOffer(ctx, log, p, err.Error())
 				m.outcome, m.errClass = metrics.OutcomeFailure, classifyDispatchError(err)
 				return "", err
@@ -499,7 +520,14 @@ func (r *Router) dispatch(ctx context.Context, conversationID, message string, o
 		decision = Decision{Action: ActionAnswerDirectly, DirectAnswer: NoMachinePluginReply, LeaveOpenTask: true,
 			Model: decision.Model, Tier: decision.Tier}
 	}
+	routedAgent := decision.AgentType
 	decision, affinityFrom := ApplyAffinity(decision, openTask)
+	// A one-shot (LOOM-351) runs its own agent beside the open task, never
+	// in its pane, so affinity doesn't swap in the open task's agent type
+	// for the one the routing model chose (review of #608).
+	if o.oneShot && routedAgent != "" && decision.Action == ActionUseWorkspace {
+		decision.AgentType = routedAgent
+	}
 	// A bare "yes" starts nothing this conversation didn't ask for.
 	decided := decision.Action
 	decision, askedFirst, err := r.guardBareAffirmative(ctx, conversationID, message, decision, openTask)
@@ -517,7 +545,8 @@ func (r *Router) dispatch(ctx context.Context, conversationID, message string, o
 	}
 	var substitutedFrom, targetName string
 	// The open task's pane is already running its agent: nothing to check.
-	if openTask == nil || decision.WorkspaceID != openTask.WorkspaceID {
+	// A one-shot starts its own, which is (review of #608).
+	if openTask == nil || decision.WorkspaceID != openTask.WorkspaceID || o.oneShot {
 		decision, substitutedFrom, targetName = r.checkAgentChoice(ctx, decision, message)
 	}
 	if substitutedFrom != "" {
@@ -566,7 +595,8 @@ func (r *Router) dispatch(ctx context.Context, conversationID, message string, o
 	// The target's policy (LOOM-89) has the last word, whatever the
 	// routing model chose.
 	var continuing string
-	if openTask != nil && decision.Action == ActionUseWorkspace && decision.WorkspaceID == openTask.WorkspaceID {
+	// A one-shot (LOOM-351) starts new work even beside an open task.
+	if openTask != nil && !o.oneShot && decision.Action == ActionUseWorkspace && decision.WorkspaceID == openTask.WorkspaceID {
 		continuing = openTask.TaskID
 	}
 	if reply, handled, err := r.enforcePolicy(ctx, log, conversationID, message, decision, continuing, start); handled {
@@ -694,6 +724,14 @@ func (r *Router) act(ctx context.Context, log *slog.Logger, conversationID, mess
 
 	case ActionRunCommand:
 		m.action = string(decision.Action)
+		// A one-shot (LOOM-351) runs an agent headless or nothing: a shell
+		// command runs in a pane.
+		if launchRequestFrom(ctx).oneShot {
+			err := &classedError{class: registry.ErrorClassLaunchFailed,
+				msg: "router: dispatch: a one-shot runs an agent, and this message was routed to a shell command; nothing was run"}
+			m.outcome, m.errClass = metrics.OutcomeFailure, classifyDispatchError(err)
+			return "", err
+		}
 		reply, err := r.runCommand(ctx, log, conversationID, message, decision, start)
 		if err != nil {
 			m.outcome = metrics.OutcomeFailure
@@ -1085,6 +1123,11 @@ func (r *Router) dispatchToAgent(ctx context.Context, workspaceID, conversationI
 	if err := r.requireWorkspaceTargetHealthy(ctx, workspaceID); err != nil {
 		return "", fmt.Errorf("router: dispatch: %w", err)
 	}
+	// A one-shot (LOOM-351) runs headless beside whatever is open, never
+	// in it.
+	if launchRequestFrom(ctx).oneShot {
+		return r.runOneShot(ctx, workspaceID, conversationID, agentType, message, agentText)
+	}
 	task, err := r.findActiveTask(ctx, workspaceID, conversationID)
 	if err != nil {
 		return "", fmt.Errorf("router: dispatch: %w", err)
@@ -1384,6 +1427,9 @@ const interruptKeyGap = 300 * time.Millisecond
 // interruptAgent sends the agent-type's interrupt keys to task's pane,
 // interruptKeyGap apart, best effort: a failure is logged, not returned.
 func (r *Router) interruptAgent(ctx context.Context, task *registry.Task) {
+	if task.TmuxSession == "" {
+		return // a one-shot (LOOM-351): its dispatch's context stops it
+	}
 	entry, err := r.agentTypes.Get(task.AgentType)
 	if err != nil || len(entry.InterruptKeys) == 0 {
 		return
@@ -1584,115 +1630,34 @@ func (r *Router) launchAgent(ctx context.Context, workspaceID, conversationID, a
 	if err != nil {
 		return nil, false, fmt.Errorf("router: dispatch: %w", err)
 	}
-	// A target whose permission mode the agent type can't honour is
-	// refused before anything touches it (LOOM-301), and again below on
-	// the row the launch is built from.
-	if entry.Profile.StrictModes {
-		target, err := r.store.GetTarget(ctx, ws.TargetID)
-		if err != nil {
-			return nil, false, fmt.Errorf("router: dispatch: %w", err)
-		}
-		if err := entry.checkPermissionMode(target.PermissionMode); err != nil {
-			return nil, false, fmt.Errorf("router: dispatch: target %q: %s: %w", target.Name, agentType, err)
-		}
+	if err := r.checkModeEarly(ctx, ws, entry, agentType); err != nil {
+		return nil, false, err
 	}
 	// A persona the dispatch asked for (LOOM-350) is checked first: one
 	// the target doesn't allow-list for this agent type, or this agent
 	// type can't take, fails the launch rather than run without it.
 	lr := launchRequestFrom(ctx)
 	persona := lr.persona
-	if persona != "" {
-		target, err := r.store.GetTarget(ctx, ws.TargetID)
-		if err != nil {
-			return nil, false, fmt.Errorf("router: dispatch: %w", err)
-		}
-		if _, err := personaLaunchArgs(target, entry, agentType, persona); err != nil {
-			return nil, false, lr.explain(err)
-		}
+	if err := r.checkPersonaEarly(ctx, ws, entry, agentType, persona); err != nil {
+		return nil, false, lr.explain(err)
 	}
-
-	// Probe before anything else touches the target for this agent
-	// (LOOM-71): an absent CLI becomes an install offer, not a session
-	// that dies at once. The probe resolves the CLI's absolute path
-	// (LOOM-79), which the version check and the launch then both use —
-	// so the version checked is the version that runs, whatever PATH the
-	// tmux session would have had.
-	var resolvedPath string
-	var probed *registry.TargetAgent
-	var probedOn *registry.Target
-	if entry.Binary != "" {
-		target, err := r.store.GetTarget(ctx, ws.TargetID)
-		if err != nil {
-			return nil, false, fmt.Errorf("router: dispatch: %w", err)
-		}
-		rec, err := r.requireAgent(ctx, target, agentType)
-		if err != nil {
-			return nil, false, fmt.Errorf("router: dispatch: %w", err)
-		}
-		resolvedPath, probed, probedOn = rec.Path, rec, target
-	}
-
-	secrets, err := r.resolveSecrets(ctx, workspaceID, agentType)
+	resolvedPath, secrets, err := r.agentPreflight(ctx, ws, entry, agentType)
 	if err != nil {
-		return nil, false, fmt.Errorf("router: dispatch: resolve credentials: %w", err)
-	}
-	// The CLI says it isn't signed in and the vault has no key to sign it
-	// in with: a launch could only stop at its sign-in screen. Open its
-	// sign-in for a person instead (LOOM-316).
-	if probed != nil && entry.SignIn != nil && probed.AuthStatus == registry.AgentAuthLoggedOut &&
-		!injectsAny(secrets, entry.SignIn.CredentialEnv) {
-		return nil, false, r.signInRequired(ctx, probedOn, agentType, entry, probed)
-	}
-
-	if entry.VersionCheck != nil {
-		vc := *entry.VersionCheck
-		vc.Command = withResolvedBinary(vc.Command, entry.Binary, resolvedPath)
-		if err := r.verifyAgentVersion(ctx, workspaceID, vc); err != nil {
-			return nil, false, fmt.Errorf("router: dispatch: %w", err)
-		}
+		return nil, false, err
 	}
 
 	taskID := uuid.NewString()
-	// Secrets go through a file the launch command sources and deletes,
-	// never onto the command line (LOOM-113).
-	var prefix string
-	var envFile credentials.EnvFile
-	if len(secrets) > 0 {
-		if envFile, err = credentials.NewEnvFile(taskID, secrets); err != nil {
-			return nil, false, fmt.Errorf("router: dispatch: %w", err)
-		}
-		exec, err := r.executorForWorkspace(ctx, workspaceID)
-		if err != nil {
-			return nil, false, fmt.Errorf("router: dispatch: %w", err)
-		}
-		if out, err := exec.RunOnce(ctx, envFile.Write); err != nil {
-			// Never wrapped: RunOnce's error quotes the script it ran, and
-			// this one holds the secrets. The target's own first line of
-			// output says what went wrong.
-			msg := "router: dispatch: could not write the agent's environment on the target"
-			if line, _, _ := strings.Cut(strings.TrimSpace(out), "\n"); line != "" {
-				msg += ": " + line
-			}
-			// Its class and hint are kept (LOOM-85), its Detail isn't: ssh
-			// also exits 255 when the remote command does, and then Detail
-			// is the remote shell's stderr, which could echo the script.
-			if u, ok := targets.AsUnreachable(err); ok {
-				return nil, false, fmt.Errorf("%s: %w", msg, &targets.UnreachableError{Host: u.Host, Failure: u.Failure})
-			}
-			if errors.Is(err, targets.ErrUnreachable) {
-				return nil, false, fmt.Errorf("%s: %w", msg, targets.ErrUnreachable)
-			}
-			return nil, false, errors.New(msg)
-		}
-		defer func() {
-			// Sourced and deleted by the pane on a good launch; otherwise
-			// nothing will, so remove it here.
-			if task == nil {
-				_, _ = exec.RunOnce(context.WithoutCancel(ctx), envFile.Remove)
-			}
-		}()
-		prefix = envFile.Source
+	env, err := r.writeAgentEnv(ctx, workspaceID, taskID, secrets)
+	if err != nil {
+		return nil, false, err
 	}
+	defer func() {
+		// Sourced and deleted by the pane on a good launch; otherwise
+		// nothing will, so remove it here.
+		if task == nil {
+			env.remove()
+		}
+	}()
 
 	envPrefix, err := r.agentEnvPrefix(ctx, workspaceID, taskID, entry)
 	if err != nil {
@@ -1703,44 +1668,10 @@ func (r *Router) launchAgent(ctx context.Context, workspaceID, conversationID, a
 		return nil, false, fmt.Errorf("router: dispatch: retire stale panes: %w", err)
 	}
 
-	target, err := r.store.GetTarget(ctx, ws.TargetID)
-	if err != nil {
-		return nil, false, fmt.Errorf("router: dispatch: %w", err)
-	}
-	// Checked again on the row the launch is built from: the mode may
-	// have changed since the early check.
-	if err := entry.checkPermissionMode(target.PermissionMode); err != nil {
-		return nil, false, fmt.Errorf("router: dispatch: target %q: %s: %w", target.Name, agentType, err)
-	}
-	// The target's pin for this agent type (LOOM-307), read with the
-	// permission mode from the same row. One the CLI can't take fails
-	// the launch: running on the account's defaults is what it prevents.
-	pin := target.AgentArgs[agentType]
-	pinned, err := entry.pinnedArgs(agentType, pin)
-	if err != nil {
-		return nil, false, fmt.Errorf("router: dispatch: target %q pins agent_args[%q]: %w", target.Name, agentType, err)
-	}
-	// The persona's flags go before the pin's (LOOM-350): both CLIs let
-	// an explicit model or effort flag override the persona's own, so a
-	// target's pin holds whatever persona runs. Rechecked on the row just
-	// read, in case the allow-list changed since the check above.
-	personaArgs, err := personaLaunchArgs(target, entry, agentType, persona)
+	target, pinned, pin, guard, err := r.launchFlags(ctx, workspaceID, ws, entry, agentType, persona, env)
 	if err != nil {
 		return nil, false, lr.explain(err)
 	}
-	var guard string
-	if persona != "" && entry.Persona.Check != nil {
-		// Checked in the environment the agent starts in: a credential
-		// can set CODEX_HOME (review of #607).
-		if err := r.checkPersonaDefined(ctx, workspaceID, target, agentType, persona, envFile.Load+entry.Persona.Check(persona)); err != nil {
-			return nil, false, lr.explain(err)
-		}
-		// And again in the pane, just before the agent starts: the pane
-		// inherits the tmux server's environment, which a fresh shell
-		// doesn't see (review of #607, round 3).
-		guard = personaGuard(persona, entry.Persona.Check(persona))
-	}
-	pinned = append(personaArgs, pinned...)
 	r.trustWorkspace(ctx, target, ws, entry)
 
 	prompt := ""
@@ -1749,7 +1680,7 @@ func (r *Router) launchAgent(ctx context.Context, workspaceID, conversationID, a
 	}
 	launch := entry.withLaunchSetup(withResolvedBinary(entry.launchCommand(ws.Path, prompt, target.PermissionMode, pinned), entry.Binary, resolvedPath))
 	task, err = r.orch.LaunchWithID(ctx, workspaceID, conversationID, registry.TaskKindAgent, agentType, taskID,
-		prefix+guard+envPrefix+launch, orchestrator.WithAgentArgs(pin), orchestrator.WithPersona(persona))
+		env.source+guard+envPrefix+launch, orchestrator.WithAgentArgs(pin), orchestrator.WithPersona(persona))
 	if err != nil {
 		return nil, false, fmt.Errorf("router: dispatch: launch: %w", err)
 	}
@@ -1829,7 +1760,9 @@ func (r *Router) findActiveTask(ctx context.Context, workspaceID, conversationID
 
 	var active []*registry.Task
 	for _, t := range tasks {
-		if t.ConversationID != conversationID {
+		// A one-shot (LOOM-351) never takes another turn: it isn't the
+		// conversation's agent to resume.
+		if t.ConversationID != conversationID || t.Kind == registry.TaskKindOneShot {
 			continue
 		}
 		switch t.Status {
@@ -1936,6 +1869,9 @@ func (r *Router) healDuplicateTasks(ctx context.Context, tasks []*registry.Task)
 // pane is killed here — its task is about to be failed and replaced, and
 // typing the next message into it would only fail.
 func (r *Router) sessionIsLive(ctx context.Context, task *registry.Task) (bool, error) {
+	if task.TmuxSession == "" {
+		return false, nil // a one-shot (LOOM-351) has none
+	}
 	exec, err := r.executorFor(ctx, task)
 	if err != nil {
 		return false, err
