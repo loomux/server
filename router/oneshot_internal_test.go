@@ -448,3 +448,19 @@ func TestOneShotAbandon_RunRemovesItsFiles(t *testing.T) {
 	}
 	t.Errorf("left in the run's directory: %v; want only the mark", names)
 }
+
+func TestWithholdPartialKeys(t *testing.T) {
+	const b, e, w = "-----BEGIN RSA PRIVATE KEY-----", "-----END RSA PRIVATE KEY-----", oneShotKeyWithheld
+	for _, c := range []struct{ in, want string }{
+		{"plain text", "plain text"},
+		{"[redacted] fine", "[redacted] fine"},
+		{"before " + b + "\nMIIE...", "before " + w},
+		{"...MIIE\n" + e + " after", w + " after"},
+		{"...MIIE\n" + e + " mid " + b + "\nMIIE", w + " mid " + w},
+		{"a" + e + "b" + e + "c", w + "c"},
+	} {
+		if got := withholdPartialKeys(c.in); got != c.want {
+			t.Errorf("withholdPartialKeys(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+}

@@ -45,6 +45,7 @@ type oneShotTarget struct {
 	startErr error
 	removed  bool
 	commands []string
+	onStart  func() // run when the run starts, under mu
 }
 
 func (o *oneShotTarget) runOnce(command string) (string, error) {
@@ -54,6 +55,9 @@ func (o *oneShotTarget) runOnce(command string) (string, error) {
 	switch {
 	case strings.Contains(command, `mkdir -p "$LOOMUX_ONESHOT_DIR"`):
 		o.started = command
+		if o.onStart != nil {
+			o.onStart()
+		}
 		return "", o.startErr
 	case strings.HasPrefix(command, "cat ") && strings.Contains(command, "/rc'"):
 		o.polls++
@@ -761,5 +765,79 @@ func TestDispatch_OneShotRefusesAReservedCredentialName(t *testing.T) {
 				t.Errorf("a run started:\n%s", target.started)
 			}
 		})
+	}
+}
+
+// A credential rotated, or deleted, while the run goes is still redacted
+// from what it printed: its output is redacted against the values it was
+// started with as well as the vault's (review of #608, round 2).
+func TestDispatch_OneShotRedactsACredentialRotatedWhileItRan(t *testing.T) {
+	const old, fresh = "old-token-value-0123456789", "new-token-value-9876543210"
+	target := &oneShotTarget{finishAt: 1, rc: "1", stdout: "auth used " + old + "\n", stderr: "401 for " + old}
+	store, ws, _, r := oneShotRouter(t, oneShotAgent(), target)
+	for _, change := range []func(id string) error{
+		func(id string) error { return store.SetCredentialValue(context.Background(), id, fresh) },
+		func(id string) error { return store.DeleteCredential(context.Background(), id) },
+	} {
+		// Each run starts with the old value in the vault.
+		creds, err := store.ListCredentials(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range creds {
+			if err := store.DeleteCredential(context.Background(), c.ID); err != nil {
+				t.Fatal(err)
+			}
+		}
+		id := uuid.NewString()
+		if err := store.CreateCredential(context.Background(), &registry.Credential{ID: id, Name: "MY_TOKEN", Value: old}); err != nil {
+			t.Fatal(err)
+		}
+		target.onStart = func() {
+			if err := change(id); err != nil {
+				t.Error(err)
+			}
+		}
+		conv := uuid.NewString()
+		if _, err := r.Dispatch(context.Background(), conv, "review", router.WithOneShot()); err == nil {
+			t.Fatal("Dispatch succeeded, want agent_exited")
+		}
+	}
+	tasks := oneShotTasks(t, store, ws.ID)
+	if len(tasks) != 2 {
+		t.Fatalf("%d one-shot tasks, want 2", len(tasks))
+	}
+	for _, task := range tasks {
+		if strings.Contains(task.Output, old[:9]) || strings.Contains(task.OutputTail, old[:9]) {
+			t.Errorf("task keeps the credential's value it ran with: output %q, stderr %q", task.Output, task.OutputTail)
+		}
+	}
+}
+
+// A private key block the redaction can't match, because it starts before
+// the stdout read's cut and ends past the read, or starts before the
+// stderr read's start, leaves none of itself (review of #608, round 2):
+// its pattern has no length bound for the read's margin to cover.
+func TestDispatch_OneShotPrivateKeyAcrossTheReadBounds(t *testing.T) {
+	body := strings.Repeat("MIIEvQIBADANBgkqhkiG9w0BAQEFAASC", 80<<10/32)
+	begin, end := "-----BEGIN PRIVATE KEY-----\n", "\n-----END PRIVATE KEY-----\n"
+	target := &oneShotTarget{finishAt: 0, rc: "1",
+		stdout: strings.Repeat("x", registry.MaxOneShotOutput-1024) + "\n" + begin + body + end + "after",
+		stderr: begin + body + end + "fatal: bad key"}
+	store, ws, _, r := oneShotRouter(t, oneShotAgent(), target)
+	if _, err := r.Dispatch(context.Background(), "conv-1", "review", router.WithOneShot()); err == nil {
+		t.Fatal("Dispatch succeeded, want agent_exited")
+	}
+	task := oneShotTasks(t, store, ws.ID)[0]
+	for name, got := range map[string]string{"output": task.Output, "stderr": task.OutputTail} {
+		if strings.Contains(got, "MIIEvQIB") || strings.Contains(got, "PRIVATE KEY") {
+			t.Errorf("%s keeps part of the key: ...%q", name, got[max(0, len(got)-200):])
+		}
+		if !strings.Contains(got, "[withheld: part of a private key]") {
+			t.Errorf("%s has no withheld note", name)
+		}
+	}
+	if !strings.HasSuffix(task.OutputTail, "fatal: bad key") {
+		t.Errorf("stderr lost what follows the key: %q", task.OutputTail)
 	}
 }

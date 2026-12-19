@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -383,7 +384,7 @@ func (r *Router) runOneShot(ctx context.Context, workspaceID, conversationID, ag
 	}
 
 	failClass = registry.ErrorClassRelayFailed
-	output, stderrTail, err := r.collectOneShot(ctx, exec, jobDir, exitCode != 0)
+	output, stderrTail, err := r.collectOneShot(ctx, exec, jobDir, exitCode != 0, secrets)
 	if err != nil {
 		return "", fmt.Errorf("router: dispatch: one-shot output: %w", err)
 	}
@@ -513,15 +514,18 @@ func oneShotStopScript(jobDir string, wait time.Duration) string {
 }
 
 // collectOneShot reads a finished run's stdout, bounded and redacted, and,
-// when it failed, the end of its stderr, redacted.
-func (r *Router) collectOneShot(ctx context.Context, exec targets.TargetExecutor, jobDir string, failed bool) (output, stderrTail string, err error) {
+// when it failed, the end of its stderr, redacted. injected is what the
+// run was started with: redacted too, since a credential rotated or
+// deleted while it ran is no longer in the vault (review of #608).
+func (r *Router) collectOneShot(ctx context.Context, exec targets.TargetExecutor, jobDir string, failed bool, injected map[string]string) (output, stderrTail string, err error) {
+	redact := func(s string) string { return r.redactAllSecrets(ctx, redactValues(s, injected)) }
 	// Redacted before it is cut, never after: a secret the cut would split
 	// no longer matches (review of #608).
 	out, err := exec.RunOnce(ctx, `head -c `+strconv.Itoa(registry.MaxOneShotOutput+oneShotRedactMargin)+` `+shellQuote(jobDir+"/out"))
 	if err != nil {
 		return "", "", errors.New("could not read the one-shot's output on the target")
 	}
-	output = r.redactAllSecrets(ctx, out)
+	output = redact(out)
 	cut := false
 	if len(out) >= registry.MaxOneShotOutput+oneShotRedactMargin {
 		// The read stopped at its limit, maybe inside a secret: its last
@@ -533,33 +537,73 @@ func (r *Router) collectOneShot(ctx context.Context, exec targets.TargetExecutor
 		// is that: where a secret crosses the bound the two part at its
 		// start, the one keeping its first part raw, the other a
 		// placeholder.
-		output = commonPrefix(r.redactAllSecrets(ctx, out[:registry.MaxOneShotOutput]), output)
+		output = commonPrefix(redact(out[:registry.MaxOneShotOutput]), output)
 		cut = true
 	}
 	if len(output) > registry.MaxOneShotOutput {
 		output = output[:registry.MaxOneShotOutput]
 		cut = true
 	}
+	output = withholdPartialKeys(output)
 	if cut {
 		output = trimPartialRune(output) + oneShotTruncatedNote
 	}
 	if failed {
 		tail, err := exec.RunOnce(ctx, `tail -c `+strconv.Itoa(oneShotStderrTail+oneShotRedactMargin)+` `+shellQuote(jobDir+"/err")+` 2>/dev/null || true`)
 		if err == nil {
-			redacted := r.redactAllSecrets(ctx, tail)
+			redacted := redact(tail)
 			if len(tail) >= oneShotStderrTail+oneShotRedactMargin {
 				// The same at the read's start, which may be inside a
 				// secret: its first oneShotRedactMargin bytes are never
 				// kept (review of #608).
-				redacted = commonSuffix(r.redactAllSecrets(ctx, tail[oneShotRedactMargin:]), redacted)
+				redacted = commonSuffix(redact(tail[oneShotRedactMargin:]), redacted)
 			}
 			if len(redacted) > oneShotStderrTail {
 				redacted = redacted[len(redacted)-oneShotStderrTail:]
 			}
-			stderrTail = strings.TrimSpace(trimPartialRuneStart(redacted))
+			stderrTail = strings.TrimSpace(withholdPartialKeys(trimPartialRuneStart(redacted)))
 		}
 	}
 	return output, stderrTail, nil
+}
+
+// Private key markers. A whole key block is redacted by
+// credentials.RedactPatterns; a marker left after redaction is one end of
+// a block cut by a read's bound or never closed.
+var (
+	privateKeyBegin = regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----`)
+	privateKeyEnd   = regexp.MustCompile(`-----END [A-Z ]*PRIVATE KEY-----`)
+)
+
+// oneShotKeyWithheld stands for what withholdPartialKeys removes.
+const oneShotKeyWithheld = "[withheld: part of a private key]"
+
+// withholdPartialKeys removes from redacted text what may be the part of
+// a private key the redaction couldn't match: a key's pattern has no
+// length bound, so a block can start before a read's cut and end past its
+// margin, and a run may print a key it never finishes (review of #608).
+// An END marker left has its BEGIN outside the text: everything up to it
+// goes. A BEGIN marker left is never closed: everything from it goes.
+func withholdPartialKeys(s string) string {
+	b := len(s)
+	if loc := privateKeyBegin.FindStringIndex(s); loc != nil {
+		b = loc[0]
+	}
+	e := 0
+	if ends := privateKeyEnd.FindAllStringIndex(s[:b], -1); len(ends) > 0 {
+		e = ends[len(ends)-1][1]
+	}
+	if e == 0 && b == len(s) {
+		return s
+	}
+	out := s[e:b]
+	if e > 0 {
+		out = oneShotKeyWithheld + out
+	}
+	if b < len(s) {
+		out += oneShotKeyWithheld
+	}
+	return out
 }
 
 // commonPrefix is the longest prefix a and b share.

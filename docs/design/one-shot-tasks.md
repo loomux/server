@@ -93,7 +93,12 @@ its "yes"; a one-shot "yes" to an offer made for a pane runs nothing.
    limit may end inside a secret (stderr's may start inside one). What is
    kept is what redacting the kept part alone gives, up to where it
    differs from redacting the whole read, which is the start of any
-   secret crossing the cut. The task ends
+   secret crossing the cut. The values the run was started with are
+   redacted too, so a credential rotated or deleted while it ran still
+   is. A private key's pattern has no length bound, so a `BEGIN`/`END
+   ... PRIVATE KEY` marker left after redaction (a block cut by a read's
+   bound, or never closed) has everything beyond it withheld, with a
+   note. The task ends
    `completed` (exit 0) or `failed`/`agent_exited` (the exit status and
    stderr's last line in the error), with `exit_code`, `output` and, on
    failure, `output_tail` (stderr). The directory is removed.
