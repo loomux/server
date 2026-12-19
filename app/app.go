@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -453,6 +454,59 @@ func DefaultAgentTypes() router.AgentTypeRegistry {
 	}
 }
 
+// OptionalAgentTypes are the agent types registered only when
+// LOOMUX_AGENT_TYPES names them (LOOM-301), so adding one changes
+// nothing on an instance that hasn't asked for it: no probes on its
+// targets, no new choice for the routing model.
+func OptionalAgentTypes() router.AgentTypeRegistry {
+	return router.AgentTypeRegistry{
+		"opencode": agents.OpenCode(),
+	}
+}
+
+// parseAgentTypes reads LOOMUX_AGENT_TYPES: comma-separated names from
+// OptionalAgentTypes. An unknown name fails startup.
+func parseAgentTypes(raw string) ([]string, error) {
+	var names []string
+	optional := OptionalAgentTypes()
+	for _, name := range strings.Split(raw, ",") {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			continue
+		}
+		if _, ok := optional[name]; !ok {
+			known := make([]string, 0, len(optional))
+			for n := range optional {
+				known = append(known, n)
+			}
+			sort.Strings(known)
+			return nil, fmt.Errorf("app: %s: unknown agent type %q (optional ones: %s)", envAgentTypes, name,
+				strings.Join(known, ", "))
+		}
+		if !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	return names, nil
+}
+
+// addOptionalAgentTypes registers the optional agent types names lists
+// (Config.AgentTypes) in agentTypes. One already registered is kept: a
+// test's own entry wins.
+func addOptionalAgentTypes(agentTypes router.AgentTypeRegistry, names []string) error {
+	optional := OptionalAgentTypes()
+	for _, name := range names {
+		at, ok := optional[name]
+		if !ok {
+			return fmt.Errorf("app: %s: unknown agent type %q", envAgentTypes, name)
+		}
+		if _, taken := agentTypes[name]; !taken {
+			agentTypes[name] = at
+		}
+	}
+	return nil
+}
+
 // dispatchableAgentTypeNames excludes the "" bookkeeping entry (see
 // DefaultAgentTypes) — the router model must never be offered it as a
 // choice, since it isn't a real, launchable agent type.
@@ -577,7 +631,11 @@ func build(cfg Config, agentTypes router.AgentTypeRegistry) (*App, error) {
 	if cfg.TmuxSocket != "" && !targets.ValidTmuxSocket(cfg.TmuxSocket) {
 		return nil, fmt.Errorf("app: tmux socket name %q: letters, digits, '-' and '_' only", cfg.TmuxSocket)
 	}
-	// Before the store opens, so a bad override leaves nothing to clean up.
+	// Before the store opens, so a bad name or override leaves nothing to
+	// clean up.
+	if err := addOptionalAgentTypes(agentTypes, cfg.AgentTypes); err != nil {
+		return nil, err
+	}
 	if err := agentTypes.ApplyProfileOverrides(cfg.AgentProfiles); err != nil {
 		return nil, fmt.Errorf("app: %s: %w", envAgentProfiles, err)
 	}

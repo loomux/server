@@ -2,9 +2,11 @@ package plugins_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/Loomux/server/plugins"
@@ -110,6 +112,56 @@ func TestSeedUpdatesWhatItMade(t *testing.T) {
 	apply(t, m, parseSeed(t, noSecret))
 	if p := stored(t, m, store, "seeded"); p.Secrets["token"] != "" {
 		t.Errorf("a secret dropped from the seed is still set: %q", p.Secrets["token"])
+	}
+}
+
+// crashAfterInstall is a store on which, while crashing is set, the
+// seed's record of what it made can't be written once an instance has
+// been installed: the server stopping between the install and the end
+// of the seed's run.
+type crashAfterInstall struct {
+	registry.Store
+	crashing, installed atomic.Bool
+}
+
+func (s *crashAfterInstall) CreatePlugin(ctx context.Context, p *registry.Plugin) error {
+	err := s.Store.CreatePlugin(ctx, p)
+	if err == nil {
+		s.installed.Store(true)
+	}
+	return err
+}
+
+func (s *crashAfterInstall) SetSetting(ctx context.Context, key, value string) error {
+	if key == registry.SettingPluginsSeedOwned && s.crashing.Load() && s.installed.Load() {
+		return errors.New("the server stopped")
+	}
+	return s.Store.SetSetting(ctx, key, value)
+}
+
+// TestSeedOwnershipSurvivesAStopAfterInstall (LOOM-349): the seed
+// records an instance as its own in the same step as the install, so a
+// run cut short after the install leaves it the seed's: the next run
+// finds it unchanged, not "made outside the seed", and can prune it.
+func TestSeedOwnershipSurvivesAStopAfterInstall(t *testing.T) {
+	t.Setenv("LOOMUX_TEST_SEED_TOKEN", "s3cret")
+	bundle := t.TempDir()
+	fakeDir(t, bundle)
+	store := &crashAfterInstall{Store: newStore(t, filepath.Join(t.TempDir(), "m.db"))}
+	store.crashing.Store(true)
+	m := managerOn(t, store, bundle)
+	s := parseSeed(t, seedOne)
+
+	m.ApplySeed(context.Background(), s, false)
+	if stored(t, m, store, "seeded") == nil {
+		t.Fatal("the seed didn't install its instance")
+	}
+	store.crashing.Store(false)
+	if got := apply(t, m, s)["seeded"]; got.Do != plugins.SeedUnchanged {
+		t.Errorf("the run after the stop = %+v, want unchanged", got)
+	}
+	if got := apply(t, m, parseSeed(t, `{"prune": true, "plugins": []}`))["seeded"]; got.Do != plugins.SeedPrune {
+		t.Errorf("prune = %+v, want the instance pruned", got)
 	}
 }
 

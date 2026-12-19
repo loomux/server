@@ -91,6 +91,10 @@ type Config struct {
 	// argument. Keyed by agent-type name. Nil keeps every default (see
 	// agents/README.md); naming an unregistered agent-type fails Build.
 	AgentProfiles map[string]router.ProfileOverride
+	// AgentTypes are the opt-in agent types to register beside the
+	// defaults (LOOMUX_AGENT_TYPES, LOOM-301), by name: OptionalAgentTypes
+	// lists them. Empty registers only the defaults.
+	AgentTypes []string
 	// DispatchMaxDuration bounds one dispatch job end to end (LOOM-80).
 	// Zero means the dispatch package's own default.
 	DispatchMaxDuration time.Duration
@@ -188,6 +192,7 @@ const (
 	envMachineIdleStop     = "LOOMUX_MACHINE_IDLE_STOP"
 	envLogLevel            = "LOOMUX_LOG_LEVEL"
 	envAgentProfiles       = "LOOMUX_AGENT_PROFILES"
+	envAgentTypes          = "LOOMUX_AGENT_TYPES"
 	envDispatchMaxDuration = "LOOMUX_DISPATCH_MAX_DURATION"
 	envDispatchDrain       = "LOOMUX_DISPATCH_DRAIN"
 	envNtfyURL             = "LOOMUX_NTFY_URL"
@@ -359,6 +364,11 @@ func LoadConfig() (Config, error) {
 		}
 	}
 
+	agentTypes, err := parseAgentTypes(os.Getenv(envAgentTypes))
+	if err != nil {
+		return Config{}, err
+	}
+
 	notifyCfg, err := loadNotifyConfig()
 	if err != nil {
 		return Config{}, err
@@ -421,6 +431,7 @@ func LoadConfig() (Config, error) {
 		Notify:                notifyCfg,
 		LocalTargetsOff:       localTargetsOff,
 		AgentProfiles:         agentProfiles,
+		AgentTypes:            agentTypes,
 		DBPath:                dbPath,
 		MarkerDir:             os.Getenv(envMarkerDir),
 		TmuxSocket:            tmuxSocket,

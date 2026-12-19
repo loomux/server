@@ -136,6 +136,10 @@ type Manager struct {
 	// warnedSizes is each plugin/size name warnDroppedSize has logged.
 	warnMu      sync.Mutex
 	warnedSizes map[string]bool
+
+	// seedMu runs one seed application at a time: each reads, then
+	// writes, the record of what the seed made (LOOM-349).
+	seedMu sync.Mutex
 }
 
 // NewManager makes a Manager over store and the plugin manager.
@@ -494,6 +498,14 @@ func (m *Manager) plan(ctx context.Context, req CreateRequest) (*Plan, *plugins.
 // asks the plugin for the machine in the background. It returns once the
 // rows exist; the target becomes ready as the machine comes up.
 func (m *Manager) Create(ctx context.Context, req CreateRequest) (*registry.Target, *registry.Environment, error) {
+	return m.create(ctx, req, nil)
+}
+
+// create is Create, calling beforeInsert, if set, with the new target's
+// id just before its row is made: an error from it ends the create with
+// nothing made. The machine seed records the target as its own there
+// (LOOM-349), so no machine it makes is ever left unrecorded.
+func (m *Manager) create(ctx context.Context, req CreateRequest, beforeInsert func(targetID string) error) (*registry.Target, *registry.Environment, error) {
 	plan, view, info, err := m.plan(ctx, req)
 	if err != nil {
 		return nil, nil, err
@@ -537,6 +549,12 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest) (*registry.Targ
 	if err := target.Validate(); err != nil {
 		m.releaseKey(ctx, key.ID)
 		return nil, nil, &InvalidError{Field: "target", Msg: err.Error()}
+	}
+	if beforeInsert != nil {
+		if err := beforeInsert(target.ID); err != nil {
+			m.releaseKey(ctx, key.ID)
+			return nil, nil, err
+		}
 	}
 	if err := m.store.CreateTarget(ctx, &target); err != nil {
 		m.releaseKey(ctx, key.ID)
@@ -1176,7 +1194,25 @@ func (m *Manager) Recreate(ctx context.Context, targetID, size string) error {
 		return err
 	}
 	var pe protocol.Environment
-	if err := m.plugins.Call(ctx, env.PluginID, protocol.MethodTargetsRecreate, protocol.RecreateParams{ID: env.ID, Spec: spec}, &pe); err != nil {
+	err = m.plugins.Call(ctx, env.PluginID, protocol.MethodTargetsRecreate, protocol.RecreateParams{ID: env.ID, Spec: spec}, &pe)
+	if isNotFound(err) && env.Status == registry.EnvironmentError {
+		// Retry on a machine whose create failed before the plugin
+		// built anything: there is nothing to replace, so make it, as
+		// Start does, with the image and size the recreate asked for,
+		// under the same id, key and host key (LOOM-348). Only for
+		// error: a running or stopped machine the plugin has lost is
+		// reconcile's (lost) and Start's to make again, and a plugin
+		// that lost only its record (a Kubernetes Secret deleted by
+		// hand) may still have the old machine, which its create would
+		// keep rather than replace.
+		env.Image = info.Image
+		if err := m.setStatus(ctx, env, registry.EnvironmentCreating, ""); err != nil {
+			return err
+		}
+		m.startJob(env.ID, func(ctx context.Context) { m.runCreate(ctx, env.ID) })
+		return nil
+	}
+	if err != nil {
 		return m.mapPluginErr(err)
 	}
 	env.Image, env.Status, env.StatusReason = info.Image, registry.EnvironmentRecreating, ""

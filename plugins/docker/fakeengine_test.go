@@ -615,7 +615,8 @@ func (c *fakeContainer) inspect(f *fakeEngine) map[string]any {
 		"State":  state,
 		"Config": map[string]any{"Image": c.cfg.Image, "Labels": c.cfg.Labels, "User": c.cfg.User, "Env": c.cfg.Env},
 		"HostConfig": map[string]any{"PortBindings": c.cfg.HostConfig.PortBindings, "ReadonlyRootfs": c.cfg.HostConfig.ReadonlyRootfs,
-			"NetworkMode": c.cfg.HostConfig.NetworkMode, "RestartPolicy": c.cfg.HostConfig.RestartPolicy},
+			"NetworkMode": c.cfg.HostConfig.NetworkMode, "RestartPolicy": c.cfg.HostConfig.RestartPolicy,
+			"Memory": c.cfg.HostConfig.Memory, "NanoCpus": c.cfg.HostConfig.NanoCPUs},
 		"NetworkSettings": map[string]any{"Ports": ports},
 	}
 }

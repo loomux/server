@@ -1,0 +1,45 @@
+ • PONG request                  • PONG response request         ! Shell command output request  +
+
+  ┃                                                                                                                     Shell command output request
+  ┃  Run the shell command: echo hi-from-test, then tell me its output.
+  ┃
+
+  ┃
+  ┃  ⠹ echo hi-from-test
+  ┃
+
+     Press ctrl+b to move running work to the background
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ┃
+  ┃  △ Permission required
+  ┃
+  ┃  $ echo hi-from-test
+  ┃
+  ┃
+  ┃   Allow once   Always allow   Reject                               ctrl+f fullscreen  ⇆ select  enter confirm
+  ┃                                                                                                                     /…/dev/project:main
+
