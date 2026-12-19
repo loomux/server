@@ -167,7 +167,9 @@ func (r *Router) attentionTask(ctx context.Context, conversationID string) (*reg
 // stopped at (LOOM-97): it types the matching keys into the pane and
 // carries on with the turn from there, as awaitTurn. handled is false
 // when the prompt can no longer be answered — its session is gone — and
-// the message should be routed as any other.
+// the message should be routed as any other; or, with an error, when the
+// message was refused before it reached the pane, which leaves the task
+// as it was.
 func (r *Router) answerAttention(ctx context.Context, log *slog.Logger, task *registry.Task, message string,
 	start time.Time) (reply string, handled bool, err error) {
 	log = log.With("workspace_id", task.WorkspaceID, "task_id", task.ID, "agent_type", task.AgentType)
@@ -190,6 +192,13 @@ func (r *Router) answerAttention(ctx context.Context, log *slog.Logger, task *re
 		}
 		log.Info("prompt's session is gone; routing the message instead")
 		return "", false, nil
+	}
+	// Only a live agent is held to the persona it runs as (LOOM-350): a
+	// dead one was failed above and the message routed, so its relaunch
+	// runs as asked (review of #607). Refused, the open task is left as
+	// it was: not handled, so the guard above doesn't fail it.
+	if err := checkPersonaForTask(ctx, task); err != nil {
+		return "", false, err
 	}
 
 	plan, problem := planAnswer(task.Attention, parseAnswer(message))

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/Loomux/server/registry"
+	"github.com/Loomux/server/targets"
 )
 
 // PersonaArgs is how an agent type's CLI is launched as a persona
@@ -218,7 +219,11 @@ func (r *Router) checkPersonaDefined(ctx context.Context, workspaceID string, ta
 	}
 	// In a subshell: check may begin by loading the agent's environment.
 	if _, err := exec.RunOnce(ctx, "( "+check+" )"); err != nil {
-		if ctx.Err() != nil {
+		// A check that couldn't run says nothing about the persona: an
+		// unreachable target keeps its own class, so the cause isn't
+		// hidden as an undefined persona (review of #607). Either way the
+		// launch fails.
+		if ctx.Err() != nil || errors.Is(err, targets.ErrUnreachable) {
 			return fmt.Errorf("router: dispatch: check persona: %w", err)
 		}
 		return personaError("persona %q is allowed for %s on target %q but isn't defined there", persona, agentType, target.Name)

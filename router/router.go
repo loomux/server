@@ -281,12 +281,10 @@ func (r *Router) dispatch(ctx context.Context, conversationID, message string, o
 		return "", fmt.Errorf("router: dispatch: %w", err)
 	} else if task != nil {
 		m.action = "answer_prompt"
-		if err := checkPersonaForTask(ctx, task); err != nil {
-			m.outcome, m.errClass = metrics.OutcomeFailure, classifyDispatchError(err)
-			return "", err
-		}
 		reply, handled, err := r.answerAttention(ctx, log, task, message, start)
-		if handled {
+		// Not handled with an error: refused before anything reached the
+		// pane (a persona, LOOM-350), the task left as it was.
+		if handled || err != nil {
 			if err != nil {
 				m.outcome, m.errClass = metrics.OutcomeFailure, classifyDispatchError(err)
 			}
