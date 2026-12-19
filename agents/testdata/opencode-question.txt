@@ -1,0 +1,45 @@
+ • PONG request                  • PONG response request           Shell command output request • Subagent task request        ? Red or blue preference       +
+
+  ┃                                                                                                                     Red or blue preference
+  ┃  Use your question tool to ask me whether I prefer red or blue (two options). Do not do anything else.
+  ┃
+
+     → Asked 1 question
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ┃
+  ┃  Questions
+  ┃
+  ┃  Do you prefer red or blue?
+  ┃
+  ┃  1. Red
+  ┃     You prefer red
+  ┃  2. Blue
+  ┃     You prefer blue
+  ┃  3. Type your own answer
+  ┃
+  ┃  ↑↓ select  enter submit  esc dismiss
+  ┃                                                                                                                     /…/dev/project:main
+
