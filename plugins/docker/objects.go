@@ -132,6 +132,8 @@ type containerInspect struct {
 	} `json:"Config"`
 	HostConfig struct {
 		PortBindings map[string][]portBinding `json:"PortBindings"`
+		Memory       int64                    `json:"Memory"`
+		NanoCPUs     int64                    `json:"NanoCpus"`
 	} `json:"HostConfig"`
 	NetworkSettings struct {
 		Ports map[string][]portBinding `json:"Ports"`

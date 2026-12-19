@@ -684,6 +684,110 @@ func (s hookedSecrets) List(ctx context.Context, opts metav1.ListOptions) (*core
 	return list, err
 }
 
+// TestCreateReplacesALostRecordsStalePod (LOOM-348): a create that has
+// to make the record again (its Secret was deleted by hand) while the
+// old pod lives on replaces that pod when it isn't what the spec asks
+// for, so a Retry that falls back to create doesn't leave the old image
+// and size running; a pod that matches is kept.
+func TestCreateReplacesALostRecordsStalePod(t *testing.T) {
+	cs := fake.NewClientset()
+	p := configured(t, cs, nil)
+	if _, err := p.CreateTarget(ctx, spec("abc123")); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	loseRecord := func() {
+		t.Helper()
+		if err := cs.CoreV1().Secrets(testNS).Delete(ctx, "lx-abc123-ssh", metav1.DeleteOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	podDeletes := func() int {
+		n := 0
+		for _, a := range cs.Actions() {
+			if a.GetVerb() == "delete" && a.GetResource().Resource == "pods" {
+				n++
+			}
+		}
+		return n
+	}
+
+	// Same spec: the pod is kept.
+	loseRecord()
+	if _, err := p.CreateTarget(ctx, spec("abc123")); err != nil {
+		t.Fatalf("create over a matching pod: %v", err)
+	}
+	if n := podDeletes(); n != 0 {
+		t.Errorf("a matching pod was deleted (%d deletes)", n)
+	}
+
+	// Another image and size: the pod is made again from the spec.
+	loseRecord()
+	re := spec("abc123")
+	re.Size = "medium"
+	re.Image = "ghcr.io/loomux/agent@sha256:1234"
+	if _, err := p.CreateTarget(ctx, re); err != nil {
+		t.Fatalf("create over a stale pod: %v", err)
+	}
+	pod, err := cs.CoreV1().Pods(testNS).Get(ctx, "lx-abc123", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := pod.Spec.Containers[0]; c.Image != re.Image || c.Resources.Requests.Cpu().String() != "2" {
+		t.Errorf("pod after the create: image %s, cpu %s; want the new image and size", c.Image, c.Resources.Requests.Cpu())
+	}
+	if n := podDeletes(); n != 1 {
+		t.Errorf("pod deletes = %d, want 1", n)
+	}
+	if _, err := cs.CoreV1().PersistentVolumeClaims(testNS).Get(ctx, "lx-abc123-data", metav1.GetOptions{}); err != nil {
+		t.Errorf("the data claim: %v", err)
+	}
+
+	// Repeatable: a create cut short after making the record (the
+	// Secret is there) still replaces a pod that doesn't match.
+	stale := spec("abc123")
+	if _, err := p.RecreateTarget(ctx, "abc123", stale); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.CreateTarget(ctx, re); err != nil {
+		t.Fatalf("create with the record there: %v", err)
+	}
+	if pod, _ := cs.CoreV1().Pods(testNS).Get(ctx, "lx-abc123", metav1.GetOptions{}); pod.Spec.Containers[0].Image != re.Image {
+		t.Errorf("pod image = %s, want %s", pod.Spec.Containers[0].Image, re.Image)
+	}
+
+	// Another instance's pod is refused, not deleted.
+	loseRecord()
+	pod, _ = cs.CoreV1().Pods(testNS).Get(ctx, "lx-abc123", metav1.GetOptions{})
+	pod.Labels[protocol.LabelInstance] = "another-instance"
+	if _, err := cs.CoreV1().Pods(testNS).Update(ctx, pod, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	before := podDeletes()
+	if _, err := p.CreateTarget(ctx, stale); rpcCode(err) != rpc.CodeInvalidParams {
+		t.Errorf("create over another instance's pod: %v", err)
+	}
+	if n := podDeletes(); n != before {
+		t.Error("another instance's pod was deleted")
+	}
+}
+
+// podMatches tells sizes apart by disk too: two sizes with the same CPU
+// and memory are different pods.
+func TestPodMatchesComparesDisk(t *testing.T) {
+	cfg := Config{AgentImage: "x", Timezone: "UTC"}
+	sp := spec("abc123")
+	sp.Persistent = false
+	small := protocol.Size{Name: "small", CPU: "1", Memory: "2Gi", Disk: "10Gi"}
+	big := small
+	big.Disk = "50Gi"
+	if !podMatches(podFor(sp, small, cfg, testInstance), podFor(sp, small, cfg, testInstance)) {
+		t.Error("a pod doesn't match itself")
+	}
+	if podMatches(podFor(sp, small, cfg, testInstance), podFor(sp, big, cfg, testInstance)) {
+		t.Error("pods with different disks match")
+	}
+}
+
 func TestCreateRefusesBadSpecs(t *testing.T) {
 	p := configured(t, fake.NewClientset(), nil)
 	cases := map[string]func(s *protocol.EnvironmentSpec){

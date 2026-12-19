@@ -79,3 +79,6 @@ func ConversationHistory(ctx context.Context, r *Router, conversationID string) 
 func EarlierConversation(ctx context.Context, r *Router, conversationID, workspaceID, message string) (string, error) {
 	return r.earlierConversation(ctx, conversationID, workspaceID, message)
 }
+
+// WithLaunchSetupForTest is withLaunchSetup (LOOM-301).
+func (at AgentType) WithLaunchSetupForTest(launch string) string { return at.withLaunchSetup(launch) }

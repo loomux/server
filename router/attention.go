@@ -167,7 +167,9 @@ func (r *Router) attentionTask(ctx context.Context, conversationID string) (*reg
 // stopped at (LOOM-97): it types the matching keys into the pane and
 // carries on with the turn from there, as awaitTurn. handled is false
 // when the prompt can no longer be answered — its session is gone — and
-// the message should be routed as any other.
+// the message should be routed as any other; or, with an error, when the
+// message was refused before it reached the pane, which leaves the task
+// as it was.
 func (r *Router) answerAttention(ctx context.Context, log *slog.Logger, task *registry.Task, message string,
 	start time.Time) (reply string, handled bool, err error) {
 	log = log.With("workspace_id", task.WorkspaceID, "task_id", task.ID, "agent_type", task.AgentType)
@@ -191,8 +193,19 @@ func (r *Router) answerAttention(ctx context.Context, log *slog.Logger, task *re
 		log.Info("prompt's session is gone; routing the message instead")
 		return "", false, nil
 	}
+	// Only a live agent is held to the persona it runs as (LOOM-350): a
+	// dead one was failed above and the message routed, so its relaunch
+	// runs as asked (review of #607). Refused, the open task is left as
+	// it was: not handled, so the guard above doesn't fail it.
+	if err := checkPersonaForTask(ctx, task); err != nil {
+		return "", false, err
+	}
 
-	plan, problem := planAnswer(task.Attention, parseAnswer(message))
+	style := defaultAnswerStyle
+	if entry, err := r.agentTypes.Get(task.AgentType); err == nil {
+		style = entry.answerStyle(task.Attention)
+	}
+	plan, problem := planAnswerWith(task.Attention, parseAnswer(message), style)
 	if problem != "" {
 		// Not an answer this prompt takes: say so, and keep waiting.
 		if err := r.logTurn(ctx, task.ConversationID, task.ID, message, problem); err != nil {
@@ -361,31 +374,66 @@ type answerPlan struct {
 	followUp string
 }
 
-// planAnswer works out the keys that answer a with ans. Prompts are
-// option lists with a cursor, in both Claude Code and Codex, so an
-// option is chosen by moving the cursor to it and pressing Enter. A
-// non-empty problem is the reply when ans isn't an answer a takes.
+// planAnswer is planAnswerWith Claude Code's and Codex's answer style.
 func planAnswer(a *registry.Attention, ans attentionAnswer) (plan answerPlan, problem string) {
-	find := func(prefix string) int {
-		for i, o := range a.Options {
-			if strings.HasPrefix(strings.ToLower(o.Label), prefix) {
-				return i
+	return planAnswerWith(a, ans, defaultAnswerStyle)
+}
+
+// answerStyle is how an agent's prompts are answered: the keys that move
+// the cursor, and the option labels (lower-cased prefixes, each list
+// tried in order) that approve, deny, and take the user's own words.
+type answerStyle struct {
+	prev, next string
+	labels     PromptLabels
+}
+
+// defaultAnswerStyle is Claude Code's and Codex's: a list moved with Up
+// and Down, "Yes", "No" and "Type something".
+var defaultAnswerStyle = answerStyle{prev: "Up", next: "Down", labels: defaultPromptLabels}
+
+var defaultPromptLabels = PromptLabels{Approve: []string{"yes"}, Deny: []string{"no"}, OwnWords: []string{"type something"}}
+
+// hasLabelPrefix reports whether label (lower-cased) starts with one of
+// prefixes.
+func hasLabelPrefix(label string, prefixes []string) bool {
+	for _, p := range prefixes {
+		if strings.HasPrefix(label, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// planAnswerWith works out the keys that answer a with ans. Prompts are
+// option lists with a cursor, in Claude Code, Codex and opencode, so an
+// option is chosen by moving the cursor to it with style's keys and
+// pressing Enter. A non-empty problem is the reply when ans isn't an
+// answer a takes.
+func planAnswerWith(a *registry.Attention, ans attentionAnswer, style answerStyle) (plan answerPlan, problem string) {
+	prev, next := style.prev, style.next
+	approveLabels, denyLabels, ownWordsLabels := style.labels.Approve, style.labels.Deny, style.labels.OwnWords
+	find := func(prefixes []string) int {
+		for _, p := range prefixes {
+			for i, o := range a.Options {
+				if strings.HasPrefix(strings.ToLower(o.Label), p) {
+					return i
+				}
 			}
 		}
 		return -1
 	}
 	choose := func(i int) []keyStep {
-		return append(moveCursor(a.Selected, i), keyStep{key: "Enter"})
+		return append(moveCursorKeys(a.Selected, i, prev, next), keyStep{key: "Enter"})
 	}
 	deny := func() []keyStep {
-		if i := find("no"); i >= 0 {
+		if i := find(denyLabels); i >= 0 {
 			return choose(i)
 		}
 		return []keyStep{{key: "Escape"}}
 	}
 	switch ans.kind {
 	case answerApprove:
-		i := find("yes")
+		i := find(approveLabels)
 		if i < 0 {
 			return plan, "That prompt has no option to approve. Pick one by its number."
 		}
@@ -397,18 +445,18 @@ func planAnswer(a *registry.Attention, ans attentionAnswer) (plan answerPlan, pr
 			return plan, fmt.Sprintf("There's no option %d. Pick one from 1 to %d.", ans.option, len(a.Options))
 		}
 		label := strings.ToLower(a.Options[ans.option-1].Label)
-		if strings.HasPrefix(label, "type something") {
+		if hasLabelPrefix(label, ownWordsLabels) {
 			return plan, "Type your answer instead of picking that option."
 		}
 		return answerPlan{answer: "option " + strconv.Itoa(ans.option), steps: choose(ans.option - 1),
-			settle: strings.HasPrefix(label, "no")}, ""
+			settle: hasLabelPrefix(label, denyLabels)}, ""
 	}
 	switch a.Kind {
 	case registry.AttentionTrust:
 		return plan, `Answer "approve" to trust the folder or "deny".`
 	case registry.AttentionQuestion:
-		if i := find("type something"); i >= 0 {
-			steps := append(moveCursor(a.Selected, i), keyStep{text: ans.text}, keyStep{key: "Enter"})
+		if i := find(ownWordsLabels); i >= 0 {
+			steps := append(moveCursorKeys(a.Selected, i, prev, next), keyStep{text: ans.text}, keyStep{key: "Enter"})
 			return answerPlan{answer: "reply", steps: steps}, ""
 		}
 		return answerPlan{answer: "reply", steps: []keyStep{{key: "Escape"}}, settle: true, followUp: ans.text}, ""
@@ -418,15 +466,15 @@ func planAnswer(a *registry.Attention, ans attentionAnswer) (plan answerPlan, pr
 	return answerPlan{answer: "reply", steps: deny(), settle: true, followUp: ans.text}, ""
 }
 
-// moveCursor is the arrow keys that move a prompt's cursor from option
-// from to option to.
-func moveCursor(from, to int) []keyStep {
+// moveCursorKeys is the keys, prev and next, that move a prompt's
+// cursor from option from to option to.
+func moveCursorKeys(from, to int, prev, next string) []keyStep {
 	var steps []keyStep
 	for ; from < to; from++ {
-		steps = append(steps, keyStep{key: "Down"})
+		steps = append(steps, keyStep{key: next})
 	}
 	for ; from > to; from-- {
-		steps = append(steps, keyStep{key: "Up"})
+		steps = append(steps, keyStep{key: prev})
 	}
 	return steps
 }

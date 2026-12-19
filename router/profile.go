@@ -31,8 +31,14 @@ type LaunchProfile struct {
 	TrustCommand func(workspaceDir string) string
 	// PermissionModes maps each registry.PermissionMode* name to this
 	// CLI's flags for it, so a target can pick one (Target.PermissionMode).
-	// A mode missing here falls back to PermissionArgs.
+	// A mode missing here falls back to PermissionArgs, unless
+	// StrictModes.
 	PermissionModes map[string][]string
+	// StrictModes refuses to launch on a target whose permission mode
+	// PermissionModes doesn't list (LOOM-301), instead of falling back to
+	// PermissionArgs: for a CLI with no flags for the stricter modes,
+	// whose default would be looser than the target asks for.
+	StrictModes bool
 	// PromptAsArg passes a fresh task's first message as a trailing
 	// positional argument (after "--") instead of typing it into the
 	// pane with send-keys, which races the TUI's startup and can be
@@ -42,6 +48,11 @@ type LaunchProfile struct {
 	// The message then sits in the agent process's argv, which other
 	// users of a shared target can read (ps, /proc/<pid>/cmdline).
 	PromptAsArg bool
+	// PromptFlag, with PromptAsArg, is the flag that takes the first
+	// message ("--prompt"), passed as one word "--prompt=<message>", for
+	// a CLI whose positional argument is something else (opencode's is
+	// the directory to start in). Empty: "--" and the message.
+	PromptFlag string
 }
 
 // ProfileOverride replaces parts of an agent-type's LaunchProfile. A nil

@@ -92,7 +92,9 @@ LOOMUX_ROUTER_PRIMARY_PROVIDER / _BASE_URL / _API_KEY / _MODEL       (required �
                                                                       base URL optional for anthropic)
 LOOMUX_ROUTER_ESCALATION_PROVIDER / _BASE_URL / _API_KEY / _MODEL    (optional, all-or-nothing)
 
-# api.LoadConfig — the HTTP/auth layer (only read in the default server mode)
+# api.LoadConfig — the HTTP/auth layer (only read in the default server mode,
+# and before anything is built: a bad value stops the server before the
+# plugin and machine seeds run)
 LOOMUX_AUTH_PASSWORD_HASH    bcrypt hash of the single v1 user's password (required — see loomuxd -hash-password)
 LOOMUX_HTTP_ADDR             address to listen on (default: :8080)
 LOOMUX_SESSION_TTL           sliding-expiration window, time.ParseDuration syntax (default: 720h / 30 days)

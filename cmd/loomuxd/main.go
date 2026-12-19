@@ -64,16 +64,7 @@ func main() {
 		return
 	}
 
-	cfg, err := app.LoadConfig()
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
-	}
-	if cfg.MasterKey == nil {
-		fmt.Fprintln(os.Stderr, "loomuxd: warning: LOOMUX_MASTER_KEY is not set — credential vault operations, and so routing chat messages, will fail until it is")
-	}
-
-	loomux, err := app.Build(cfg)
+	loomux, apiCfg, err := start(*message == "", app.Build)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
@@ -97,7 +88,38 @@ func main() {
 		return
 	}
 
-	runServer(ctx, loomux)
+	runServer(ctx, loomux, apiCfg)
+}
+
+// start reads every setting the run needs, then builds the app. All the
+// reading comes first because app.Build does more than wire things up:
+// it runs the plugin and machine seeds, which install plugins and make
+// machines. A server start (serve) whose API settings are wrong, a
+// missing LOOMUX_AUTH_PASSWORD_HASH say, must stop before any of that,
+// not after it has half-applied the seeds (LOOM-349). The -message
+// mode serves no API, so it doesn't read the API's settings. The
+// returned api.Config is nil unless serve.
+func start(serve bool, build func(app.Config) (*app.App, error)) (*app.App, *api.Config, error) {
+	cfg, err := app.LoadConfig()
+	if err != nil {
+		return nil, nil, err
+	}
+	var apiCfg *api.Config
+	if serve {
+		c, err := api.LoadConfig()
+		if err != nil {
+			return nil, nil, err
+		}
+		apiCfg = &c
+	}
+	if cfg.MasterKey == nil {
+		fmt.Fprintln(os.Stderr, "loomuxd: warning: LOOMUX_MASTER_KEY is not set — credential vault operations, and so routing chat messages, will fail until it is")
+	}
+	loomux, err := build(cfg)
+	if err != nil {
+		return nil, nil, err
+	}
+	return loomux, apiCfg, nil
 }
 
 // runHashPassword reads one line (the plaintext password) from stdin and
@@ -121,12 +143,7 @@ func runHashPassword() {
 
 // runServer starts the client-facing HTTP API and blocks until ctx is
 // cancelled (SIGINT/SIGTERM), then shuts down gracefully.
-func runServer(ctx context.Context, loomux *app.App) {
-	apiCfg, err := api.LoadConfig()
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
-	}
+func runServer(ctx context.Context, loomux *app.App, apiCfg *api.Config) {
 	// Sessions expire by the API's lifetime, so their retention starts
 	// with it (LOOM-193).
 	loomux.StartRetention(apiCfg.SessionTTL, apiCfg.SessionMaxAge)
@@ -162,7 +179,7 @@ func runServer(ctx context.Context, loomux *app.App) {
 		api.WithSSHMigration(loomux.ResolveSSHConfig),
 	}
 	if apiCfg.StaticDir != "" {
-		opts = append(opts, webOption(apiCfg))
+		opts = append(opts, webOption(*apiCfg))
 	}
 
 	server := api.NewServer(loomux.Dispatches(), loomux.Store(), loomux.Store(), loomux.Store(), loomux.Store(), loomux.Store(), loomux.Store(), apiCfg.PasswordHash, opts...)

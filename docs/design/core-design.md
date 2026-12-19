@@ -532,7 +532,13 @@ whose completion is its process exiting.)
 1. **Native hooks**, where the agent-type supports them — e.g. Claude Code's
    `Stop`/`SubagentStop` hooks, wired to write a marker to a side-channel
    (file/FIFO/socket) the orchestrator watches. A real programmatic event,
-   not an inference.
+   not an inference. An agent with a plugin system but no hook flag counts
+   here too: opencode (LOOM-301) gets a small plugin, written for each
+   launch into the private marker directory and named in that process's
+   environment, which writes the marker when the top-level session's
+   execution ends (`session.execution.*`). The agent stays interactive
+   (TUI in the pane), and nothing in the user's own agent config is
+   written.
 2. **Prompt-engineered self-report**, for any agent-type with tool-use/shell
    access but no native hook system — its system prompt/config instructs it
    to write a marker or hit a local socket when a turn is done. Covers

@@ -36,10 +36,10 @@ A dispatch that names a persona never runs without it:
 | API | the name's form (1-64 of `[A-Za-z0-9._-]`, starting alphanumeric, no `..`) | `400` |
 | API | some target allow-lists it for an agent type this server launches as a persona; a server with no check configured takes none | `400` (`500` if the check itself fails) |
 | launch | the turn's own target allow-lists it for the agent type the router chose, and that agent type takes a persona | job fails, class `persona_refused`; nothing launched |
-| launch | Codex only: `$CODEX_HOME/<name>.config.toml` (default `~/.codex`) is a file on the target, checked with the agent's env file loaded (a vault credential may set `CODEX_HOME`) | same |
+| launch | Codex only: `$CODEX_HOME/<name>.config.toml` (default `~/.codex`) is a file on the target, checked with the agent's env file loaded (a vault credential may set `CODEX_HOME`) | same; a check that can't reach the target fails the launch with the unreachable target's class instead |
 | pane | Codex only: the same check, again, in the pane just before the agent starts, after its environment is sourced (the pane inherits the tmux server's environment, which a fresh shell doesn't) | the pane exits 1 before the agent starts; the launch fails |
 | API retry | an `Idempotency-Key` retry of a request already accepted gets its job back (or `422` for a different body); the allow-list is checked only for a request not seen before | none: what was accepted stands |
-| resume | the conversation's open task, when its agent is still live, was launched as the same persona | same; the open task is left as it was |
+| resume | the conversation's open task, when its agent is still live (at a prompt too), was launched as the same persona | same; the open task is left as it was |
 | relaunch | a follow-up naming no persona, whose conversation's agent must be launched again (its session died or its task ended), runs as the persona the conversation's last agent task ran as; that persona goes through every launch check above again | same; nothing launched |
 | provision | a `provision_workspace` turn checks the persona against the new workspace's target before any clone offer, install offer or workspace is made | same; nothing provisioned |
 | offer | a "yes" runs the offer's turn with the offer's persona; a yes naming another persona runs nothing | same; the offer is recorded denied |

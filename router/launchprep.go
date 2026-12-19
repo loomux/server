@@ -14,6 +14,23 @@ import (
 // What launching an agent checks and prepares before it starts, shared by
 // a pane's launch (launchAgent) and a one-shot run (runOneShot, LOOM-351).
 
+// checkModeEarly refuses a target whose permission mode agentType can't
+// honour (LOOM-301, StrictModes) before anything touches it; launchFlags
+// checks it again on the row the launch is built from.
+func (r *Router) checkModeEarly(ctx context.Context, ws *registry.Workspace, entry AgentType, agentType string) error {
+	if !entry.Profile.StrictModes {
+		return nil
+	}
+	target, err := r.store.GetTarget(ctx, ws.TargetID)
+	if err != nil {
+		return fmt.Errorf("router: dispatch: %w", err)
+	}
+	if err := entry.checkPermissionMode(target.PermissionMode); err != nil {
+		return fmt.Errorf("router: dispatch: target %q: %s: %w", target.Name, agentType, err)
+	}
+	return nil
+}
+
 // checkPersonaEarly refuses a persona (LOOM-350) the workspace's target
 // doesn't allow-list for agentType, or agentType can't take, before
 // anything touches the target. The empty persona passes.
@@ -130,7 +147,8 @@ func (r *Router) writeAgentEnv(ctx context.Context, workspaceID, taskID string, 
 }
 
 // launchFlags reads the workspace's target again, as the launch is built,
-// and returns it with the flags its pin (LOOM-307) and the persona
+// checks its permission mode again (StrictModes, LOOM-301), and returns
+// it with the flags its pin (LOOM-307) and the persona
 // (LOOM-350) add for agentType, the persona's first, and the pin. env is
 // the agent's environment file, loaded for the persona's check. guard is
 // the persona's check again, as a prefix for a pane's launch command to
@@ -140,6 +158,11 @@ func (r *Router) launchFlags(ctx context.Context, workspaceID string, ws *regist
 	target, err = r.store.GetTarget(ctx, ws.TargetID)
 	if err != nil {
 		return nil, nil, pin, "", fmt.Errorf("router: dispatch: %w", err)
+	}
+	// Checked again on the row the launch is built from: the mode may
+	// have changed since checkModeEarly (LOOM-301).
+	if err := entry.checkPermissionMode(target.PermissionMode); err != nil {
+		return nil, nil, pin, "", fmt.Errorf("router: dispatch: target %q: %s: %w", target.Name, agentType, err)
 	}
 	// The target's pin for this agent type (LOOM-307), read with the
 	// permission mode from the same row. One the CLI can't take fails

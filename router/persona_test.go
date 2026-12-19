@@ -10,6 +10,7 @@ import (
 	"github.com/Loomux/server/registry"
 	"github.com/Loomux/server/router"
 	"github.com/Loomux/server/router/routertest"
+	"github.com/Loomux/server/targets"
 )
 
 // personaAgent takes a persona and a pin the way the real adapters do:
@@ -181,6 +182,25 @@ func TestDispatch_PersonaCheckedOnTheTarget(t *testing.T) {
 		wantPersonaRefused(t, err, `persona "reviewer" is allowed for claude-code on target "fixture-target-`)
 		if !strings.Contains(err.Error(), "but isn't defined there") {
 			t.Errorf("error = %v, want it to say the persona isn't defined", err)
+		}
+		if len(exec.sessions) != 0 {
+			t.Errorf("a session started: %d", len(exec.sessions))
+		}
+	})
+	// A check that couldn't run (the target unreachable) fails the launch
+	// with its own class, not as an undefined persona (review of #607).
+	t.Run("target unreachable", func(t *testing.T) {
+		store, ws, exec, r := profileRouter(t, checked)
+		allowPersonas(t, store, ws.TargetID, map[string][]string{"claude-code": {"reviewer"}})
+		exec.runOnce = func(command string) (string, error) {
+			if strings.Contains(command, "test -f personas/") {
+				return "", targets.ErrUnreachable
+			}
+			return "", nil
+		}
+		_, err := r.Dispatch(context.Background(), "conv-1", "review", router.WithPersona("reviewer"))
+		if err == nil || !errors.Is(err, targets.ErrUnreachable) || router.ClassifyError(err) == registry.ErrorClassPersonaRefused {
+			t.Errorf("Dispatch = %v (class %q), want the unreachable target, not a persona refusal", err, router.ClassifyError(err))
 		}
 		if len(exec.sessions) != 0 {
 			t.Errorf("a session started: %d", len(exec.sessions))
@@ -468,5 +488,50 @@ func TestDispatch_PersonaCheckedBeforeProvisioning(t *testing.T) {
 	h.noSideEffects(t)
 	if ws := h.workspaces(t); len(ws) != 0 {
 		t.Errorf("workspaces = %+v, want none", ws)
+	}
+}
+
+// An agent stopped at a prompt is held to its persona only while it is
+// live (review of #607): a turn naming another persona is refused, the
+// prompt left waiting; once its session has died, the same turn launches
+// a fresh agent as the persona it names.
+func TestDispatch_PersonaOnAnAgentAtAPrompt(t *testing.T) {
+	store, exec, r, ws := attentionHarnessWith(t, func(_ *fakeExecutor, reg router.AgentTypeRegistry) {
+		at := reg["claude-code"]
+		at.Persona = &router.PersonaArgs{Args: func(name string) []string { return []string{"--agent", name} }}
+		reg["claude-code"] = at
+	})
+	allowPersonas(t, store, ws.TargetID, map[string][]string{"claude-code": {"reviewer", "builder"}})
+	ctx := context.Background()
+	if _, err := r.Dispatch(ctx, "conv-1", "clean the build", router.WithPersona("reviewer")); err != nil {
+		t.Fatalf("Dispatch: %v", err)
+	}
+	task := onlyTask(t, store, ws.ID)
+	if task.Status != registry.TaskStatusNeedsAttention || task.Persona != "reviewer" {
+		t.Fatalf("task = %s, persona %q; want needs-attention as reviewer", task.Status, task.Persona)
+	}
+
+	_, err := r.Dispatch(ctx, "conv-1", "approve", router.WithPersona("builder"))
+	wantPersonaRefused(t, err, `already running with persona "reviewer", not "builder"`)
+	if got, _ := store.GetTask(ctx, task.ID); got.Status != registry.TaskStatusNeedsAttention {
+		t.Errorf("task = %s after the refusal, want the prompt left waiting", got.Status)
+	}
+
+	exec.set(func() { exec.sessions[task.TmuxSession].alive = false })
+	if _, err := r.Dispatch(ctx, "conv-1", "start over", router.WithPersona("builder")); err != nil {
+		t.Fatalf("Dispatch after the session died: %v", err)
+	}
+	tasks, _ := store.ListTasksByWorkspace(ctx, ws.ID)
+	var fresh *registry.Task
+	for _, tk := range tasks {
+		if tk.ID != task.ID {
+			fresh = tk
+		}
+	}
+	if fresh == nil || fresh.Persona != "builder" {
+		t.Fatalf("tasks = %+v, want a fresh one as builder", tasks)
+	}
+	if cmd := exec.sessionFor(fresh.TmuxSession).command; !strings.Contains(cmd, `'--agent' 'builder'`) {
+		t.Errorf("relaunch command = %q, want --agent builder", cmd)
 	}
 }

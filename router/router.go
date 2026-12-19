@@ -293,12 +293,10 @@ func (r *Router) dispatch(ctx context.Context, conversationID, message string, o
 	}
 	if task := attention; task != nil {
 		m.action = "answer_prompt"
-		if err := checkPersonaForTask(ctx, task); err != nil {
-			m.outcome, m.errClass = metrics.OutcomeFailure, classifyDispatchError(err)
-			return "", err
-		}
 		reply, handled, err := r.answerAttention(ctx, log, task, message, start)
-		if handled {
+		// Not handled with an error: refused before anything reached the
+		// pane (a persona, LOOM-350), the task left as it was.
+		if handled || err != nil {
 			if err != nil {
 				m.outcome, m.errClass = metrics.OutcomeFailure, classifyDispatchError(err)
 			}
@@ -1403,8 +1401,11 @@ func AsksUser(reply string) bool {
 	return false
 }
 
+// interruptKeyGap is the pause between an agent type's interrupt keys.
+const interruptKeyGap = 300 * time.Millisecond
+
 // interruptAgent sends the agent-type's interrupt keys to task's pane,
-// best effort: a failure is logged, not returned.
+// interruptKeyGap apart, best effort: a failure is logged, not returned.
 func (r *Router) interruptAgent(ctx context.Context, task *registry.Task) {
 	if task.TmuxSession == "" {
 		return // a one-shot (LOOM-351): its dispatch's context stops it
@@ -1418,7 +1419,17 @@ func (r *Router) interruptAgent(ctx context.Context, task *registry.Task) {
 		r.logger.Error("agent not interrupted", "task_id", task.ID, "error", err)
 		return
 	}
-	for _, key := range entry.InterruptKeys {
+	for i, key := range entry.InterruptKeys {
+		if i > 0 {
+			// Two keys sent back to back can reach the TUI as one escape
+			// sequence; opencode's second Escape must arrive on its own
+			// (LOOM-301).
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(interruptKeyGap):
+			}
+		}
 		if err := exec.SendKey(ctx, task.TmuxSession, key); err != nil {
 			r.logger.Error("agent not interrupted", "task_id", task.ID, "error", err)
 			return
@@ -1599,6 +1610,9 @@ func (r *Router) launchAgent(ctx context.Context, workspaceID, conversationID, a
 	if err != nil {
 		return nil, false, fmt.Errorf("router: dispatch: %w", err)
 	}
+	if err := r.checkModeEarly(ctx, ws, entry, agentType); err != nil {
+		return nil, false, err
+	}
 	// A persona the dispatch asked for (LOOM-350) is checked first: one
 	// the target doesn't allow-list for this agent type, or this agent
 	// type can't take, fails the launch rather than run without it.
@@ -1644,7 +1658,7 @@ func (r *Router) launchAgent(ctx context.Context, workspaceID, conversationID, a
 	if entry.Profile.PromptAsArg {
 		prompt = message
 	}
-	launch := withResolvedBinary(entry.launchCommand(ws.Path, prompt, target.PermissionMode, pinned), entry.Binary, resolvedPath)
+	launch := entry.withLaunchSetup(withResolvedBinary(entry.launchCommand(ws.Path, prompt, target.PermissionMode, pinned), entry.Binary, resolvedPath))
 	task, err = r.orch.LaunchWithID(ctx, workspaceID, conversationID, registry.TaskKindAgent, agentType, taskID,
 		env.source+guard+envPrefix+launch, orchestrator.WithAgentArgs(pin), orchestrator.WithPersona(persona))
 	if err != nil {
