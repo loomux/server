@@ -32,6 +32,9 @@ Loomux follows [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
   newest MINOR. The release run still creates every 0.y.z as a
   pre-release (`deploy/release.sh prerelease`); a MINOR is made a full
   release by hand once its run has released it ("Cutting a MINOR").
+  The terminal client's line doesn't follow D5: every 0.y.z of it,
+  MINORs included, stays a pre-release ("The terminal client's line"
+  below).
 
 ## How the server pipeline does it (`.github/workflows/image.yml`)
 
@@ -130,8 +133,10 @@ differences:
 - **Its own SemVer line, starting at 0.1.0.** The server doesn't pin or
   report it, and `GET /api/v1/version` doesn't name it. The client pins
   the server instead: `go.mod` requires a server release tag, which its
-  tests and `loomux version` use, and its README's server versions table
-  gives the oldest server each client release needs. At runtime it asks
+  tests run against, `loomux version` prints and each release's notes
+  end with.
+  Its README's server versions table gives the oldest server for `main`
+  and for each milestone. At runtime it asks
   `GET /api/v1/version` for `api_version` and detects features. A newer
   server on API v1 only adds to it.
 - **Every merge to `main` is a patch pre-release, and a person pushes a
@@ -148,7 +153,8 @@ differences:
   `SHA256SUMS`, and a build provenance attestation for each binary,
   signed by `loomux/tui/.github/workflows/release.yml`.
 - **Every 0.y.z is a pre-release, MINORs included**, never marked
-  "latest". D5's full releases are the server's.
+  "latest": the client doesn't follow D5, so don't make a client MINOR
+  a full release as "Cutting a MINOR" step 3 does for the server.
 - **A patch's notes** are main's commits since the previous published
   release (`deploy/release.sh log`): usually the one merge, plus any
   older merge whose own run released nothing. A milestone's notes are its
