@@ -8,6 +8,8 @@
   own target and agent type don't allow, a Codex profile that isn't
   defined there, or a conversation whose open agent runs as another
   persona fails the dispatch as `persona_refused` without launching
-  anything. The router and the message can't set it; a target's
+  anything. A follow-up naming none keeps the conversation's persona,
+  even when its agent has to be launched again. The router and the
+  message can't set it; a target's
   `agent_args` pins still apply on top. attach-info and the dispatch show
   the persona. Migration 00040.

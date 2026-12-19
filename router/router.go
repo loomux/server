@@ -617,6 +617,16 @@ func (r *Router) act(ctx context.Context, log *slog.Logger, conversationID, mess
 			m.errClass = classifyDispatchError(err)
 			return "", fmt.Errorf("router: dispatch: provision workspace: %w", err)
 		}
+		// A persona the new workspace's agent couldn't run as fails the
+		// turn before anything is offered, probed or provisioned for it
+		// (LOOM-350, review of #607); launchAgent checks it again.
+		var perr error
+		if ctx, perr = r.checkPersonaBeforeProvision(ctx, conversationID, decision); perr != nil {
+			log.Error("dispatch failed", "stage", "check persona", "error", perr)
+			m.outcome = metrics.OutcomeFailure
+			m.errClass = classifyDispatchError(perr)
+			return "", perr
+		}
 		// A repository the routing model chose, rather than one the user
 		// typed, is never cloned — and an agent started in it, with
 		// whatever hooks its own config declares — without the user
@@ -1062,11 +1072,6 @@ func (r *Router) dispatchToAgent(ctx context.Context, workspaceID, conversationI
 		return "", fmt.Errorf("router: dispatch: %w", err)
 	}
 	if task != nil {
-		// Refused before anything reaches the running agent (LOOM-350),
-		// and taskID is still unset: the task itself hasn't failed.
-		if err := checkPersonaForTask(ctx, task); err != nil {
-			return "", err
-		}
 		live, err := r.sessionIsLive(ctx, task)
 		if err != nil {
 			return "", fmt.Errorf("router: dispatch: %w", err)
@@ -1085,6 +1090,15 @@ func (r *Router) dispatchToAgent(ctx context.Context, workspaceID, conversationI
 				return "", fmt.Errorf("router: dispatch: %w", err)
 			}
 			task = nil
+		}
+	}
+	if task != nil {
+		// Refused before anything reaches the running agent (LOOM-350),
+		// and taskID is still unset: the task itself hasn't failed. Only a
+		// live agent is checked here: a dead one is relaunched below, and
+		// that launch checks the persona it runs as (review of #607).
+		if err := checkPersonaForTask(ctx, task); err != nil {
+			return "", err
 		}
 	}
 	resumed := task != nil
@@ -1108,6 +1122,13 @@ func (r *Router) dispatchToAgent(ctx context.Context, workspaceID, conversationI
 			agentMessage = earlier + "\n\n" + agentMessage
 		}
 		if err := checkMessageSize(agentMessage); err != nil {
+			return "", err
+		}
+		// A fresh agent for a conversation whose last agent ran as a
+		// persona runs as it too, unless this dispatch names its own
+		// (LOOM-350, review of #607): a relaunch after the session died or
+		// the task ended mustn't silently drop it.
+		if ctx, err = r.withConversationPersona(ctx, conversationID); err != nil {
 			return "", err
 		}
 		task, promptSent, err = r.launchAgent(ctx, workspaceID, conversationID, agentType, agentMessage)
@@ -1535,14 +1556,15 @@ func (r *Router) launchAgent(ctx context.Context, workspaceID, conversationID, a
 	// A persona the dispatch asked for (LOOM-350) is checked first: one
 	// the target doesn't allow-list for this agent type, or this agent
 	// type can't take, fails the launch rather than run without it.
-	persona := launchRequestFrom(ctx).persona
+	lr := launchRequestFrom(ctx)
+	persona := lr.persona
 	if persona != "" {
 		target, err := r.store.GetTarget(ctx, ws.TargetID)
 		if err != nil {
 			return nil, false, fmt.Errorf("router: dispatch: %w", err)
 		}
 		if _, err := personaLaunchArgs(target, entry, agentType, persona); err != nil {
-			return nil, false, err
+			return nil, false, lr.explain(err)
 		}
 	}
 
@@ -1656,14 +1678,14 @@ func (r *Router) launchAgent(ctx context.Context, workspaceID, conversationID, a
 	// read, in case the allow-list changed since the check above.
 	personaArgs, err := personaLaunchArgs(target, entry, agentType, persona)
 	if err != nil {
-		return nil, false, err
+		return nil, false, lr.explain(err)
 	}
 	var guard string
 	if persona != "" && entry.Persona.Check != nil {
 		// Checked in the environment the agent starts in: a credential
 		// can set CODEX_HOME (review of #607).
 		if err := r.checkPersonaDefined(ctx, workspaceID, target, agentType, persona, envFile.Load+entry.Persona.Check(persona)); err != nil {
-			return nil, false, err
+			return nil, false, lr.explain(err)
 		}
 		// And again in the pane, just before the agent starts: the pane
 		// inherits the tmux server's environment, which a fresh shell

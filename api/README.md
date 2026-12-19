@@ -417,13 +417,18 @@ or gave one the server refused.
       agent type the turn runs on don't allow it, the agent type takes
       none, a Codex profile isn't defined there, or the conversation's
       open task runs as another persona (or none). A turn with no
-      `persona` carries on with whatever the open task runs as. The
+      `persona` carries on with whatever the open task runs as, and
+      when the agent has to be launched again (its session died or its
+      task ended) it runs as the persona the conversation's last agent
+      task ran as, checked against the allow-list again. The
       target's `agent_args` pins still apply on top of a persona. Only
       this field sets it: never the message, never the router. Echoed on
       the dispatch (`persona`, omitted when none).
   - `GET /api/v1/dispatches/{id}` — auth-gated (LOOM-80), one dispatch job:
-    `{dispatch_id, conversation_id, status, reply?, error?, error_class?,
-    agent_turn_started?, created_at, started_at?, finished_at?}`, `status`
+    `{dispatch_id, conversation_id, status, persona?, reply?, error?,
+    error_class?, agent_turn_started?, created_at, started_at?,
+    finished_at?}` (`persona` is the persona the request asked for,
+    omitted when none), `status`
     one of `queued`,
     `running`, `succeeded`, `failed`, `interrupted` (shutdown or restart
     cut it off; error class `interrupted`); `404` if unknown.

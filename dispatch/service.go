@@ -292,7 +292,11 @@ func (s *Service) Submit(ctx context.Context, req Request) (*registry.Dispatch, 
 		if err := req.Admit(ctx); err != nil {
 			// A concurrent submit with the same key may have stored the
 			// request while this one was being checked: then that job (or
-			// the key's reuse) is the answer, not the refusal.
+			// the key's reuse) is the answer, not the refusal. One window
+			// is left, on purpose (review of #607): if that submit passed
+			// Admit but hasn't stored its job yet, this one is refused
+			// though that one is then accepted; a later retry gets the
+			// job. Nothing Admit refused at the time it checked runs.
 			if req.IdempotencyKey != "" {
 				if d, kerr := s.existing(ctx, req.IdempotencyKey, hash); d != nil || kerr != nil {
 					return d, kerr

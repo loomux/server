@@ -2,6 +2,7 @@ package router
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -38,6 +39,63 @@ func WithPersona(persona string) DispatchOption {
 // kept with an offer so the turn its "yes" runs asks the same.
 type launchRequest struct {
 	persona string
+	// inherited says persona wasn't asked for by this dispatch but carried
+	// over from the conversation's last agent (conversationPersona), so a
+	// refusal can say where it came from.
+	inherited bool
+}
+
+// explain adds, to a refusal of an inherited persona, where the persona
+// came from and how to drop it.
+func (lr launchRequest) explain(err error) error {
+	var ce *classedError
+	if !lr.inherited || !errors.As(err, &ce) || ce.class != registry.ErrorClassPersonaRefused {
+		return err
+	}
+	return personaError("%s (persona %q is this conversation's: its last agent ran as it, and a fresh agent "+
+		"keeps it; start a new conversation to run without it)", strings.TrimPrefix(err.Error(), "router: dispatch: "), lr.persona)
+}
+
+// withConversationPersona returns ctx asking any agent it launches to run
+// as the persona the conversation's last agent task ran as, when the
+// dispatch itself named none (LOOM-350, review of #607): a follow-up
+// that relaunches the agent, because its session died or its task ended,
+// must not come back as the default persona. A dispatch that names one
+// keeps its own. The persona is still only ever one an earlier dispatch's
+// API field asked for, and the launch checks it against the target's
+// allow-list again, failing closed.
+func (r *Router) withConversationPersona(ctx context.Context, conversationID string) (context.Context, error) {
+	if launchRequestFrom(ctx).persona != "" {
+		return ctx, nil
+	}
+	persona, err := r.conversationPersona(ctx, conversationID)
+	if err != nil || persona == "" {
+		return ctx, err
+	}
+	return withLaunchRequest(ctx, launchRequest{persona: persona, inherited: true}), nil
+}
+
+// conversationPersona is the persona the conversation's newest agent task
+// was launched as, whatever its status; "" when it ran as none or there
+// is no agent task yet.
+func (r *Router) conversationPersona(ctx context.Context, conversationID string) (string, error) {
+	tasks, err := r.store.ListTasksByConversation(ctx, conversationID)
+	if err != nil {
+		return "", fmt.Errorf("router: dispatch: conversation persona: %w", err)
+	}
+	var latest *registry.Task
+	for _, t := range tasks {
+		if t.Kind != registry.TaskKindAgent {
+			continue
+		}
+		if latest == nil || !t.CreatedAt.Before(latest.CreatedAt) {
+			latest = t
+		}
+	}
+	if latest == nil {
+		return "", nil
+	}
+	return latest.Persona, nil
 }
 
 type launchRequestKey struct{}
@@ -110,6 +168,33 @@ func personaLaunchArgs(target *registry.Target, entry AgentType, agentType, pers
 		return nil, personaError("persona %q is not allowed for %s on target %q (allowed: %s)", persona, agentType, target.Name, allowed)
 	}
 	return entry.Persona.Args(persona), nil
+}
+
+// checkPersonaBeforeProvision checks the persona a provision_workspace
+// turn's agent would run as (the dispatch's, else the conversation's)
+// against the target the workspace would go on, before anything is
+// offered, probed or provisioned (review of #607). It returns ctx with
+// that persona, so the launch asks the same. A target or agent type that
+// doesn't resolve is left to the steps that already refuse it.
+func (r *Router) checkPersonaBeforeProvision(ctx context.Context, conversationID string, d Decision) (context.Context, error) {
+	ctx, err := r.withConversationPersona(ctx, conversationID)
+	if err != nil {
+		return ctx, err
+	}
+	lr := launchRequestFrom(ctx)
+	if lr.persona == "" {
+		return ctx, nil
+	}
+	entry, err := r.agentTypes.Get(d.AgentType)
+	if err != nil {
+		return ctx, nil
+	}
+	target, err := r.store.GetTarget(ctx, d.NewWorkspace.TargetID)
+	if err != nil {
+		return ctx, nil
+	}
+	_, err = personaLaunchArgs(target, entry, d.AgentType, lr.persona)
+	return ctx, lr.explain(err)
 }
 
 // checkPersonaDefined runs an agent type's persona check (PersonaArgs.Check)
