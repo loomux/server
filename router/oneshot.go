@@ -104,6 +104,19 @@ func WithOneShotPoll(d time.Duration) Option {
 	}
 }
 
+// checkOneShotPermissionMode is checkPermissionMode for the headless form:
+// with StrictModes, only a mode OneShot.PermissionModes lists (or none)
+// runs.
+func (at AgentType) checkOneShotPermissionMode(mode string) error {
+	if mode == "" || !at.Profile.StrictModes {
+		return nil
+	}
+	if _, ok := at.OneShot.PermissionModes[mode]; !ok {
+		return fmt.Errorf("%w for a one-shot: %q", ErrPermissionModeUnsupported, mode)
+	}
+	return nil
+}
+
 func (at AgentType) oneShotPermissionArgs(mode string) []string {
 	if args, ok := at.OneShot.PermissionModes[mode]; ok && mode != "" {
 		return args
@@ -235,6 +248,9 @@ func (r *Router) runOneShot(ctx context.Context, workspaceID, conversationID, ag
 	if err != nil {
 		return "", fmt.Errorf("router: dispatch: %w", err)
 	}
+	if err := r.checkModeEarly(ctx, ws, entry, agentType); err != nil {
+		return "", err
+	}
 	// A one-shot is a fresh agent: naming no persona, it runs as the
 	// conversation's (LOOM-350, review of #607), checked as any other.
 	if ctx, err = r.withConversationPersona(ctx, conversationID); err != nil {
@@ -292,6 +308,11 @@ func (r *Router) runOneShot(ctx context.Context, workspaceID, conversationID, ag
 	target, flags, pin, _, err := r.launchFlags(ctx, workspaceID, ws, entry, agentType, persona, env)
 	if err != nil {
 		return "", lr.explain(err)
+	}
+	// The headless form has its own mode flags: with StrictModes a mode it
+	// doesn't map is refused too, not run on its defaults (LOOM-301).
+	if err := entry.checkOneShotPermissionMode(target.PermissionMode); err != nil {
+		return "", fmt.Errorf("router: dispatch: target %q: %s: %w", target.Name, agentType, err)
 	}
 	launch := withResolvedBinary(entry.oneShotCommand(target.PermissionMode, flags), entry.Binary, resolvedPath)
 

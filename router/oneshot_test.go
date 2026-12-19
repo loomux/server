@@ -693,3 +693,47 @@ func TestDispatch_OneShotSecretAtTheReadBoundary(t *testing.T) {
 		t.Errorf("stderr tail = %q..., want the stderr's end", failed.OutputTail[:min(20, len(failed.OutputTail))])
 	}
 }
+
+// An agent type with StrictModes (LOOM-301) runs a one-shot only under a
+// permission mode it maps, both in its pane profile and in its headless
+// form's own flags: otherwise nothing starts, rather than the headless
+// form running on its default flags.
+func TestDispatch_OneShotStrictModes(t *testing.T) {
+	strict := oneShotAgent()
+	strict.Profile.StrictModes = true
+	strict.Profile.PermissionModes = map[string][]string{
+		registry.PermissionModeManual:      {"--mode", "manual"},
+		registry.PermissionModeAcceptEdits: {"--mode", "edits"},
+	}
+	for _, tc := range []struct {
+		mode string
+		want string // "" runs
+	}{
+		{registry.PermissionModeManual, ""},
+		{registry.PermissionModeAuto, `permission mode not supported: "auto"`},
+		{registry.PermissionModeAcceptEdits, `permission mode not supported for a one-shot: "accept-edits"`},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			target := &oneShotTarget{finishAt: 0, rc: "0", stdout: "ok"}
+			store, ws, _, r := oneShotRouter(t, strict, target)
+			tg, _ := store.GetTarget(context.Background(), ws.TargetID)
+			tg.PermissionMode = tc.mode
+			if err := store.UpdateTarget(context.Background(), tg); err != nil {
+				t.Fatal(err)
+			}
+			_, err := r.Dispatch(context.Background(), "conv-1", "review", router.WithOneShot())
+			if tc.want == "" {
+				if err != nil || !strings.Contains(target.started, `'--mode' 'manual'`) {
+					t.Errorf("Dispatch = %v, start script %q; want it run in manual mode", err, target.started)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.want) || !errors.Is(err, router.ErrPermissionModeUnsupported) {
+				t.Errorf("Dispatch = %v, want %q", err, tc.want)
+			}
+			if target.started != "" {
+				t.Errorf("a run started:\n%s", target.started)
+			}
+		})
+	}
+}
