@@ -46,6 +46,11 @@ type Target struct {
 	// with no entry runs on its CLI's own defaults. Per-target, like
 	// PermissionMode: a shared work host's owner can require them.
 	AgentArgs map[string]AgentArgs
+	// Personas allow-list, per agent type, the personas a dispatch may
+	// launch that agent type with on this target (LOOM-350): Claude Code
+	// agents, Codex profiles, defined on the host. An agent type with no
+	// entry takes none, so a dispatch naming one fails there.
+	Personas map[string][]string
 	// Policy is what Loomux may do on this target (LOOM-89). The zero
 	// value allows everything, as before policies existed.
 	Policy TargetPolicy
@@ -288,6 +293,9 @@ func (t *Target) Validate() error {
 	if err := ValidateAgentArgs(t.AgentArgs); err != nil {
 		return err
 	}
+	if err := ValidatePersonas(t.Personas); err != nil {
+		return err
+	}
 	switch t.Policy.Relay {
 	case "", RelayFull, RelayLastMessage, RelayNone:
 	default:
@@ -425,6 +433,9 @@ type Task struct {
 	// with (LOOM-307): its target's pin for the agent type at launch,
 	// zero when nothing was pinned. Written at creation only.
 	AgentArgs AgentArgs
+	// Persona is the persona an agent task was launched with (LOOM-350),
+	// empty for none. Written at creation only.
+	Persona string
 	// Command is what a TaskKindCommand task ran, verbatim. Empty for
 	// every other kind: an agent's launch command carries injected
 	// credentials (credentials.ShellEnvPrefix) and is never stored.

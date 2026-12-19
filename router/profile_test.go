@@ -20,6 +20,14 @@ import (
 // the same one).
 func profileRouter(t *testing.T, at router.AgentType) (registry.Store, *registry.Workspace, *fakeExecutor, *router.Router) {
 	t.Helper()
+	store, ws, exec, r, _ := profileRouterModel(t, at)
+	return store, ws, exec, r
+}
+
+// profileRouterModel is profileRouter, also returning its routing model
+// so a test can change what it relays.
+func profileRouterModel(t *testing.T, at router.AgentType) (registry.Store, *registry.Workspace, *fakeExecutor, *router.Router, *routertest.StubRoutingModel) {
+	t.Helper()
 	store := newTestStore(t)
 	ws := createFixtureWorkspace(t, store)
 	exec := newFakeExecutor()
@@ -40,7 +48,7 @@ func profileRouter(t *testing.T, at router.AgentType) (registry.Store, *registry
 		},
 	}
 	r := router.New(store, orch, exec.factory(), credentials.NewResolver(store), agentTypes, model, markerDir)
-	return store, ws, exec, r
+	return store, ws, exec, r, model
 }
 
 func onlySession(t *testing.T, exec *fakeExecutor) *fakeSession {

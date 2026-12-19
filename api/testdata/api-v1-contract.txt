@@ -117,6 +117,7 @@ DELETE /api/v1/targets/{id}/pin response .kind string
 DELETE /api/v1/targets/{id}/pin response .name string
 DELETE /api/v1/targets/{id}/pin response .next_step string nullable
 DELETE /api/v1/targets/{id}/pin response .permission_mode string
+DELETE /api/v1/targets/{id}/pin response .personas {}[]string
 DELETE /api/v1/targets/{id}/pin response .pinned_host_keys []object
 DELETE /api/v1/targets/{id}/pin response .pinned_host_keys[].fingerprint string
 DELETE /api/v1/targets/{id}/pin response .pinned_host_keys[].type string
@@ -229,6 +230,7 @@ GET /api/v1/conversations/{id} response .dispatches[].dispatch_id string
 GET /api/v1/conversations/{id} response .dispatches[].error string omitempty
 GET /api/v1/conversations/{id} response .dispatches[].error_class string omitempty
 GET /api/v1/conversations/{id} response .dispatches[].finished_at time omitempty nullable
+GET /api/v1/conversations/{id} response .dispatches[].persona string omitempty
 GET /api/v1/conversations/{id} response .dispatches[].reply string omitempty
 GET /api/v1/conversations/{id} response .dispatches[].started_at time omitempty nullable
 GET /api/v1/conversations/{id} response .dispatches[].status string
@@ -410,6 +412,7 @@ GET /api/v1/dispatches/{id} response .dispatch_id string
 GET /api/v1/dispatches/{id} response .error string omitempty
 GET /api/v1/dispatches/{id} response .error_class string omitempty
 GET /api/v1/dispatches/{id} response .finished_at time omitempty nullable
+GET /api/v1/dispatches/{id} response .persona string omitempty
 GET /api/v1/dispatches/{id} response .reply string omitempty
 GET /api/v1/dispatches/{id} response .started_at time omitempty nullable
 GET /api/v1/dispatches/{id} response .status string
@@ -659,6 +662,7 @@ GET /api/v1/targets response .targets[].kind string
 GET /api/v1/targets response .targets[].name string
 GET /api/v1/targets response .targets[].next_step string nullable
 GET /api/v1/targets response .targets[].permission_mode string
+GET /api/v1/targets response .targets[].personas {}[]string
 GET /api/v1/targets response .targets[].pinned_host_keys []object
 GET /api/v1/targets response .targets[].pinned_host_keys[].fingerprint string
 GET /api/v1/targets response .targets[].pinned_host_keys[].type string
@@ -727,6 +731,7 @@ GET /api/v1/targets/{id} response .kind string
 GET /api/v1/targets/{id} response .name string
 GET /api/v1/targets/{id} response .next_step string nullable
 GET /api/v1/targets/{id} response .permission_mode string
+GET /api/v1/targets/{id} response .personas {}[]string
 GET /api/v1/targets/{id} response .pinned_host_keys []object
 GET /api/v1/targets/{id} response .pinned_host_keys[].fingerprint string
 GET /api/v1/targets/{id} response .pinned_host_keys[].type string
@@ -832,6 +837,7 @@ GET /api/v1/tasks/{id}/attach-info response .hold.renewed_at time
 GET /api/v1/tasks/{id}/attach-info response .hold.session_id string
 GET /api/v1/tasks/{id}/attach-info response .hold.task_id string
 GET /api/v1/tasks/{id}/attach-info response .hold.ttl_seconds number
+GET /api/v1/tasks/{id}/attach-info response .persona string
 GET /api/v1/tasks/{id}/attach-info response .target object
 GET /api/v1/tasks/{id}/attach-info response .target.host string
 GET /api/v1/tasks/{id}/attach-info response .target.id string
@@ -1006,6 +1012,7 @@ POST /api/v1/dispatch request - object
 POST /api/v1/dispatch request .confirmation_id string omitempty
 POST /api/v1/dispatch request .conversation_id string
 POST /api/v1/dispatch request .message string
+POST /api/v1/dispatch request .persona string omitempty
 POST /api/v1/dispatch request .workspace_hint string omitempty
 POST /api/v1/dispatch request-header Authorization
 POST /api/v1/dispatch request-header Idempotency-Key
@@ -1019,6 +1026,7 @@ POST /api/v1/dispatch response .dispatch_id string
 POST /api/v1/dispatch response .error string omitempty
 POST /api/v1/dispatch response .error_class string omitempty
 POST /api/v1/dispatch response .finished_at time omitempty nullable
+POST /api/v1/dispatch response .persona string omitempty
 POST /api/v1/dispatch response .reply string omitempty
 POST /api/v1/dispatch response .started_at time omitempty nullable
 POST /api/v1/dispatch response .status string
@@ -1361,6 +1369,7 @@ POST /api/v1/targets request .keep_idle_sessions boolean nullable
 POST /api/v1/targets request .kind string
 POST /api/v1/targets request .name string
 POST /api/v1/targets request .permission_mode string nullable
+POST /api/v1/targets request .personas {}[]string nullable
 POST /api/v1/targets request .plugin object nullable
 POST /api/v1/targets request .plugin.egress string
 POST /api/v1/targets request .plugin.id string
@@ -1398,6 +1407,7 @@ POST /api/v1/targets response .kind string
 POST /api/v1/targets response .name string
 POST /api/v1/targets response .next_step string nullable
 POST /api/v1/targets response .permission_mode string
+POST /api/v1/targets response .personas {}[]string
 POST /api/v1/targets response .pinned_host_keys []object
 POST /api/v1/targets response .pinned_host_keys[].fingerprint string
 POST /api/v1/targets response .pinned_host_keys[].type string
@@ -1541,6 +1551,7 @@ POST /api/v1/targets/{id}/migrate-ssh response .target.kind string
 POST /api/v1/targets/{id}/migrate-ssh response .target.name string
 POST /api/v1/targets/{id}/migrate-ssh response .target.next_step string nullable
 POST /api/v1/targets/{id}/migrate-ssh response .target.permission_mode string
+POST /api/v1/targets/{id}/migrate-ssh response .target.personas {}[]string
 POST /api/v1/targets/{id}/migrate-ssh response .target.pinned_host_keys []object
 POST /api/v1/targets/{id}/migrate-ssh response .target.pinned_host_keys[].fingerprint string
 POST /api/v1/targets/{id}/migrate-ssh response .target.pinned_host_keys[].type string
@@ -1630,6 +1641,7 @@ POST /api/v1/targets/{id}/pin response .kind string
 POST /api/v1/targets/{id}/pin response .name string
 POST /api/v1/targets/{id}/pin response .next_step string nullable
 POST /api/v1/targets/{id}/pin response .permission_mode string
+POST /api/v1/targets/{id}/pin response .personas {}[]string
 POST /api/v1/targets/{id}/pin response .pinned_host_keys []object
 POST /api/v1/targets/{id}/pin response .pinned_host_keys[].fingerprint string
 POST /api/v1/targets/{id}/pin response .pinned_host_keys[].type string
@@ -1750,6 +1762,7 @@ POST /api/v1/targets/{id}/recreate response .kind string
 POST /api/v1/targets/{id}/recreate response .name string
 POST /api/v1/targets/{id}/recreate response .next_step string nullable
 POST /api/v1/targets/{id}/recreate response .permission_mode string
+POST /api/v1/targets/{id}/recreate response .personas {}[]string
 POST /api/v1/targets/{id}/recreate response .pinned_host_keys []object
 POST /api/v1/targets/{id}/recreate response .pinned_host_keys[].fingerprint string
 POST /api/v1/targets/{id}/recreate response .pinned_host_keys[].type string
@@ -1844,6 +1857,7 @@ POST /api/v1/targets/{id}/start response .kind string
 POST /api/v1/targets/{id}/start response .name string
 POST /api/v1/targets/{id}/start response .next_step string nullable
 POST /api/v1/targets/{id}/start response .permission_mode string
+POST /api/v1/targets/{id}/start response .personas {}[]string
 POST /api/v1/targets/{id}/start response .pinned_host_keys []object
 POST /api/v1/targets/{id}/start response .pinned_host_keys[].fingerprint string
 POST /api/v1/targets/{id}/start response .pinned_host_keys[].type string
@@ -1917,6 +1931,7 @@ POST /api/v1/targets/{id}/stop response .kind string
 POST /api/v1/targets/{id}/stop response .name string
 POST /api/v1/targets/{id}/stop response .next_step string nullable
 POST /api/v1/targets/{id}/stop response .permission_mode string
+POST /api/v1/targets/{id}/stop response .personas {}[]string
 POST /api/v1/targets/{id}/stop response .pinned_host_keys []object
 POST /api/v1/targets/{id}/stop response .pinned_host_keys[].fingerprint string
 POST /api/v1/targets/{id}/stop response .pinned_host_keys[].type string
@@ -2057,6 +2072,7 @@ POST /api/v1/tasks/{id}/takeover response .attach.hold.renewed_at time
 POST /api/v1/tasks/{id}/takeover response .attach.hold.session_id string
 POST /api/v1/tasks/{id}/takeover response .attach.hold.task_id string
 POST /api/v1/tasks/{id}/takeover response .attach.hold.ttl_seconds number
+POST /api/v1/tasks/{id}/takeover response .attach.persona string
 POST /api/v1/tasks/{id}/takeover response .attach.target object
 POST /api/v1/tasks/{id}/takeover response .attach.target.host string
 POST /api/v1/tasks/{id}/takeover response .attach.target.id string
@@ -2382,6 +2398,7 @@ PUT /api/v1/targets/{id} request .keep_idle_sessions boolean nullable
 PUT /api/v1/targets/{id} request .kind string
 PUT /api/v1/targets/{id} request .name string
 PUT /api/v1/targets/{id} request .permission_mode string nullable
+PUT /api/v1/targets/{id} request .personas {}[]string nullable
 PUT /api/v1/targets/{id} request .plugin object nullable
 PUT /api/v1/targets/{id} request .plugin.egress string
 PUT /api/v1/targets/{id} request .plugin.id string
@@ -2419,6 +2436,7 @@ PUT /api/v1/targets/{id} response .kind string
 PUT /api/v1/targets/{id} response .name string
 PUT /api/v1/targets/{id} response .next_step string nullable
 PUT /api/v1/targets/{id} response .permission_mode string
+PUT /api/v1/targets/{id} response .personas {}[]string
 PUT /api/v1/targets/{id} response .pinned_host_keys []object
 PUT /api/v1/targets/{id} response .pinned_host_keys[].fingerprint string
 PUT /api/v1/targets/{id} response .pinned_host_keys[].type string

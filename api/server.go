@@ -261,6 +261,8 @@ type Server struct {
 	migrating          sync.Mutex
 	agentTypes         []string
 	agentArgsCheck     AgentArgsCheck
+	personaCheck       PersonaCheck
+	personaAgentCheck  PersonaAgentCheck
 	health             HealthChecker
 	passwordHash       []byte
 	sessionTTL         time.Duration
@@ -1306,6 +1308,9 @@ type attachInfoResponse struct {
 	// AgentArgs are the model and effort the task was launched with
 	// (LOOM-307): its target's pin then, "" for what wasn't pinned.
 	AgentArgs agentArgsJSON `json:"agent_args"`
+	// Persona is the persona the task was launched as (LOOM-350), "" for
+	// none.
+	Persona string `json:"persona"`
 	// AttachCommands are the ways a person attaches from their own
 	// machine (LOOM-178): a plugin's (kubectl, docker) for a machine it
 	// made, and the plain ssh form for every remote target.
@@ -1396,6 +1401,7 @@ func (s *Server) attachInfoFor(w http.ResponseWriter, r *http.Request, id string
 			User: target.User,
 		},
 		AgentArgs: newAgentArgsJSON(task.AgentArgs),
+		Persona:   task.Persona,
 	}, true
 }
 
@@ -1991,6 +1997,9 @@ type targetResponse struct {
 	// AgentArgs are the model and effort each agent type is launched with
 	// here (LOOM-307), keyed by agent type; {} when none is pinned.
 	AgentArgs map[string]agentArgsJSON `json:"agent_args"`
+	// Personas are the personas a dispatch may launch each agent type as
+	// here (LOOM-350), keyed by agent type; {} when none is allowed.
+	Personas map[string][]string `json:"personas"`
 	// The target's policy (LOOM-89): purpose (personal, work or empty),
 	// the only agent types allowed there (empty: all), and whether new
 	// workspaces, shell commands and unconfirmed new work are allowed.
@@ -2076,6 +2085,7 @@ func newTargetResponse(t *registry.Target) targetResponse {
 		WorkspaceRoot:       t.WorkspaceRoot,
 		PermissionMode:      apiEnum(t.PermissionMode),
 		AgentArgs:           agentArgsResponse(t.AgentArgs),
+		Personas:            personasResponse(t.Personas),
 		Purpose:             t.Policy.Purpose,
 		AllowedAgentTypes:   append([]string{}, t.Policy.AllowedAgentTypes...),
 		AllowProvision:      !t.Policy.NoProvision,
@@ -2114,6 +2124,10 @@ type targetRequest struct {
 	// agent type left out is unpinned. An entry with both fields empty
 	// pins nothing.
 	AgentArgs *map[string]agentArgsJSON `json:"agent_args"`
+	// Personas allow-list, per agent type, the personas a dispatch may
+	// launch it as here (LOOM-350). Optional the same way; given, it
+	// replaces the whole map, so an agent type left out allows none.
+	Personas *map[string][]string `json:"personas"`
 	// The policy fields (LOOM-89) are optional the same way; on a create,
 	// omitted means allowed.
 	Purpose             *string   `json:"purpose"`
@@ -2206,6 +2220,7 @@ func (s *Server) decodeTargetRequest(w http.ResponseWriter, r *http.Request, bas
 		target.Name, target.Kind, target.Host, target.User = base.Name, base.Kind, base.Host, base.User
 		target.SSHKeyRef, target.WorkspaceRoot, target.PermissionMode = base.SSHKeyRef, base.WorkspaceRoot, base.PermissionMode
 		target.AgentArgs = base.AgentArgs
+		target.Personas = base.Personas
 		target.Policy = base.Policy
 		target.SSHPort = base.SSHPort
 		target.SSHProxy = base.SSHProxy
@@ -2284,6 +2299,12 @@ func (s *Server) decodeTargetRequest(w http.ResponseWriter, r *http.Request, bas
 		target.AgentArgs = agentArgsFromRequest(*req.AgentArgs)
 	}
 	if !s.checkAgentArgs(w, target) {
+		return nil, false, nil, false
+	}
+	if req.Personas != nil {
+		target.Personas = personasFromRequest(*req.Personas)
+	}
+	if !s.checkPersonas(w, target) {
 		return nil, false, nil, false
 	}
 	if req.Plugin != nil {

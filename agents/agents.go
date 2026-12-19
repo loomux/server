@@ -98,6 +98,16 @@ func ClaudeCode() router.AgentType {
 			Effort:  func(e string) []string { return []string{"--effort", e} },
 			Efforts: []string{"low", "medium", "high", "xhigh", "max"},
 		},
+		// A persona a dispatch names (LOOM-350) is a Claude Code agent,
+		// defined on the target (~/.claude/agents, the project's
+		// .claude/agents, a plugin). Claude Code exits 1 on an unknown
+		// --agent, interactive or -p (2.1.351, checked 2026-12-18), so no
+		// separate check. An explicit --model or --effort (a target's
+		// pin) overrides the agent's own model (checked: --agent with a
+		// haiku agent and --model sonnet ran sonnet).
+		Persona: &router.PersonaArgs{
+			Args: func(name string) []string { return []string{"--agent", name} },
+		},
 		Profile: router.LaunchProfile{
 			// auto: Claude Code's classifier-gated automatic mode — routine
 			// edits and commands go ahead, risky ones still stop for
@@ -214,6 +224,16 @@ func Codex() router.AgentType {
 			Effort:  func(e string) []string { return []string{"-c", "model_reasoning_effort=" + tomlString(e)} },
 			Efforts: []string{"minimal", "low", "medium", "high", "xhigh"},
 		},
+		// A persona a dispatch names (LOOM-350) is a Codex profile:
+		// --profile <name> layers $CODEX_HOME/<name>.config.toml over the
+		// user's config (Codex 0.163.0). Codex starts on its defaults when
+		// that file is missing (checked 2026-12-18), so the launch checks
+		// it exists first. -m and -c (a target's pin) override the
+		// profile's model and effort (checked against 0.163.0's header).
+		Persona: &router.PersonaArgs{
+			Args:  func(name string) []string { return []string{"--profile", name} },
+			Check: codexProfileCheck,
+		},
 		Profile: router.LaunchProfile{
 			// workspace-write: commands run in Codex's sandbox and can
 			// write inside the workspace (and temp dirs), with no network.
@@ -329,3 +349,10 @@ var claudeLoginURLs = func() []router.LoginURL {
 		{Host: "console.anthropic.com", Path: "/oauth/authorize", Params: params},
 	}
 }()
+
+// codexProfileCheck is a shell test that Codex profile name
+// (registry.ValidatePersona has accepted it: no '/', quote or "..") is
+// defined on the target, where `codex --profile` reads it.
+func codexProfileCheck(name string) string {
+	return `test -f "${CODEX_HOME:-$HOME/.codex}/"'` + name + `.config.toml'`
+}

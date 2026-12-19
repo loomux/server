@@ -46,6 +46,17 @@ type Request struct {
 	WorkspaceHint  string
 	// ConfirmationID names the offer the message answers (LOOM-123).
 	ConfirmationID string
+	// Persona names the persona any agent this message launches runs as
+	// (LOOM-350); empty for none. Validate checks its form only: whether a
+	// target allows it is checked by the caller and again at the launch.
+	Persona string
+	// Admit, if set, checks a new request just before it is stored, and
+	// its error is Submit's. It is not called for a repeat of an earlier
+	// request with the same IdempotencyKey, which returns the earlier job
+	// (or ErrKeyReused) whatever Admit would say now: what it checks (a
+	// persona's allow-list, LOOM-350) can change between the two. Not part
+	// of the request.
+	Admit func(context.Context) error
 	// IdempotencyKey, when set, makes a repeated Submit of the same
 	// request return the original dispatch instead of starting another.
 	IdempotencyKey string
@@ -87,6 +98,11 @@ func (req Request) Validate() error {
 	}
 	if req.WorkspaceHint != "" && !ValidID(req.WorkspaceHint) {
 		return fmt.Errorf("%w: workspace_hint must be 1 to %d letters, digits, '-' or '_'", ErrInvalidRequest, MaxIDLen)
+	}
+	if req.Persona != "" {
+		if err := registry.ValidatePersona(req.Persona); err != nil {
+			return fmt.Errorf("%w: persona %s", ErrInvalidRequest, err)
+		}
 	}
 	return nil
 }
@@ -272,6 +288,23 @@ func (s *Service) Submit(ctx context.Context, req Request) (*registry.Dispatch, 
 			return d, err
 		}
 	}
+	if req.Admit != nil {
+		if err := req.Admit(ctx); err != nil {
+			// A concurrent submit with the same key may have stored the
+			// request while this one was being checked: then that job (or
+			// the key's reuse) is the answer, not the refusal. One window
+			// is left, on purpose (review of #607): if that submit passed
+			// Admit but hasn't stored its job yet, this one is refused
+			// though that one is then accepted; a later retry gets the
+			// job. Nothing Admit refused at the time it checked runs.
+			if req.IdempotencyKey != "" {
+				if d, kerr := s.existing(ctx, req.IdempotencyKey, hash); d != nil || kerr != nil {
+					return d, kerr
+				}
+			}
+			return nil, err
+		}
+	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -285,6 +318,7 @@ func (s *Service) Submit(ctx context.Context, req Request) (*registry.Dispatch, 
 		Message:        req.Message,
 		WorkspaceHint:  req.WorkspaceHint,
 		ConfirmationID: req.ConfirmationID,
+		Persona:        req.Persona,
 		IdempotencyKey: req.IdempotencyKey,
 		RequestHash:    hash,
 		Status:         registry.DispatchStatusQueued,
@@ -684,6 +718,11 @@ func requestHash(req Request) string {
 	for _, part := range []string{req.ConversationID, req.Message, req.WorkspaceHint, req.ConfirmationID} {
 		h.Write([]byte(part))
 		h.Write([]byte{0})
+	}
+	// Only when set (LOOM-350), so a request without one hashes as it did
+	// before personas existed and its key still matches across an upgrade.
+	if req.Persona != "" {
+		h.Write([]byte("persona\x00" + req.Persona + "\x00"))
 	}
 	return hex.EncodeToString(h.Sum(nil))
 }

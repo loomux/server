@@ -256,6 +256,9 @@ func (r *Router) dispatch(ctx context.Context, conversationID, message string, o
 	// reads these back; carrying them on ctx saves threading them through
 	// each of those paths.
 	ctx = withTurnLog(ctx, turnLog{dispatchID: o.DispatchID, userMessageLogged: o.UserMessageLogged})
+	// What any agent this turn launches is asked to run as (LOOM-350),
+	// from the request alone.
+	ctx = withLaunchRequest(ctx, launchRequest{persona: o.persona})
 	log := r.logger.With("conversation_id", conversationID)
 	if o.DispatchID != "" {
 		log = log.With("dispatch_id", o.DispatchID)
@@ -279,7 +282,9 @@ func (r *Router) dispatch(ctx context.Context, conversationID, message string, o
 	} else if task != nil {
 		m.action = "answer_prompt"
 		reply, handled, err := r.answerAttention(ctx, log, task, message, start)
-		if handled {
+		// Not handled with an error: refused before anything reached the
+		// pane (a persona, LOOM-350), the task left as it was.
+		if handled || err != nil {
 			if err != nil {
 				m.outcome, m.errClass = metrics.OutcomeFailure, classifyDispatchError(err)
 			}
@@ -305,6 +310,23 @@ func (r *Router) dispatch(ctx context.Context, conversationID, message string, o
 		r.resolveOffer(ctx, log, p, registry.ConfirmationExpired)
 	} else {
 		if isConfirmation(message, p) {
+			// The turn a "yes" runs asks what the turn that made the offer
+			// asked (LOOM-350). A yes naming another persona runs nothing.
+			if want := launchRequestFrom(ctx).persona; want != "" && want != p.launch.persona {
+				err := personaError("persona %q differs from the one the offer was made with (%q); nothing was run", want, p.launch.persona)
+				r.refuseOffer(ctx, log, p, err.Error())
+				m.outcome, m.errClass = metrics.OutcomeFailure, classifyDispatchError(err)
+				return "", err
+			}
+			ctx = withLaunchRequest(ctx, p.launch)
+			// The offer's persona may have been taken off its target's
+			// allow-list since the offer was made: then nothing it would
+			// set up for that agent runs (review of #607).
+			if err := r.offerPersonaRefusal(ctx, p); err != nil {
+				r.refuseOffer(ctx, log, p, err.Error())
+				m.outcome, m.errClass = metrics.OutcomeFailure, classifyDispatchError(err)
+				return "", err
+			}
 			// A machine not yet made touches no target: the turn's
 			// origin stays none.
 			if p.targetID != "" {
@@ -529,6 +551,18 @@ func (r *Router) dispatch(ctx context.Context, conversationID, message string, o
 		ctx = r.withTurnOrigin(ctx, target.ID)
 	}
 
+	// A turn that may launch an agent asks for the conversation's persona
+	// when it names none (LOOM-350), from here on: an offer this turn makes
+	// (a policy confirmation, a clone, an install) then records it, so its
+	// "yes" runs as it and may name it (review of #607).
+	if decision.Action == ActionUseWorkspace || decision.Action == ActionProvisionWorkspace {
+		var perr error
+		if ctx, perr = r.withConversationPersona(ctx, conversationID); perr != nil {
+			m.outcome, m.errClass = metrics.OutcomeFailure, classifyDispatchError(perr)
+			return "", perr
+		}
+	}
+
 	// The target's policy (LOOM-89) has the last word, whatever the
 	// routing model chose.
 	var continuing string
@@ -600,6 +634,16 @@ func (r *Router) act(ctx context.Context, log *slog.Logger, conversationID, mess
 			m.outcome = metrics.OutcomeFailure
 			m.errClass = classifyDispatchError(err)
 			return "", fmt.Errorf("router: dispatch: provision workspace: %w", err)
+		}
+		// A persona the new workspace's agent couldn't run as fails the
+		// turn before anything is offered, probed or provisioned for it
+		// (LOOM-350, review of #607); launchAgent checks it again.
+		var perr error
+		if ctx, perr = r.checkPersonaBeforeProvision(ctx, conversationID, decision); perr != nil {
+			log.Error("dispatch failed", "stage", "check persona", "error", perr)
+			m.outcome = metrics.OutcomeFailure
+			m.errClass = classifyDispatchError(perr)
+			return "", perr
 		}
 		// A repository the routing model chose, rather than one the user
 		// typed, is never cloned — and an agent started in it, with
@@ -1066,6 +1110,15 @@ func (r *Router) dispatchToAgent(ctx context.Context, workspaceID, conversationI
 			task = nil
 		}
 	}
+	if task != nil {
+		// Refused before anything reaches the running agent (LOOM-350),
+		// and taskID is still unset: the task itself hasn't failed. Only a
+		// live agent is checked here: a dead one is relaunched below, and
+		// that launch checks the persona it runs as (review of #607).
+		if err := checkPersonaForTask(ctx, task); err != nil {
+			return "", err
+		}
+	}
 	resumed := task != nil
 	promptSent := false
 	agentMessage := agentText
@@ -1087,6 +1140,13 @@ func (r *Router) dispatchToAgent(ctx context.Context, workspaceID, conversationI
 			agentMessage = earlier + "\n\n" + agentMessage
 		}
 		if err := checkMessageSize(agentMessage); err != nil {
+			return "", err
+		}
+		// A fresh agent for a conversation whose last agent ran as a
+		// persona runs as it too, unless this dispatch names its own
+		// (LOOM-350, review of #607): a relaunch after the session died or
+		// the task ended mustn't silently drop it.
+		if ctx, err = r.withConversationPersona(ctx, conversationID); err != nil {
 			return "", err
 		}
 		task, promptSent, err = r.launchAgent(ctx, workspaceID, conversationID, agentType, agentMessage)
@@ -1536,6 +1596,20 @@ func (r *Router) launchAgent(ctx context.Context, workspaceID, conversationID, a
 			return nil, false, fmt.Errorf("router: dispatch: target %q: %s: %w", target.Name, agentType, err)
 		}
 	}
+	// A persona the dispatch asked for (LOOM-350) is checked first: one
+	// the target doesn't allow-list for this agent type, or this agent
+	// type can't take, fails the launch rather than run without it.
+	lr := launchRequestFrom(ctx)
+	persona := lr.persona
+	if persona != "" {
+		target, err := r.store.GetTarget(ctx, ws.TargetID)
+		if err != nil {
+			return nil, false, fmt.Errorf("router: dispatch: %w", err)
+		}
+		if _, err := personaLaunchArgs(target, entry, agentType, persona); err != nil {
+			return nil, false, lr.explain(err)
+		}
+	}
 
 	// Probe before anything else touches the target for this agent
 	// (LOOM-71): an absent CLI becomes an install offer, not a session
@@ -1646,6 +1720,27 @@ func (r *Router) launchAgent(ctx context.Context, workspaceID, conversationID, a
 	if err != nil {
 		return nil, false, fmt.Errorf("router: dispatch: target %q pins agent_args[%q]: %w", target.Name, agentType, err)
 	}
+	// The persona's flags go before the pin's (LOOM-350): both CLIs let
+	// an explicit model or effort flag override the persona's own, so a
+	// target's pin holds whatever persona runs. Rechecked on the row just
+	// read, in case the allow-list changed since the check above.
+	personaArgs, err := personaLaunchArgs(target, entry, agentType, persona)
+	if err != nil {
+		return nil, false, lr.explain(err)
+	}
+	var guard string
+	if persona != "" && entry.Persona.Check != nil {
+		// Checked in the environment the agent starts in: a credential
+		// can set CODEX_HOME (review of #607).
+		if err := r.checkPersonaDefined(ctx, workspaceID, target, agentType, persona, envFile.Load+entry.Persona.Check(persona)); err != nil {
+			return nil, false, lr.explain(err)
+		}
+		// And again in the pane, just before the agent starts: the pane
+		// inherits the tmux server's environment, which a fresh shell
+		// doesn't see (review of #607, round 3).
+		guard = personaGuard(persona, entry.Persona.Check(persona))
+	}
+	pinned = append(personaArgs, pinned...)
 	r.trustWorkspace(ctx, target, ws, entry)
 
 	prompt := ""
@@ -1654,7 +1749,7 @@ func (r *Router) launchAgent(ctx context.Context, workspaceID, conversationID, a
 	}
 	launch := entry.withLaunchSetup(withResolvedBinary(entry.launchCommand(ws.Path, prompt, target.PermissionMode, pinned), entry.Binary, resolvedPath))
 	task, err = r.orch.LaunchWithID(ctx, workspaceID, conversationID, registry.TaskKindAgent, agentType, taskID,
-		prefix+envPrefix+launch, orchestrator.WithAgentArgs(pin))
+		prefix+guard+envPrefix+launch, orchestrator.WithAgentArgs(pin), orchestrator.WithPersona(persona))
 	if err != nil {
 		return nil, false, fmt.Errorf("router: dispatch: launch: %w", err)
 	}

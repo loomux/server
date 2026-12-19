@@ -51,7 +51,10 @@ type Dispatch struct {
 	// card (LOOM-123): it must still be the offer awaiting an answer, or
 	// nothing runs.
 	ConfirmationID string
-	Status         DispatchStatus
+	// Persona is the persona the request asked its agent to run as
+	// (LOOM-350), empty for none; the request as submitted, like Message.
+	Persona string
+	Status  DispatchStatus
 	// Reply is set once the job has succeeded; Error and ErrorClass once
 	// it has failed or been interrupted.
 	Reply      string

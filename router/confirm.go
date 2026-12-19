@@ -81,6 +81,9 @@ type pendingInstall struct {
 	// machine is, for pendingCreateTarget, the machine a "yes" creates,
 	// as the offer showed it (LOOM-216).
 	machine *MachinePlan
+	// launch is what the turn that made the offer asked of any agent it
+	// launches (LOOM-350); the turn its "yes" runs asks the same.
+	launch  launchRequest
 	expires time.Time
 }
 
@@ -128,6 +131,7 @@ func (p *pendingActions) peek(conversationID string, now time.Time) (pendingInst
 func (r *Router) offer(ctx context.Context, conversationID string, a pendingInstall, c registry.Confirmation) error {
 	a.id = uuid.NewString()
 	a.conversationID = conversationID
+	a.launch = launchRequestFrom(ctx)
 	a.expires = time.Now().Add(pendingTTL)
 	c.ID, c.ConversationID, c.DispatchID = a.id, conversationID, turnLogFrom(ctx).dispatchID
 	c.Status, c.ExpiresAt = registry.ConfirmationPending, a.expires.UTC()
