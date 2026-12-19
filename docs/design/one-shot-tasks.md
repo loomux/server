@@ -95,10 +95,12 @@ its "yes"; a one-shot "yes" to an offer made for a pane runs nothing.
    differs from redacting the whole read, which is the start of any
    secret crossing the cut. The values the run was started with are
    redacted too, so a credential rotated or deleted while it ran still
-   is. A private key's pattern has no length bound, so a `BEGIN`/`END
-   ... PRIVATE KEY` marker left after redaction (a block cut by a read's
-   bound, or never closed) has everything beyond it withheld, with a
-   note. The task ends
+   is, in the same pass as the vault's values, so two that overlap in the
+   text go together. A private key's pattern has no length bound, so a
+   `BEGIN`/`END ... PRIVATE KEY` marker left after redaction (a block cut
+   by a read's bound, or never closed) has everything beyond it withheld,
+   with a note; on stderr that happens before the last 4 KiB are cut, so
+   the cut can't drop the marker and keep the key. The task ends
    `completed` (exit 0) or `failed`/`agent_exited` (the exit status and
    stderr's last line in the error), with `exit_code`, `output` and, on
    failure, `output_tail` (stderr). The directory is removed.

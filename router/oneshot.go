@@ -519,7 +519,7 @@ func oneShotStopScript(jobDir string, wait time.Duration) string {
 // run was started with: redacted too, since a credential rotated or
 // deleted while it ran is no longer in the vault (review of #608).
 func (r *Router) collectOneShot(ctx context.Context, exec targets.TargetExecutor, jobDir string, failed bool, injected map[string]string) (output, stderrTail string, err error) {
-	redact := func(s string) string { return r.redactAllSecrets(ctx, redactValues(s, injected)) }
+	redact := r.oneShotRedactor(ctx, injected)
 	// Redacted before it is cut, never after: a secret the cut would split
 	// no longer matches (review of #608).
 	out, err := exec.RunOnce(ctx, `head -c `+strconv.Itoa(registry.MaxOneShotOutput+oneShotRedactMargin)+` `+shellQuote(jobDir+"/out"))
@@ -559,13 +559,39 @@ func (r *Router) collectOneShot(ctx context.Context, exec targets.TargetExecutor
 				// kept (review of #608).
 				redacted = commonSuffix(redact(tail[oneShotRedactMargin:]), redacted)
 			}
+			// Withheld before the tail is cut: a cut could drop the BEGIN
+			// marker of a key that is never closed and keep its body
+			// (review of #608, rv-finish1219b round 1).
+			redacted = withholdPartialKeys(trimPartialRuneStart(redacted))
 			if len(redacted) > oneShotStderrTail {
-				redacted = redacted[len(redacted)-oneShotStderrTail:]
+				redacted = trimPartialRuneStart(redacted[len(redacted)-oneShotStderrTail:])
 			}
-			stderrTail = strings.TrimSpace(withholdPartialKeys(trimPartialRuneStart(redacted)))
+			stderrTail = strings.TrimSpace(redacted)
 		}
 	}
 	return output, stderrTail, nil
+}
+
+// oneShotRedactor returns the redaction of a run's output: the values the
+// run was started with and every value in the vault now, matched in one
+// pass, so that two that overlap in the text are removed together
+// (LOOM-184's rule; redacting one set, then the other, left the part of a
+// value past its overlap with one already replaced: review of #608,
+// rv-finish1219b round 1), then the token patterns. A vault that can't be
+// read withholds the text, as redactAllSecrets does.
+func (r *Router) oneShotRedactor(ctx context.Context, injected map[string]string) func(string) string {
+	creds, err := r.store.ListCredentials(ctx)
+	if err != nil {
+		return func(string) string { return unredactableNote }
+	}
+	values := make(map[string]string, len(injected)+len(creds))
+	for name, v := range injected {
+		values["run:"+name] = v
+	}
+	for _, c := range creds {
+		values["vault:"+c.ID] = c.Value
+	}
+	return func(s string) string { return credentials.RedactPatterns(credentials.RedactValues(s, values)) }
 }
 
 // Private key markers. A whole key block is redacted by

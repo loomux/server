@@ -841,3 +841,53 @@ func TestDispatch_OneShotPrivateKeyAcrossTheReadBounds(t *testing.T) {
 		t.Errorf("stderr lost what follows the key: %q", task.OutputTail)
 	}
 }
+
+// A credential the run was started with and another vault value that
+// overlap in the output, one's tail the other's head, are redacted
+// together (LOOM-184's rule): redacting the run's values first, then the
+// vault's, left the part of the second past the overlap (review of #608,
+// rv-finish1219b round 1).
+func TestDispatch_OneShotRedactsOverlappingCredentialsTogether(t *testing.T) {
+	const old, fresh = "tok-alpha-1234567890", "1234567890-beta-tok"
+	target := &oneShotTarget{finishAt: 1, rc: "1", stdout: "seen tok-alpha-1234567890-beta-tok\n", stderr: "401 tok-alpha-1234567890-beta-tok"}
+	store, ws, _, r := oneShotRouter(t, oneShotAgent(), target)
+	id := uuid.NewString()
+	if err := store.CreateCredential(context.Background(), &registry.Credential{ID: id, Name: "MY_TOKEN", Value: old}); err != nil {
+		t.Fatal(err)
+	}
+	target.onStart = func() {
+		if err := store.SetCredentialValue(context.Background(), id, fresh); err != nil {
+			t.Error(err)
+		}
+	}
+	if _, err := r.Dispatch(context.Background(), "conv-1", "review", router.WithOneShot()); err == nil {
+		t.Fatal("Dispatch succeeded, want agent_exited")
+	}
+	task := oneShotTasks(t, store, ws.ID)[0]
+	for name, got := range map[string]string{"output": task.Output, "stderr": task.OutputTail} {
+		if strings.Contains(got, "beta") || strings.Contains(got, "alpha") {
+			t.Errorf("%s keeps part of a credential: %q", name, got)
+		}
+	}
+}
+
+// An unterminated private key in a failed run's stderr is withheld even
+// when the key and what follows it are longer than the stored tail: the
+// tail was cut before the withholding, which then saw no BEGIN marker and
+// kept the key's last bytes (review of #608, rv-finish1219b round 1).
+func TestDispatch_OneShotUnterminatedKeyLongerThanTheStderrTail(t *testing.T) {
+	body := strings.Repeat("MIIEvQIBADANBgkqhkiG9w0BAQEFAASC\n", 6<<10/33)
+	target := &oneShotTarget{finishAt: 0, rc: "1", stdout: "ok\n",
+		stderr: "loading key\n-----BEGIN PRIVATE KEY-----\n" + body + "error: killed while printing\n"}
+	store, ws, _, r := oneShotRouter(t, oneShotAgent(), target)
+	if _, err := r.Dispatch(context.Background(), "conv-1", "review", router.WithOneShot()); err == nil {
+		t.Fatal("Dispatch succeeded, want agent_exited")
+	}
+	task := oneShotTasks(t, store, ws.ID)[0]
+	if strings.Contains(task.OutputTail, "MIIEvQIB") || strings.Contains(task.OutputTail, "AASC") {
+		t.Errorf("stderr keeps part of the key: ...%q", task.OutputTail[max(0, len(task.OutputTail)-200):])
+	}
+	if !strings.Contains(task.OutputTail, "[withheld: part of a private key]") {
+		t.Errorf("stderr has no withheld note (%d bytes)", len(task.OutputTail))
+	}
+}
