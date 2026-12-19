@@ -9,6 +9,7 @@ import (
 
 	"github.com/Loomux/server/registry"
 	"github.com/Loomux/server/router"
+	"github.com/Loomux/server/router/routertest"
 )
 
 // personaAgent takes a persona and a pin the way the real adapters do:
@@ -342,4 +343,130 @@ func containsString(list []string, s string) bool {
 		}
 	}
 	return false
+}
+
+// A conversation's persona survives a relaunch (LOOM-350, review of #607):
+// when its agent's session has died or its task has ended, a follow-up
+// that names no persona launches the fresh agent as the last one ran, a
+// follow-up naming one launches it as that one, and either way the
+// target's allow-list is checked again and fails closed.
+func TestDispatch_PersonaKeptOnRelaunch(t *testing.T) {
+	ctx := context.Background()
+	// end makes the conversation's running agent need a relaunch: its
+	// session dies, or its task ends.
+	ends := map[string]func(t *testing.T, store registry.Store, ws *registry.Workspace, exec *fakeExecutor, model *routertest.StubRoutingModel){
+		"dead session": func(t *testing.T, store registry.Store, ws *registry.Workspace, exec *fakeExecutor, _ *routertest.StubRoutingModel) {
+			task := onlyTask(t, store, ws.ID)
+			exec.mu.Lock()
+			exec.sessions[task.TmuxSession].alive = false
+			exec.mu.Unlock()
+		},
+		"terminal task": func(t *testing.T, store registry.Store, ws *registry.Workspace, _ *fakeExecutor, model *routertest.StubRoutingModel) {
+			if got := onlyTask(t, store, ws.ID).Status; got != registry.TaskStatusCompleted {
+				t.Fatalf("task status = %q after a done turn, want completed", got)
+			}
+		},
+	}
+	for endName, end := range ends {
+		for _, tc := range []struct {
+			name     string
+			first    string   // persona of the first dispatch
+			allowed  []string // the allow-list when the follow-up runs
+			followUp string   // persona of the follow-up
+			want     string   // persona the relaunch runs as
+			refused  string   // or the refusal it gets
+		}{
+			{name: "follow-up without a persona keeps it", first: "reviewer", allowed: []string{"reviewer", "builder"}, want: "reviewer"},
+			{name: "follow-up naming one uses it", first: "reviewer", allowed: []string{"reviewer", "builder"}, followUp: "builder", want: "builder"},
+			{name: "follow-up naming the same one", first: "reviewer", allowed: []string{"reviewer"}, followUp: "reviewer", want: "reviewer"},
+			{name: "kept persona since taken off the list fails closed", first: "reviewer", allowed: []string{"builder"},
+				refused: `persona "reviewer" is not allowed for claude-code`},
+			{name: "named persona off the list fails closed", first: "reviewer", allowed: []string{"reviewer"}, followUp: "builder",
+				refused: `persona "builder" is not allowed for claude-code`},
+			{name: "none before, none after", allowed: []string{"reviewer"}, want: ""},
+			{name: "none before, one named", allowed: []string{"reviewer"}, followUp: "reviewer", want: "reviewer"},
+		} {
+			t.Run(endName+"/"+tc.name, func(t *testing.T) {
+				store, ws, exec, r, model := profileRouterModel(t, personaAgent())
+				allowPersonas(t, store, ws.TargetID, map[string][]string{"claude-code": {"reviewer", "builder"}})
+				if endName == "terminal task" {
+					model.RelayFunc = func(ctx context.Context, captured string) (router.RelayResult, error) {
+						return router.RelayResult{Reply: "done", Done: true}, nil
+					}
+				}
+				var opts []router.DispatchOption
+				if tc.first != "" {
+					opts = append(opts, router.WithPersona(tc.first))
+				}
+				if _, err := r.Dispatch(ctx, "conv-1", "review the change", opts...); err != nil {
+					t.Fatalf("Dispatch: %v", err)
+				}
+				first := onlyTask(t, store, ws.ID)
+				end(t, store, ws, exec, model)
+				allowPersonas(t, store, ws.TargetID, map[string][]string{"claude-code": tc.allowed})
+
+				opts = nil
+				if tc.followUp != "" {
+					opts = append(opts, router.WithPersona(tc.followUp))
+				}
+				_, err := r.Dispatch(ctx, "conv-1", "and now the tests", opts...)
+				tasks, lerr := store.ListTasksByWorkspace(ctx, ws.ID)
+				if lerr != nil {
+					t.Fatal(lerr)
+				}
+				if tc.refused != "" {
+					wantPersonaRefused(t, err, tc.refused)
+					if tc.followUp == "" && !strings.Contains(err.Error(), "start a new conversation") {
+						t.Errorf("error = %v, want it to say the persona is the conversation's", err)
+					}
+					if len(exec.sessions) != 1 || len(tasks) != 1 {
+						t.Errorf("sessions = %d, tasks = %d after the refusal; want only the first", len(exec.sessions), len(tasks))
+					}
+					return
+				}
+				if err != nil {
+					t.Fatalf("Dispatch(follow-up): %v", err)
+				}
+				if len(tasks) != 2 || len(exec.sessions) != 2 {
+					t.Fatalf("tasks = %d, sessions = %d; want the first and a relaunch", len(tasks), len(exec.sessions))
+				}
+				var relaunch *registry.Task
+				for _, tk := range tasks {
+					if tk.ID != first.ID {
+						relaunch = tk
+					}
+				}
+				if relaunch.Persona != tc.want {
+					t.Errorf("relaunched task.Persona = %q, want %q", relaunch.Persona, tc.want)
+				}
+				cmd := exec.sessionFor(relaunch.TmuxSession).command
+				if tc.want != "" && !strings.Contains(cmd, `'--agent' '`+tc.want+`'`) {
+					t.Errorf("relaunch command = %q, want --agent %s", cmd, tc.want)
+				}
+				if tc.want == "" && strings.Contains(cmd, "'--agent'") {
+					t.Errorf("relaunch command = %q, want no persona", cmd)
+				}
+			})
+		}
+	}
+}
+
+// The persona a provision_workspace turn's agent would run as is checked
+// before anything is provisioned for it (review of #607): an off-list one
+// leaves no workspace behind.
+func TestDispatch_PersonaCheckedBeforeProvisioning(t *testing.T) {
+	withPersona := func(reg router.AgentTypeRegistry) {
+		at := reg["codex"]
+		at.Persona = &router.PersonaArgs{Args: func(name string) []string { return []string{"--profile", name} }}
+		reg["codex"] = at
+	}
+	h := newAvailabilityHarnessWith(t, withPersona)
+	allowPersonas(t, h.store, h.target.ID, map[string][]string{"codex": {"builder"}})
+	h.decide(h.provisionDecision("codex"))
+	_, err := h.r.Dispatch(context.Background(), "conv-1", "set up a workspace and review", router.WithPersona("reviewer"))
+	wantPersonaRefused(t, err, `persona "reviewer" is not allowed for codex`)
+	h.noSideEffects(t)
+	if ws := h.workspaces(t); len(ws) != 0 {
+		t.Errorf("workspaces = %+v, want none", ws)
+	}
 }
