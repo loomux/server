@@ -617,3 +617,79 @@ func TestDispatch_OneShotKeepsTheConversationsPersona(t *testing.T) {
 		t.Errorf("a run started after the refusal:\n%s", target.started)
 	}
 }
+
+// A secret cut by the read itself never appears, even partly, in what is
+// kept (review of #608): the last 64 KiB of a full stdout read, and the
+// first 64 KiB of a full stderr read, are read only for redaction, even
+// when redacting a big secret shrank the rest below the bound. A secret
+// crossing the 128 KiB cut is redacted whole or left out.
+func TestDispatch_OneShotSecretAtTheReadBoundary(t *testing.T) {
+	const (
+		atRead = "sk-READ-boundary-secret-0123456789ab" // cut by the stdout read's end
+		atCut  = "pk-KEEP-boundary-secret-9876543210cd" // crossing the 128 KiB cut
+		atTail = "tk-TAIL-boundary-secret-5555566666ef" // cut by the stderr read's start
+	)
+	big := "BIG-" + strings.Repeat("q", 1996) // redacted to one short placeholder
+	m, margin, tailMax := registry.MaxOneShotOutput, 64<<10, 4<<10
+
+	var out strings.Builder
+	out.WriteString(strings.Repeat(big, 36)) // 72000 bytes: redaction shrinks the read below m
+	out.WriteString(strings.Repeat("x", m-10-out.Len()))
+	out.WriteString(atCut)
+	out.WriteString(strings.Repeat("x", m+margin-20-out.Len()))
+	out.WriteString(atRead + " and more after the read")
+	if !strings.HasPrefix(out.String()[m+margin-20:], atRead[:20]) || out.String()[m+margin-20+20] != atRead[20] {
+		t.Fatal("fixture: the secret doesn't cross the read's end")
+	}
+
+	// stderr: atTail begins 10 bytes before the tail read starts.
+	body := strings.Repeat(big, 33) // 66000 bytes
+	body += strings.Repeat("z", tailMax+margin-(len(atTail)-10)-len(body))
+	stderr := strings.Repeat("y", 1000) + atTail + body
+	if start := len(stderr) - (tailMax + margin); stderr[start-10:start-10+len(atTail)] != atTail {
+		t.Fatal("fixture: the secret doesn't cross the stderr read's start")
+	}
+
+	target := &oneShotTarget{finishAt: 0, rc: "0", stdout: out.String()}
+	store, ws, _, r := oneShotRouter(t, oneShotAgent(), target)
+	for name, v := range map[string]string{"BIG": big, "AT_READ": atRead, "AT_CUT": atCut, "AT_TAIL": atTail} {
+		if err := store.CreateCredential(context.Background(), &registry.Credential{ID: uuid.NewString(), Name: name, Value: v}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reply, err := r.Dispatch(context.Background(), "conv-1", "review", router.WithOneShot())
+	if err != nil {
+		t.Fatalf("Dispatch: %v", err)
+	}
+	task := oneShotTasks(t, store, ws.ID)[0]
+	for _, kept := range []string{reply, task.Output} {
+		for _, frag := range []string{atRead[:8], atCut[:8], "qqqqqqqq"} {
+			if strings.Contains(kept, frag) {
+				t.Errorf("output keeps %q (a fragment of a secret); it ends %q", frag, kept[max(0, len(kept)-80):])
+			}
+		}
+		if !strings.HasSuffix(kept, "[output cut at 128 KiB]") || len(kept) < 50<<10 {
+			t.Errorf("output is %d bytes ending %q; want the text before the cut, marked cut", len(kept), kept[max(0, len(kept)-40):])
+		}
+	}
+
+	target.rc, target.stdout, target.stderr = "1", "partial", stderr
+	if _, err := r.Dispatch(context.Background(), "conv-2", "review", router.WithOneShot()); err == nil {
+		t.Fatal("Dispatch succeeded, want agent_exited")
+	}
+	var failed *registry.Task
+	for _, tk := range oneShotTasks(t, store, ws.ID) {
+		if tk.Status == registry.TaskStatusFailed {
+			failed = tk
+		}
+	}
+	if failed == nil {
+		t.Fatal("no failed one-shot task")
+	}
+	if strings.Contains(failed.OutputTail, atTail[len(atTail)-8:]) || strings.Contains(failed.OutputTail, "qqqqqqqq") {
+		t.Errorf("stderr tail keeps a fragment of a secret: %q", failed.OutputTail[:min(60, len(failed.OutputTail))])
+	}
+	if !strings.HasPrefix(failed.OutputTail, "zzz") {
+		t.Errorf("stderr tail = %q..., want the stderr's end", failed.OutputTail[:min(20, len(failed.OutputTail))])
+	}
+}

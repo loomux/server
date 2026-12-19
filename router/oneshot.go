@@ -442,26 +442,64 @@ func (r *Router) collectOneShot(ctx context.Context, exec targets.TargetExecutor
 		return "", "", errors.New("could not read the one-shot's output on the target")
 	}
 	output = r.redactAllSecrets(ctx, out)
-	// Cut if what is kept is over the bound, or if the read hit its own
-	// limit: redaction can shrink a read that stopped short of the end
-	// (review of #608).
-	readAll := len(out) < registry.MaxOneShotOutput+oneShotRedactMargin
+	cut := false
+	if len(out) >= registry.MaxOneShotOutput+oneShotRedactMargin {
+		// The read stopped at its limit, maybe inside a secret: its last
+		// oneShotRedactMargin bytes were read only so a secret crossing
+		// the bound still matches whole, and none of them is ever kept,
+		// even when redaction shrank the rest below the bound (review of
+		// #608). What redacting the first MaxOneShotOutput bytes alone
+		// gives, up to where it differs from redacting the whole read,
+		// is that: where a secret crosses the bound the two part at its
+		// start, the one keeping its first part raw, the other a
+		// placeholder.
+		output = commonPrefix(r.redactAllSecrets(ctx, out[:registry.MaxOneShotOutput]), output)
+		cut = true
+	}
 	if len(output) > registry.MaxOneShotOutput {
-		output = trimPartialRune(output[:registry.MaxOneShotOutput]) + oneShotTruncatedNote
-	} else if !readAll {
-		output += oneShotTruncatedNote
+		output = output[:registry.MaxOneShotOutput]
+		cut = true
+	}
+	if cut {
+		output = trimPartialRune(output) + oneShotTruncatedNote
 	}
 	if failed {
 		tail, err := exec.RunOnce(ctx, `tail -c `+strconv.Itoa(oneShotStderrTail+oneShotRedactMargin)+` `+shellQuote(jobDir+"/err")+` 2>/dev/null || true`)
 		if err == nil {
-			tail = r.redactAllSecrets(ctx, tail)
-			if len(tail) > oneShotStderrTail {
-				tail = trimPartialRuneStart(tail[len(tail)-oneShotStderrTail:])
+			redacted := r.redactAllSecrets(ctx, tail)
+			if len(tail) >= oneShotStderrTail+oneShotRedactMargin {
+				// The same at the read's start, which may be inside a
+				// secret: its first oneShotRedactMargin bytes are never
+				// kept (review of #608).
+				redacted = commonSuffix(r.redactAllSecrets(ctx, tail[oneShotRedactMargin:]), redacted)
 			}
-			stderrTail = strings.TrimSpace(tail)
+			if len(redacted) > oneShotStderrTail {
+				redacted = redacted[len(redacted)-oneShotStderrTail:]
+			}
+			stderrTail = strings.TrimSpace(trimPartialRuneStart(redacted))
 		}
 	}
 	return output, stderrTail, nil
+}
+
+// commonPrefix is the longest prefix a and b share.
+func commonPrefix(a, b string) string {
+	n := min(len(a), len(b))
+	i := 0
+	for i < n && a[i] == b[i] {
+		i++
+	}
+	return a[:i]
+}
+
+// commonSuffix is the longest suffix a and b share.
+func commonSuffix(a, b string) string {
+	n := min(len(a), len(b))
+	i := 0
+	for i < n && a[len(a)-1-i] == b[len(b)-1-i] {
+		i++
+	}
+	return a[len(a)-i:]
 }
 
 // trimPartialRuneStart drops the continuation bytes of a rune s begins in

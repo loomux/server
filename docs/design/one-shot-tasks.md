@@ -78,7 +78,12 @@ its "yes"; a one-shot "yes" to an offer made for a pane runs nothing.
    note), and on a non-zero exit the last 4 KiB of `err`; both are
    redacted against the vault and the secret patterns **before** they are
    cut (64 KiB more is read for that), so a secret the cut would split
-   leaves no fragment. The task ends
+   leaves no fragment. Those extra 64 KiB are never kept, even when
+   redaction shrinks the rest below the bound: a read that stopped at its
+   limit may end inside a secret (stderr's may start inside one). What is
+   kept is what redacting the kept part alone gives, up to where it
+   differs from redacting the whole read, which is the start of any
+   secret crossing the cut. The task ends
    `completed` (exit 0) or `failed`/`agent_exited` (the exit status and
    stderr's last line in the error), with `exit_code`, `output` and, on
    failure, `output_tail` (stderr). The directory is removed.
