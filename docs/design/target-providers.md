@@ -531,7 +531,7 @@ image.
 
 **Contents.** Debian slim (glibc: the agent CLIs ship native binaries), Node.js 22 LTS (Claude Code requires 22
 or later; Codex is an npm package too), `@anthropic-ai/claude-code@<pinned>`, `@openai/codex@<pinned>`,
-`opencode-ai@<pinned>` (each pinned to an exact version, above the floors in `agents/README.md`, with
+`@opencode/cli@<pinned>` (opencode 2; each pinned to an exact version, above the floors in `agents/README.md`, with
 `DISABLE_AUTOUPDATER=1` so a container never drifts from what was tested), `tmux`, `openssh-server`, `git`,
 `python3` (the Claude Code folder-trust script), `ripgrep`, `curl`, `ca-certificates`, `tzdata`, `jq`, and a
 minimal build toolchain only if a size budget allows it (open question 10). No Docker CLI, no kubectl, no

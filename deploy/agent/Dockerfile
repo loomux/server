@@ -16,11 +16,16 @@
 # was when reviewed).
 FROM node:22-bookworm-slim@sha256:c3de60bf2f9dd0ac6370e6117950ff62d6e339527e7472301c9c78a017978392
 
-# Pinned exactly, above the floors in agents/README.md (claude 2.1.0,
-# codex 0.150.0): a version change is an image change, reviewed as a PR.
+# Pinned exactly, at or above the floors in agents/ (claude 2.1.0, codex
+# 0.150.0, opencode 2.5.1): a version change is an image change, reviewed
+# as a PR. opencode 2 is published on npm as @opencode/cli (the same
+# repository, anomalyco/opencode, with npm provenance), which installs the
+# platform's binary from its @opencode/cli-<platform> packages; the
+# opencode-ai package stopped at 1.x. 2.5.1 is the release the opencode
+# adapter was verified on (agents/opencode.go).
 ARG CLAUDE_CODE_VERSION=2.1.295
 ARG CODEX_VERSION=0.162.0
-ARG OPENCODE_VERSION=1.18.35
+ARG OPENCODE_VERSION=2.5.1
 
 # The global npm, pinned too (LOOM-346): the base image's npm 10.9.9
 # bundles cross-spawn 7.0.6 (CVE-2026-137199, fixed in 7.1.0) at
@@ -45,7 +50,7 @@ RUN npm install -g --no-fund --no-audit "npm@${NPM_VERSION}" \
  && npm install -g --no-fund --no-audit \
         "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
         "@openai/codex@${CODEX_VERSION}" \
-        "opencode-ai@${OPENCODE_VERSION}" \
+        "@opencode/cli@${OPENCODE_VERSION}" \
  && npm cache clean --force
 
 # uid/gid 10002, distinct from the server's 10001 so a misconfigured
