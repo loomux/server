@@ -13,14 +13,38 @@ milestones.
 What's coming waits in [`changes/`](changes/), one file per pull
 request, until the next milestone folds it in here.
 
-## [0.5.0] - 2026-12-18
+## [0.5.0] - 2026-12-21
 
 Everything merged since 0.4.0, with web client 0.3.51 (`web-3327c85`).
-Loomux remains pre-alpha and single-user. No database migrations since
-0.4.0.
+Loomux remains pre-alpha and single-user. Two database migrations run
+(00040, 00041): read "Before you upgrade". How to upgrade and verify the
+images: [`docs/release/v0.5.0.md`](https://github.com/loomux/server/blob/main/docs/release/v0.5.0.md).
+The main lines:
+
+- **Personas.** A dispatch can name a Claude Code agent or a Codex
+  profile defined on the host, allow-listed per target and agent type,
+  and refused rather than run when it isn't allowed.
+- **One-shot runs.** A dispatch can run the agent headless for one
+  message (`claude -p`, `codex exec`) and keep what it printed as the
+  reply, for reviewers and other single-answer runs.
+- **An opt-in opencode agent type**, in its interactive TUI like the
+  other agents, with a completion signal from a plugin Loomux writes for
+  each launch.
+- **Web client 0.3.51**: watchers and holders, agent sign-in guidance,
+  timeline improvements, terminal session linking and Take back.
+- Fixes to Retry on a machine whose create failed, to seeded plugins and
+  machines on a start with a bad setting, to stale active workspaces and
+  to routing failures.
 
 ### Before you upgrade
 
+- **Back up the database first** (stop the server and copy the database
+  file with its `-wal` and `-shm` files, or take a snapshot of its
+  volume). Migration 00040 adds the persona columns, and 00041 rebuilds
+  the `tasks` table for one-shot tasks. A 0.4 release starts on the
+  migrated database without an error, since it finds no migration to
+  run, but it was never built for that schema: to go back to 0.4,
+  restore the backup.
 - `loomuxd agents sign-in` now waits up to 3 minutes after opening the
   sign-in and reports the result, so a script that calls it waits where
   it didn't before; pass `-wait 0` to return at once (LOOM-317).
@@ -31,6 +55,49 @@ Loomux remains pre-alpha and single-user. No database migrations since
 - Archiving an `active` workspace now asks its target whether any of its
   tasks' sessions still runs, and answers 409 while one does or while the
   target can't be reached to check (LOOM-318).
+- The opencode agent type needs opencode 2.5.1 or later on the target.
+  The agent image the Kubernetes and Docker plugins run
+  (`ghcr.io/loomux/agent:0.4.12`) still has opencode 1.18.35, so an
+  opencode dispatch there fails as too old until a newer opencode is
+  installed on that machine. Claude Code and Codex are unaffected
+  (LOOM-301).
+
+### Added
+
+- A dispatch can name a persona (LOOM-350): `persona` on
+  `POST /api/v1/dispatch`, a Claude Code agent (`claude --agent`) or
+  Codex profile (`codex --profile`) defined on the host. Each target
+  allow-lists the personas each agent type may run as (`personas` on the
+  target API). It fails closed: a persona no target allows is `400`, and
+  one the turn's own target and agent type don't allow, a Codex profile
+  that isn't defined there, or a conversation whose open agent runs as
+  another persona fails the dispatch as `persona_refused` without
+  launching anything. A follow-up naming none keeps the conversation's
+  persona, even when its agent has to be launched again. The router and
+  the message can't set it; a target's `agent_args` pins still apply on
+  top. attach-info and the dispatch show the persona. Migration 00040.
+- A dispatch can ask for a one-shot run (LOOM-351): `one_shot: true` on
+  `POST /api/v1/dispatch` runs the agent headless for that one message
+  (`claude -p`, `codex exec`) in the workspace, its prompt on stdin from
+  a file (never on the command line, no terminal), with no pane and a
+  30-minute limit. Its stdout is the reply and is kept on the task
+  (`output`, kind `one_shot`, at most 128 KiB, secrets redacted). It
+  never touches the conversation's open agent. attach-info and takeover
+  answer `409` `no_pane` for it. A persona and the target's `agent_args`
+  pins apply as for a pane. Migration 00041 rebuilds the tasks table to
+  take the new kind.
+- An opt-in `opencode` agent type (LOOM-301), registered with
+  `LOOMUX_AGENT_TYPES=opencode` and chosen only when a user asks for
+  opencode: dispatches run on whatever model the target user's opencode
+  config picks. opencode runs in its interactive TUI, so a person can
+  attach as with the other agents. Its completion signal comes from a
+  small plugin Loomux writes into the private marker directory for each
+  launch and names in that process's `OPENCODE_CONFIG_CONTENT`; nothing
+  in the user's own opencode config is written. Permission requests and
+  questions in its TUI become needs-attention. It needs opencode 2.5.1
+  or later, takes no model pin (its TUI has no `--model`), and doesn't
+  launch on a target whose `permission_mode` is `accept-edits` or
+  `manual`. Unset, nothing changes for `claude-code` and `codex`.
 
 ### Changed
 
@@ -47,10 +114,37 @@ Loomux remains pre-alpha and single-user. No database migrations since
   and the install guide says the terminal client remains in development
   (LOOM-290, LOOM-315).
 - A curated minor is a full GitHub release marked latest; patch releases
-  remain prereleases (D5).
+  remain prereleases (D5). `docs/release/versioning.md` also describes
+  the terminal client's line, the third next to the server's and the
+  web's: its own SemVer line from 0.1.0, which the server neither pins
+  nor reports, with every 0.y.z a pre-release (LOOM-278).
 
 ### Fixed
 
+- **Retry** on a machine whose create failed no longer answers
+  `not_found` (LOOM-348). When the plugin never built a machine in
+  `error`, `POST /api/v1/targets/{id}/recreate` now makes it, as Start
+  does, with the plugin's configured image and the size asked for,
+  keeping the machine's id, key and pinned host key.
+- The Kubernetes and Docker plugins' create, when it finds a machine's
+  pod or container but not its record (deleted by hand), now makes that
+  pod or container again from the spec, instead of keeping the old image
+  and size running. Kubernetes keeps a pod that already matches; Docker
+  keeps the container's port, so the machine's address stays the same
+  (LOOM-348).
+- `loomuxd` checks the API settings before it builds anything
+  (LOOM-349). A start with a missing or invalid
+  `LOOMUX_AUTH_PASSWORD_HASH` (or another bad API setting) now exits
+  before the plugin and machine seeds run, instead of installing seeded
+  plugins and making seeded machines first on every restart.
+- A seeded plugin or machine is recorded as the seed's in the same step
+  that makes it, so a server that stopped between the two no longer
+  leaves it outside the seed, never updated or pruned (LOOM-349).
+- The container entrypoint no longer prints its SSH line for
+  `-hash-password`, `-version`, `-help` or `agents`. Without
+  `/etc/loomux/ssh`, a server start now says that plugin machines and
+  targets with a Loomux-managed key don't need it, instead of "local
+  targets only" (LOOM-349).
 - A workspace no longer remains active after its sessions have gone, and
   archiving checks for running sessions before proceeding (LOOM-318).
 - Routing failures have their own `routing_failed` error class and report
