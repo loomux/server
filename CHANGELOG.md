@@ -72,7 +72,9 @@ The main lines:
   one the turn's own target and agent type don't allow, a Codex profile
   that isn't defined there, or a conversation whose open agent runs as
   another persona fails the dispatch as `persona_refused` without
-  launching anything. A follow-up naming none keeps the conversation's
+  launching anything (a one-shot run is the exception to the last: it
+  runs beside the open agent, not in it, so it may name another allowed
+  persona). A follow-up naming none keeps the conversation's
   persona, even when its agent has to be launched again. The router and
   the message can't set it; a target's `agent_args` pins still apply on
   top. attach-info and the dispatch show the persona. Migration 00040.
@@ -84,7 +86,9 @@ The main lines:
   (`output`, kind `one_shot`, at most 128 KiB, secrets redacted). It
   never touches the conversation's open agent. attach-info and takeover
   answer `409` `no_pane` for it. A persona and the target's `agent_args`
-  pins apply as for a pane. Migration 00041 rebuilds the tasks table to
+  pins apply as for a pane, the target's persona allow-list included;
+  naming no persona, it runs as the conversation's. Migration 00041
+  rebuilds the tasks table to
   take the new kind.
 - An opt-in `opencode` agent type (LOOM-301), registered with
   `LOOMUX_AGENT_TYPES=opencode` and chosen only when a user asks for
