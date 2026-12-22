@@ -114,7 +114,8 @@ the same way ("The terminal client's line" below).
 3. From 0.4.0 on (D5), once that release exists, make it a full release
    marked "latest": `gh release edit v0.Y.0 --prerelease=false --latest`.
    Later patches are created with `--latest=false`, so they leave it
-   there.
+   there. Then, in a pull request, name it in the quickstart's commands:
+   `README.md` and `docs/quickstart.md`.
 4. Deploy the `0.Y.0` images by the digests in the release's notes
    (`…:0.Y.0@sha256:…`, "Deploying a release" below); they report `0.Y.0
    (web <the web version it pins>)`. The commit's `sha-<short>` and bare

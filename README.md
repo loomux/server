@@ -58,7 +58,8 @@ message to the one already running, and the answer comes back into the conversat
 
 One Linux host with Docker, about 10 minutes to a signed-in agent on a 50 Mbit/s connection. You need a router-model API key (Anthropic, or any
 OpenAI-compatible endpoint that supports forced tool calls) and a Claude Code or Codex account. The full
-walkthrough, with troubleshooting and how to remove it all, is [docs/quickstart.md](docs/quickstart.md).
+walkthrough, with troubleshooting and how to remove it all, is [docs/quickstart.md](docs/quickstart.md). The
+commands are for bash or zsh, and `0.5.0` is the latest full release.
 
 > [!WARNING]
 > This gives Loomux your Docker engine, which is root on that host. Use a machine or VM you don't mind that for.
@@ -66,7 +67,7 @@ walkthrough, with troubleshooting and how to remove it all, is [docs/quickstart.
 ```sh
 mkdir loomux && cd loomux
 curl -fsSLO https://raw.githubusercontent.com/Loomux/server/main/deploy/quickstart/compose.yaml
-LOOMUX_VERSION=0.4.0      # the latest full release
+LOOMUX_VERSION=0.5.0
 printf 'Choose a Loomux password: '; stty -echo; read -r PW; stty echo; echo
 printf 'Router model API key: '; stty -echo; read -r KEY; stty echo; echo
 HASH=$(printf '%s\n' "$PW" | docker run --rm -i ghcr.io/loomux/server:$LOOMUX_VERSION -hash-password)
