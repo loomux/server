@@ -1182,7 +1182,7 @@ review fixes.
 
 | Ticket | Scope | Est. |
 |---|---|---|
-| L1 | cross-conversation stream `GET /api/v1/stream` (`conversation_update`, `task_hold`), replacing list polling in TUI and web | 1 d |
+| L1 | cross-conversation stream `GET /api/v1/stream` (`conversation_update`, holds), replacing list polling in TUI and web. The holds part is built (LOOM-323, below) | 1 d |
 | L3 | transcript and event (audit trail) views in the TUI | 1 d |
 | L4a | server-proxied attach, server side: `GET /api/v1/tasks/{id}/terminal` WebSocket upgrade, held by the caller's hold, running `tmux attach` over the target's executor in a PTY (decided 5: not in v1, only if wanted later) | 1 d |
 | L4b | the same route's resize and close frames, the hold's end closing the socket, and tests through `internal/tmuxtest` | 1 d |
@@ -1190,6 +1190,24 @@ review fixes.
 | L5 | two-pane layout (list left, conversation right) at 140+ columns, only if it's missed (decided 2) | 1 d |
 
 (L2, watch mode, moved into v1 as S10, S11, W3 and T13.)
+
+**As built (L1's holds, LOOM-323).** `GET /api/v1/stream` exists with one
+event, `conversation_holds`, `data: {conversation_id, held_by, watchers}`.
+
+- It isn't the `task_hold` this plan named. That event is about one task,
+  and a list row sums up all of a conversation's tasks (the newest holder,
+  every watcher), so a client would have to know the others to update a
+  row. `conversation_holds` is the row's own two fields, worked out by the
+  code the row uses.
+- It polls and compares, as the conversation's stream does: the active
+  holds, plus one lookup of each newly held task's conversation. It never
+  reads the tasks table. Holds there at connect aren't replayed.
+- The baseline is read before the `200`, so a client that reads the list
+  once the stream is open misses nothing. If it can't be read the answer is
+  `500`, and the client tries again.
+- `conversation_update` (status, preview, a pending offer) isn't built:
+  clients still refresh the list for those. It can join this stream later
+  as a new event.
 
 Totals: server 10.5 d, web 2.5 d, client 15.5 d (repository 3 d, features
 12.5 d), about **28.5 days** for v1. The later tickets (L1, L3, L4a–c, L5,

@@ -638,6 +638,20 @@ GET /api/v1/ssh-keys status 200
 GET /api/v1/ssh-keys status 401
 GET /api/v1/ssh-keys status 404
 GET /api/v1/ssh-keys status 500
+GET /api/v1/stream
+GET /api/v1/stream event:conversation_holds - object
+GET /api/v1/stream event:conversation_holds .conversation_id string
+GET /api/v1/stream event:conversation_holds .held_by object nullable
+GET /api/v1/stream event:conversation_holds .held_by.client_kind string
+GET /api/v1/stream event:conversation_holds .held_by.client_label string
+GET /api/v1/stream event:conversation_holds .held_by.since time
+GET /api/v1/stream event:conversation_holds .watchers number
+GET /api/v1/stream request-header Authorization
+GET /api/v1/stream response-header Cache-Control
+GET /api/v1/stream response-header Content-Type
+GET /api/v1/stream status 200
+GET /api/v1/stream status 401
+GET /api/v1/stream status 500
 GET /api/v1/targets
 GET /api/v1/targets request-header Authorization
 GET /api/v1/targets response - object
