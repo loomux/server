@@ -633,6 +633,20 @@ or gave one the server refused.
     compares what each poll finds, so a hold taken and given back
     between two polls isn't reported; holds there on connect aren't
     replayed.
+  - `GET /api/v1/stream` — auth-gated (LOOM-323), Server-Sent Events about
+    every conversation, for a client that shows the list: one connection,
+    not one per row. It carries `event: conversation_holds`,
+    `data: {conversation_id, held_by, watchers}`, each time who drives a
+    conversation, or how many watch it, changes. The two fields mean what
+    they mean on a `GET /conversations` row, but are always there:
+    `held_by` is `null` and `watchers` `0` once nobody is left. A
+    heartbeat's renewal isn't an event. It polls and compares like the
+    stream above, so holds there on connect aren't replayed, and one taken
+    and given back between two polls isn't reported: read
+    `GET /conversations` once the stream is open (and again after a
+    reconnect), and then on each event or from its fields. It has the same
+    heartbeat comment, and ends with its session. Later events may join it
+    under their own names: ignore one you don't know.
   - `GET /api/v1/tasks/{id}/attach-info` — auth-gated (LOOM-20), resolves
     a task down to the target+session a human would SSH into to attach
     (design spec §4): `{task_id, tmux_session, target: {id, name, kind,
@@ -1160,9 +1174,9 @@ remote target's host/user/kind flowing through correctly), and
 — created-then-updated task status changes arriving as ordered
 `task_update` events, parsed off the live response body with a bounded
 per-event timeout so a broken stream fails the test instead of hanging).
-Run with `-race` too — the stream handler's poll loop and heartbeat
-ticker run concurrently with request handling, and this is the one
-handler in this package doing that.
+Run with `-race` too — the stream handlers' poll loops and heartbeat
+tickers run concurrently with request handling, and they are the only
+handlers in this package doing that.
 `server_test.go` also covers `WithStaticDir` (LOOM-33): a real static
 file served as-is, an unknown client-side route and the root path both
 falling back to `index.html`, `/api/*` paths staying untouched by static

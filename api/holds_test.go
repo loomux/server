@@ -114,9 +114,15 @@ func (e *detachRecorder) setDown(down bool) {
 
 func newHoldServer(t *testing.T, extra ...api.Option) *holdServer {
 	t.Helper()
+	return newHoldServerOn(t, newTestStore(t), extra...)
+}
+
+// newHoldServerOn is newHoldServer on a store of the caller's.
+func newHoldServerOn(t *testing.T, on registry.Store, extra ...api.Option) *holdServer {
+	t.Helper()
 	exec := &detachRecorder{}
 	factory := func(*registry.Target) (targets.TargetExecutor, error) { return exec, nil }
-	srv, _, store := newTestServerWith(t, func(s registry.Store) []api.Option {
+	srv, _, store := newTestServerOn(t, on, func(s registry.Store) []api.Option {
 		return append([]api.Option{api.WithTaskHolds(orchestrator.New(s, factory, nil)), api.WithTmuxSocket("loomux-test")}, extra...)
 	})
 	ctx := context.Background()

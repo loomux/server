@@ -459,6 +459,7 @@ func NewServer(dispatcher Dispatcher, sessions SessionStore, workspaces Workspac
 	mux.HandleFunc("DELETE /api/v1/workspaces/{id}", s.requireAuth(s.handleDeleteWorkspace))
 	mux.HandleFunc("PATCH /api/v1/workspaces/{id}", s.requireAuth(s.handlePatchWorkspace))
 	mux.HandleFunc("GET /api/v1/conversations", s.requireAuth(s.handleListConversations))
+	mux.HandleFunc("GET /api/v1/stream", s.requireAuth(s.handleListStream))
 	mux.HandleFunc("GET /api/v1/conversations/{id}", s.requireAuth(s.handleGetConversation))
 	mux.HandleFunc("GET /api/v1/conversations/{id}/stream", s.requireAuth(s.handleStream))
 	mux.HandleFunc("GET /api/v1/conversations/{id}/events", s.requireAuth(s.handleConversationEvents))
@@ -968,22 +969,11 @@ func (s *Server) handleListConversations(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusInternalServerError, "could not list conversations")
 		return
 	}
-	// Each conversation's holder: the drive hold on one of its tasks (the
-	// newest taken, should there be more than one). And how many watch
-	// its tasks (LOOM-271).
-	heldConv := make(map[string]*registry.TaskHold)
-	watchers := make(map[string]int)
+	conversationOf := make(map[string]string, len(tasks))
 	for _, t := range tasks {
-		of := holds[t.ID]
-		watchers[t.ConversationID] += len(of.watch)
-		h := of.drive
-		if h == nil {
-			continue
-		}
-		if cur := heldConv[t.ConversationID]; cur == nil || h.AcquiredAt.After(cur.AcquiredAt) {
-			heldConv[t.ConversationID] = h
-		}
+		conversationOf[t.ID] = t.ConversationID
 	}
+	heldConversations := holdsByConversation(holds, conversationOf)
 
 	summaries := make(map[string]*conversationSummary, len(activity))
 	for _, t := range tasks {
@@ -1038,10 +1028,8 @@ func (s *Server) handleListConversations(w http.ResponseWriter, r *http.Request)
 		if len(messages) > 0 {
 			out[i].Preview = firstMessagePreview(messages[0].Content)
 		}
-		if h := heldConv[out[i].ConversationID]; h != nil {
-			out[i].HeldBy = &heldBy{ClientKind: h.ClientKind, ClientLabel: h.ClientLabel, Since: h.AcquiredAt}
-		}
-		out[i].Watchers = watchers[out[i].ConversationID]
+		held := heldConversations[out[i].ConversationID]
+		out[i].HeldBy, out[i].Watchers = held.heldBy(), held.watchers
 		pending, err := s.pendingConfirmationID(r.Context(), out[i].ConversationID, now)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "could not list conversations")
