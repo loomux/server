@@ -179,6 +179,33 @@ func TestListStream_NeedsItsSession(t *testing.T) {
 	}
 }
 
+// revokedAfterAuth is a store whose session is gone right after it
+// authenticated the list stream's request.
+type revokedAfterAuth struct {
+	registry.Store
+	armed atomic.Bool
+}
+
+func (c *revokedAfterAuth) TouchSession(ctx context.Context, id string, at time.Time) error {
+	if err := c.Store.TouchSession(ctx, id, at); err != nil || !c.armed.Load() {
+		return err
+	}
+	return c.Store.DeleteSession(ctx, id)
+}
+
+// A session revoked between the stream's authentication and its
+// registration, which the revoke then couldn't end, gets no stream.
+func TestListStream_RevokedWhileConnecting(t *testing.T) {
+	store := &revokedAfterAuth{Store: newTestStore(t)}
+	h := newHoldServerOn(t, store, api.WithStreamPollInterval(listStreamPoll))
+	store.armed.Store(true)
+	resp := authedRequest(t, http.MethodGet, h.base+"/api/v1/stream", h.tokenA, nil)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("stream of a session revoked while it connected: %d, want 401", resp.StatusCode)
+	}
+}
+
 // taskReadCounter counts reads of the whole tasks table, and of one task.
 type taskReadCounter struct {
 	registry.Store

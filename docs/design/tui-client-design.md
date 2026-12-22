@@ -1203,7 +1203,8 @@ event, `conversation_holds`, `data: {conversation_id, held_by, watchers}`.
   holds, plus one lookup of each newly held task's conversation. It never
   reads the tasks table. Holds there at connect aren't replayed.
 - The baseline is read before the `200`, so a client that reads the list
-  once the stream is open misses nothing. If it can't be read the answer is
+  once the stream is open has nothing older than the last poll (a hold that
+  comes and goes between two polls is still not reported). If it can't be read the answer is
   `500`, and the client tries again.
 - `conversation_update` (status, preview, a pending offer) isn't built:
   clients still refresh the list for those. It can join this stream later

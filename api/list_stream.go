@@ -73,8 +73,9 @@ type conversationHoldsEvent struct {
 // Like handleStream it polls and compares, so holds there at connect
 // aren't reported, and one taken and given back between two polls isn't
 // either. The baseline is taken before the client sees the 200: a client
-// that reads the list once the stream is open misses nothing. It ends
-// with its session, as a conversation's stream does (LOOM-144).
+// that reads the list once the stream is open is never left showing an
+// older state than the stream's last poll. It ends with its session, as a
+// conversation's stream does (LOOM-144).
 func (s *Server) handleListStream(w http.ResponseWriter, r *http.Request) {
 	flusher, ok := w.(http.Flusher)
 	if !ok {
@@ -85,6 +86,12 @@ func (s *Server) handleListStream(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 	defer s.streams.add(sess.ID, cancel)()
+	// Logged out or revoked after requireAuth and before add: nothing
+	// would have ended this stream before its first heartbeat.
+	if !s.sessionStillValid(ctx, sess) {
+		writeError(w, http.StatusUnauthorized, "invalid or expired session")
+		return
+	}
 
 	conversationOf := map[string]string{}
 	seen, err := s.currentConversationHolds(ctx, conversationOf)
