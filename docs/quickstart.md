@@ -8,7 +8,7 @@
 - a **Claude Code or Codex account** to sign the agent in with.
 
 Time: about **10 minutes** to a signed-in agent on a 50 Mbit/s connection, most of it the agent image download
-(517 MB, 2 GB unpacked) and the sign-in. A slower connection adds to the download. See [Timings](#timings).
+(545 MB, 2 GB unpacked) and the sign-in. A slower connection adds to the download. See [Timings](#timings).
 
 Everything runs on this one machine: `loomuxd` in one container, and the machine your agents work on in another
 container, which Loomux creates through the host's Docker engine.
@@ -28,13 +28,13 @@ mkdir loomux && cd loomux
 curl -fsSLO https://raw.githubusercontent.com/Loomux/server/main/deploy/quickstart/compose.yaml
 ```
 
-Pick the latest full release (0.4.0) from [Releases](https://github.com/Loomux/server/releases); patches are
+Pick the latest full release (0.5.0) from [Releases](https://github.com/Loomux/server/releases); patches are
 pre-releases. Then make the `.env` file beside `compose.yaml`. It asks for the password you'll log in with and
 for your router API key, and prints neither. Hashing the password downloads the server image; if that step
-fails, these lines say so and don't write `.env` (run them again):
+fails, these lines say so and don't write `.env` (run them again). The commands on this page are for bash or zsh:
 
 ```sh
-LOOMUX_VERSION=0.4.0
+LOOMUX_VERSION=0.5.0
 printf 'Choose a Loomux password: '; stty -echo; read -r PW; stty echo; echo
 printf 'Router model API key: '; stty -echo; read -r KEY; stty echo; echo
 HASH=$(printf '%s\n' "$PW" | docker run --rm -i ghcr.io/loomux/server:$LOOMUX_VERSION -hash-password)
@@ -70,9 +70,9 @@ The health check answers `{"status":"healthy",…}` within a few seconds. Port 8
 
 At its first start Loomux installs the Docker plugin and creates one machine, `dev` (both are declared in
 `compose.yaml`). The machine's first start pulls the agent image, `ghcr.io/loomux/agent`, which carries
-Claude Code, Codex, tmux and git. That takes a few minutes. Loomux gives a new machine 10 minutes, the
-download included, so on a connection slower than about 10 Mbit/s the machine goes to `error` with
-`unavailable: cancelled`: see [Troubleshooting](#troubleshooting).
+Claude Code, Codex, tmux and git. That takes a few minutes, or longer on a slow connection. The download may
+take up to 30 minutes, which a connection slower than about 2.5 Mbit/s won't make: see
+[Troubleshooting](#troubleshooting).
 
 ## 3. Log in and wait for the machine
 
@@ -125,8 +125,13 @@ specific session.
 ## Stop, or remove everything
 
 ```sh
-docker compose stop          # stop the server; the machine keeps running until you stop it
-docker compose up -d         # start again, nothing lost
+docker compose stop
+```
+
+stops the server. The machine keeps running until you stop it. To start again, nothing lost:
+
+```sh
+docker compose up -d
 ```
 
 To remove it all (the server's database, the machine and its data). The last three commands remove every
@@ -164,24 +169,26 @@ again, empty. Take it out of `LOOMUX_PLUGINS_SEED` first to remove it for good.
 
   ```sh
   printf 'Loomux password: '; stty -echo; read -r PW; stty echo; echo
-  printf '%s\n' "$PW" | docker run --rm -i ghcr.io/loomux/server:0.4.0 -hash-password; unset PW
+  printf '%s\n' "$PW" | docker run --rm -i ghcr.io/loomux/server:0.5.0 -hash-password; unset PW
   ```
 
   Put the line it prints on the `LOOMUX_AUTH_PASSWORD_HASH` line, inside its single quotes, then run
   `docker compose up -d`.
+- **Your first message fails with `Routing failed`**: the health check doesn't try the router key, so a wrong key
+  or model name shows up only here. `docker compose logs loomuxd` has the provider's answer (`401` is the key).
+  Fix that line in `.env`, run `docker compose up -d`, and send the message again.
 - **The Docker plugin is in `error`** (on **Plugins**, and in `docker compose logs loomuxd`) with `can't reach
   the docker engine … connect: permission denied`: `DOCKER_GID` in `.env` isn't the socket's group. Compare it
   with `stat -c %g /var/run/docker.sock`, fix it, and run `docker compose up -d` again.
-- **The machine is in `error` with `unavailable: cancelled`**, about 10 minutes after the first start: the
-  agent image didn't finish downloading in the 10 minutes Loomux gives a new machine. Download it yourself,
-  with no time limit:
+- **The machine is in `error`, and its reason says the agent image didn't finish downloading** (or `pulling its
+  image, which hadn't finished`): the download took more than 30 minutes. Download it yourself, with no time
+  limit:
 
   ```sh
   docker pull "$(docker compose logs loomuxd | grep -o 'pulling ghcr.io/loomux/agent:[^"]*' | tail -1 | cut -d' ' -f2)"
   ```
 
-  Then open `dev` in **Machines**, **Delete this machine**, and run `docker compose restart`: the start makes
-  `dev` again, from the image you downloaded. (**Retry** doesn't work here: the machine was never made.)
+  Then open `dev` in **Machines** and press **Retry**: it makes the machine from the image you downloaded.
 - **The machine stays `error`** for another reason: its reason is on the Machines page; `docker compose logs
   loomuxd` has the detail.
 - **macOS or Windows (Docker Desktop):** not tested. The compose file relies on host networking.
@@ -194,10 +201,9 @@ Measured with release 0.3.155, on a Linux laptop with Docker 29.9, following thi
 |---|---|
 | 1. Write the configuration | a few seconds of commands, plus typing a password and a key; the server image is a 38 MB download |
 | 2. Start it | 14 s to a healthy server |
-| 3. The machine | 30 s once the agent image is on the host. The image is a 517 MB download, then about 1.5 min to unpack |
+| 3. The machine | 30 s once the agent image is on the host. The image was a 517 MB download, then about 1.5 min to unpack |
 | 4. Sign the agent in | 4 min, by a person, the browser sign-in included |
 | 5. Ask for something | not measured yet |
 
 That is about 10 minutes to a signed-in agent on a 50 Mbit/s connection. The downloads alone take about
-15 minutes at 5 Mbit/s, longer than the 10 minutes a new machine gets: at that speed, expect the
-`unavailable: cancelled` entry in [Troubleshooting](#troubleshooting).
+15 minutes at 5 Mbit/s: the machine just takes longer to reach **running**.
