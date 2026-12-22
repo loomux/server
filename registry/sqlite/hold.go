@@ -86,6 +86,9 @@ func (s *Store) AcquireDriveHold(ctx context.Context, h *registry.TaskHold, t *r
 			string(t.Status), updatedAt, t.ID, string(from)); err != nil {
 			return nil, false, fmt.Errorf("sqlite: acquire drive hold: %w", err)
 		}
+		if err := recordTaskWait(ctx, tx, t.ID); err != nil {
+			return nil, false, err
+		}
 		t.UpdatedAt = updatedAt
 	}
 	if err := tx.Commit(); err != nil {

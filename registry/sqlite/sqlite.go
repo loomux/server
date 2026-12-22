@@ -698,7 +698,7 @@ func (s *Store) DeleteWorkspaceAndTasks(ctx context.Context, id string) error {
 		return fmt.Errorf("sqlite: delete workspace and tasks: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(ctx, `DELETE FROM tasks WHERE workspace_id = ?`, id); err != nil {
+	if _, err := deleteTasks(ctx, tx, `workspace_id = ?`, id); err != nil {
 		return fmt.Errorf("sqlite: delete workspace tasks: %w", err)
 	}
 	res, err := tx.ExecContext(ctx, `DELETE FROM workspaces WHERE id = ?`, id)
@@ -737,10 +737,17 @@ func scanWorkspace(row rowScanner) (*registry.Workspace, error) {
 }
 
 func (s *Store) CreateTask(ctx context.Context, t *registry.Task) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("sqlite: create task: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	// Read once the transaction has the write lock, so the last task
+	// written is the newest (recordTaskWait).
 	now := time.Now().UTC()
 	t.CreatedAt = now
 	t.UpdatedAt = now
-	_, err := s.db.ExecContext(ctx, `
+	_, err = tx.ExecContext(ctx, `
 		INSERT INTO tasks (
 			id, workspace_id, kind, agent_type, tmux_session, status, conversation_id,
 			created_at, updated_at, started_at, completed_at, reaped_at, command, exit_code,
@@ -755,6 +762,12 @@ func (s *Store) CreateTask(ctx context.Context, t *registry.Task) error {
 		return fmt.Errorf("%w: workspace %q does not exist", registry.ErrConflict, t.WorkspaceID)
 	}
 	if err != nil {
+		return fmt.Errorf("sqlite: create task: %w", err)
+	}
+	if err := recordTaskWait(ctx, tx, t.ID); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("sqlite: create task: %w", err)
 	}
 	return nil
@@ -807,7 +820,7 @@ func listTasksByWorkspace(ctx context.Context, q interface {
 }
 
 func (s *Store) SetTaskReapedAt(ctx context.Context, id string, at time.Time) error {
-	res, err := s.db.ExecContext(ctx, `UPDATE tasks SET reaped_at = ?, updated_at = ? WHERE id = ?`, at, time.Now().UTC(), id)
+	res, err := s.db.ExecContext(ctx, `UPDATE tasks SET reaped_at = ? WHERE id = ?`, at, id)
 	if err != nil {
 		return fmt.Errorf("sqlite: set task reaped_at: %w", err)
 	}
@@ -820,8 +833,13 @@ func (s *Store) SetTaskReapedAt(ctx context.Context, id string, at time.Time) er
 }
 
 func (s *Store) UpdateTask(ctx context.Context, t *registry.Task) error {
-	t.UpdatedAt = time.Now().UTC()
-	res, err := s.db.ExecContext(ctx, `
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("sqlite: update task: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	t.UpdatedAt = time.Now().UTC() // with the write lock: see CreateTask
+	res, err := tx.ExecContext(ctx, `
 		UPDATE tasks SET
 			kind = ?, agent_type = ?, tmux_session = ?, status = ?, conversation_id = ?,
 			updated_at = ?, started_at = ?, completed_at = ?, reaped_at = ?, command = ?, exit_code = ?,
@@ -834,17 +852,38 @@ func (s *Store) UpdateTask(ctx context.Context, t *registry.Task) error {
 	if err != nil {
 		return fmt.Errorf("sqlite: update task: %w", err)
 	}
-	return requireRowAffected(res, "task", t.ID)
+	if err := requireRowAffected(res, "task", t.ID); err != nil {
+		return err
+	}
+	if err := recordTaskWait(ctx, tx, t.ID); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("sqlite: update task: %w", err)
+	}
+	return nil
 }
 
 // TransitionTask is one UPDATE guarded by the status, so the check and
 // the write can't be split by another writer.
 func (s *Store) TransitionTask(ctx context.Context, t *registry.Task, from registry.TaskStatus) (bool, error) {
-	applied, err := transitionTask(ctx, s.db, t, from)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, fmt.Errorf("sqlite: transition task: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	updatedAt := t.UpdatedAt
+	applied, err := transitionTask(ctx, tx, t, from)
 	if err != nil {
 		return false, err
 	}
-	if !applied {
+	if applied {
+		if err := tx.Commit(); err != nil {
+			t.UpdatedAt = updatedAt
+			return false, fmt.Errorf("sqlite: transition task: %w", err)
+		}
+	} else {
+		_ = tx.Rollback()
 		if _, err := s.GetTask(ctx, t.ID); err != nil {
 			return false, err
 		}
@@ -852,11 +891,12 @@ func (s *Store) TransitionTask(ctx context.Context, t *registry.Task, from regis
 	return applied, nil
 }
 
-// transitionTask is TransitionTask's guarded UPDATE on q, the pool or a
-// transaction; it doesn't tell an unknown task from a changed status.
-func transitionTask(ctx context.Context, q querier, t *registry.Task, from registry.TaskStatus) (bool, error) {
+// transitionTask is TransitionTask's guarded UPDATE in tx, with the wait
+// it opens or closes; it doesn't tell an unknown task from a changed
+// status.
+func transitionTask(ctx context.Context, tx *sql.Tx, t *registry.Task, from registry.TaskStatus) (bool, error) {
 	updatedAt := time.Now().UTC()
-	res, err := q.ExecContext(ctx, `
+	res, err := tx.ExecContext(ctx, `
 		UPDATE tasks SET
 			status = ?, updated_at = ?, completed_at = ?, exit_code = ?,
 			failure_reason = ?, error_class = ?, output_tail = ?, attention = ?, output = ?
@@ -874,16 +914,30 @@ func transitionTask(ctx context.Context, q querier, t *registry.Task, from regis
 	if n == 0 {
 		return false, nil
 	}
+	if err := recordTaskWait(ctx, tx, t.ID); err != nil {
+		return false, err
+	}
 	t.UpdatedAt = updatedAt
 	return true, nil
 }
 
 func (s *Store) DeleteTask(ctx context.Context, id string) error {
-	res, err := s.db.ExecContext(ctx, `DELETE FROM tasks WHERE id = ?`, id)
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("sqlite: delete task: %w", err)
 	}
-	return requireRowAffected(res, "task", id)
+	defer func() { _ = tx.Rollback() }()
+	n, err := deleteTasks(ctx, tx, `id = ?`, id)
+	if err != nil {
+		return fmt.Errorf("sqlite: delete task: %w", err)
+	}
+	if n == 0 {
+		return fmt.Errorf("%w: task %q", registry.ErrNotFound, id)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("sqlite: delete task: %w", err)
+	}
+	return nil
 }
 
 // CreateTaskTurn records one turn of a task (LOOM-91).

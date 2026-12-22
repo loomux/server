@@ -50,7 +50,9 @@ would already need to contain it.
 
 `Reap` tears down an idle task's session but — unlike `Fail`/`Complete` —
 deliberately leaves `Status` and the workspace's `Status` unchanged;
-`registry.Task.ReapedAt` is set purely for visibility. A reaped task is
+`registry.Task.ReapedAt` is set, and `UpdatedAt` stays, since the task
+still waits since then (LOOM-322). The `Reaper` skips a task that has
+`ReapedAt`, so it isn't reaped again at each sweep. A reaped task is
 still logically open as far as the conversation goes; only its session is
 gone. `router.dispatchToAgent`'s stale-session fallback (LOOM-16) is what
 actually transitions a reaped task to `Failed`, the moment a follow-up

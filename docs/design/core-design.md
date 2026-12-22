@@ -447,6 +447,16 @@ Lifecycle for an `agent` task:
    `GET /api/v1/conversations/{id}/events`, oldest first, and kept for
    `LOOMUX_EVENT_RETENTION` (90 days; `0` keeps it). Recording never
    fails a turn: a write that fails is logged.
+   When a conversation starts and stops waiting on the user is recorded
+   too (LOOM-322), in `waits`: an offer, an agent's prompt, an agent
+   waiting for a reply, a failed turn. The store writes these itself, in
+   the transaction of the task, dispatch or confirmation change that
+   opens or closes the wait, so the record can't disagree with it.
+   `GET /api/v1/waits` lists the ended ones by time range, for a client
+   that shows past days, and a waiting task says `waiting_since`. They are
+   kept as long as the events. For this record to hold, a task's
+   `updated_at` moves only when its status is written: reaping its idle
+   session leaves it.
 4. At any point, attaching via `ssh` + `tmux -L loomux attach` to watch is
    free and has no side effects. Taking over (see §4) pauses automated dispatch for that
    task until released.

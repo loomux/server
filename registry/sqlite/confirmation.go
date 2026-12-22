@@ -19,7 +19,12 @@ func (s *Store) CreateConfirmation(ctx context.Context, c *registry.Confirmation
 	if c.Status == "" {
 		c.Status = registry.ConfirmationPending
 	}
-	_, err := s.db.ExecContext(ctx, `INSERT INTO confirmations (`+confirmationColumns+`)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("sqlite: create confirmation: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	_, err = tx.ExecContext(ctx, `INSERT INTO confirmations (`+confirmationColumns+`)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		c.ID, c.ConversationID, nullIfEmpty(c.DispatchID), c.Kind, c.TargetID, c.TargetName, c.AgentType, c.Command,
 		c.Workspace, c.GitRemote, string(c.Status), c.StatusReason, c.CreatedAt, c.ExpiresAt, c.ResolvedAt)
@@ -29,18 +34,45 @@ func (s *Store) CreateConfirmation(ctx context.Context, c *registry.Confirmation
 	if err != nil {
 		return fmt.Errorf("sqlite: create confirmation: %w", err)
 	}
+	if c.Status == registry.ConfirmationPending {
+		expires := c.ExpiresAt.UTC()
+		if err := openWait(ctx, tx, registry.Wait{ConversationID: c.ConversationID, Kind: registry.WaitOffer,
+			ConfirmationID: c.ID, OpenedAt: c.CreatedAt}, &expires); err != nil {
+			return err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("sqlite: create confirmation: %w", err)
+	}
 	return nil
 }
 
 func (s *Store) ResolveConfirmation(ctx context.Context, id string, status registry.ConfirmationStatus, reason string) error {
-	res, err := s.db.ExecContext(ctx, `UPDATE confirmations SET status = ?, status_reason = ?, resolved_at = ?
-		WHERE id = ? AND status = 'pending'`, string(status), reason, time.Now().UTC(), id)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("sqlite: resolve confirmation: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	now := time.Now().UTC()
+	res, err := tx.ExecContext(ctx, `UPDATE confirmations SET status = ?, status_reason = ?, resolved_at = ?
+		WHERE id = ? AND status = 'pending'`, string(status), reason, now, id)
 	if err != nil {
 		return fmt.Errorf("sqlite: resolve confirmation: %w", err)
 	}
 	if n, _ := res.RowsAffected(); n == 1 {
+		closed := registry.WaitAnswered
+		if status == registry.ConfirmationExpired {
+			closed = registry.WaitExpired
+		}
+		if err := closeWaits(ctx, tx, closed, now, `kind = 'offer' AND confirmation_id = ?`, id); err != nil {
+			return err
+		}
+		if err := tx.Commit(); err != nil {
+			return fmt.Errorf("sqlite: resolve confirmation: %w", err)
+		}
 		return nil
 	}
+	_ = tx.Rollback()
 	var cur string
 	err = s.db.QueryRowContext(ctx, `SELECT status FROM confirmations WHERE id = ?`, id).Scan(&cur)
 	if err == sql.ErrNoRows {
@@ -79,9 +111,21 @@ func (s *Store) ListConfirmationsByConversation(ctx context.Context, conversatio
 }
 
 func (s *Store) ExpirePendingConfirmations(ctx context.Context) (int, error) {
-	res, err := s.db.ExecContext(ctx, `UPDATE confirmations SET status = 'expired', resolved_at = ?
-		WHERE status = 'pending'`, time.Now().UTC())
+	now := time.Now().UTC()
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
+		return 0, fmt.Errorf("sqlite: expire confirmations: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	res, err := tx.ExecContext(ctx, `UPDATE confirmations SET status = 'expired', resolved_at = ?
+		WHERE status = 'pending'`, now)
+	if err != nil {
+		return 0, fmt.Errorf("sqlite: expire confirmations: %w", err)
+	}
+	if err := closeWaits(ctx, tx, registry.WaitExpired, now, `kind = 'offer'`); err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(); err != nil {
 		return 0, fmt.Errorf("sqlite: expire confirmations: %w", err)
 	}
 	n, _ := res.RowsAffected()

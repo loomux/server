@@ -534,6 +534,11 @@ or gave one the server refused.
     `takeover` below), left out when nobody watches. A watcher is never
     `held_by`: a row that is only watched has `watchers` and no
     `held_by`.
+    Since LOOM-322 a row whose `status` is `needs_attention` or
+    `awaiting_input` also carries `waiting_since`: when that wait on the
+    user began. It is earlier than the task's `updated_at` when one
+    prompt replaced another, which moves `updated_at` but is the same
+    wait. Left out on every other row.
   - **Enums are snake_case** throughout the API (API v1 freeze review,
     item 9). Two were kebab-case before 1.0, and the store still spells
     them that way: task statuses (`running`, `awaiting_input`,
@@ -569,6 +574,10 @@ or gave one the server refused.
     hold is never in `hold`.
     A `one_shot` task (LOOM-351) has no `tmux_session` and carries
     `output`: what it printed on stdout, bounded and redacted.
+    An agent task that waits on the user carries `waiting_since`
+    (LOOM-322), as on the list row: only the conversation's newest task
+    does. For one already waiting when the server was upgraded to keep
+    this record, it is the time of the upgrade.
   - `GET /api/v1/conversations/{id}/events` — auth-gated (LOOM-110), the
     conversation's dispatch audit trail, oldest first: `{conversation_id,
     events: [{id, dispatch_id?, created_at, kind, model?, tier?,
@@ -580,6 +589,29 @@ or gave one the server refused.
     commands are redacted like transcripts. An
     unknown conversation, or one past `LOOMUX_EVENT_RETENTION`, has an
     empty list. Backed by `EventStore` (`WithEvents`); `501` without it.
+  - `GET /api/v1/waits?from=&to=` — auth-gated (LOOM-322), the ended
+    waits on the user that overlap a time range, of every conversation,
+    oldest first: `{waits: [{id, conversation_id, kind, opened_at,
+    closed_at, close_reason, workspace_id?, task_id?, dispatch_id?,
+    confirmation_id?}, ...], recorded_since}`. `from` and `to` are
+    RFC 3339 times, at most 31 days apart (`400` otherwise); the list is
+    complete, never paged. A wait that is still open isn't listed: the
+    conversations say what waits now.
+    - `kind` is `offer` (a confirmation), `prompt` (a task in
+      `needs_attention`), `awaiting` (a task in `awaiting_input`) or
+      `failed` (a dispatch that failed or was interrupted, until the
+      conversation's next one; not a cancelled or taken-over one), with
+      the id of the thing it was about.
+    - `close_reason` is `answered`, `expired` (an offer that timed out,
+      or that a restart forgot) or `ended` (taken over, cancelled,
+      deleted, or superseded by another task of the conversation). Read
+      a value you don't know as `ended`.
+    - `workspace_id` may name a workspace deleted since.
+    - `recorded_since` is the time from which no wait is missing: when
+      the server began to keep this record, or later. It moves forward
+      as waits pass `LOOMUX_EVENT_RETENTION`, and when a wait that was
+      already open at that beginning ends, as such a one is never listed.
+    Backed by `WaitStore` (`WithWaits`); `501` without it.
   - `GET /api/v1/conversations/{id}/stream` — auth-gated (LOOM-21),
     Server-Sent Events reporting task status transitions for one
     conversation, so a client can watch a dispatch progress instead of
@@ -1065,6 +1097,9 @@ client that assumed the list was complete. Today that is
 `false`) and `GET /api/v1/tasks/{id}/transcript` (`turns`). Clients must
 check `has_more`: `false` means the list is complete, `true` that more
 remain.
+
+`GET /api/v1/waits` is bounded by its time range instead, and complete
+within it.
 
 The other lists are **complete lists** for all of v1: `GET /workspaces`,
 `/targets`, `/credentials`, `/ssh-keys`, `/sessions` and `/targets/{id}/agents`,

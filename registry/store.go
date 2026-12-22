@@ -105,7 +105,8 @@ type Store interface {
 	// SetTaskReapedAt records that the idle reaper tore the task's
 	// session down, touching nothing else (LOOM-120): a whole-row
 	// UpdateTask from the reaper could revert a concurrent status change.
-	// ErrNotFound for an unknown id.
+	// Not even updated_at moves (LOOM-322): the task still waits since it
+	// did. ErrNotFound for an unknown id.
 	SetTaskReapedAt(ctx context.Context, id string, at time.Time) error
 	DeleteTask(ctx context.Context, id string) error
 	// CreateTaskTurn records one turn of a task (LOOM-91), stamping
@@ -268,6 +269,39 @@ type Store interface {
 	// cutoff (retention, as for confirmations), returning how many it
 	// deleted. An active hold is never deleted.
 	DeleteTaskHoldsEndedBefore(ctx context.Context, cutoff time.Time) (int, error)
+
+	// ListWaits, ListOpenTaskWaits and DeleteWaitsEndedBefore keep the
+	// record of waits on the user (LOOM-322). There is no method to
+	// write one: the store opens and closes them in the transaction of
+	// the change that does.
+	//
+	//   - An agent task in needs-attention or awaiting-input waits
+	//     (prompt, awaiting) while it is its conversation's newest task,
+	//     from when its status was written: another task of the
+	//     conversation created or written ends the wait. A prompt that
+	//     replaces a prompt stays in the same one. Going to running
+	//     answers it, anything else ends it. One the task's own turn
+	//     opened and then finished or failed, its dispatch still in
+	//     flight, is dropped: nothing was asked.
+	//   - A dispatch that failed or was interrupted (not cancelled, not
+	//     taken_over) waits (failed) until the conversation's next one.
+	//   - A pending confirmation waits (offer) until resolved, or its
+	//     ExpiresAt if that is earlier, resolved or not.
+	//
+	// Deleting tasks ends their waits; a waiting task that is then its
+	// conversation's newest starts a new one, its updated_at moved to now.
+	//
+	// ListWaits returns the ended waits that overlap from..to, oldest
+	// first, and the time since which none is missing: the latest of
+	// when the record began, the last retention cutoff, and the end of
+	// any wait already open when the record began, which is never listed.
+	ListWaits(ctx context.Context, from, to time.Time) (waits []*Wait, recordedSince time.Time, err error)
+	// ListOpenTaskWaits returns every open prompt and awaiting wait, at
+	// most one per conversation, those from before the record included.
+	ListOpenTaskWaits(ctx context.Context) ([]*Wait, error)
+	// DeleteWaitsEndedBefore deletes the waits that ended before cutoff
+	// (retention), returning how many it deleted. An open one is kept.
+	DeleteWaitsEndedBefore(ctx context.Context, cutoff time.Time) (int, error)
 
 	// SetTargetHostKeys pins (or, with "", unpins) a target's host keys
 	// (LOOM-114); ErrNotFound if there's no such target.

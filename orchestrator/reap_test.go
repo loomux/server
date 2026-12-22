@@ -460,6 +460,69 @@ func TestReaper_EventRetention(t *testing.T) {
 	}
 }
 
+// LOOM-322: the record of waits on the user is kept as long as the events.
+func TestReaper_EventRetentionCoversWaits(t *testing.T) {
+	store, ws, _, _, o := setup(t)
+	ctx := context.Background()
+	task := awaitingTask(t, store, o, ws, "conv-1")
+	if err := o.Complete(ctx, task.ID, registry.TaskStatusAwaitingInput, ""); err != nil {
+		t.Fatalf("Complete: %v", err)
+	}
+	count := func() int {
+		waits, _, err := store.ListWaits(ctx, time.Now().Add(-time.Hour), time.Now().Add(time.Hour))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(waits)
+	}
+	for _, tc := range []struct {
+		opts []orchestrator.ReaperOption
+		want int
+	}{
+		{nil, 1},
+		{[]orchestrator.ReaperOption{orchestrator.WithEventRetention(time.Hour)}, 1},
+		{[]orchestrator.ReaperOption{orchestrator.WithEventRetention(time.Nanosecond)}, 0},
+	} {
+		orchestrator.NewReaper(o, time.Hour, tc.opts...).Sweep(ctx)
+		if n := count(); n != tc.want {
+			t.Errorf("waits after a sweep with %d options = %d, want %d", len(tc.opts), n, tc.want)
+		}
+	}
+}
+
+// LOOM-322: a reaped task keeps its updated_at, the time it has waited
+// since, and isn't reaped again at each later sweep for being idle.
+func TestReaper_ReapsOnceAndKeepsWaitingSince(t *testing.T) {
+	store, ws, _, _, o := setup(t)
+	ctx := context.Background()
+	task := awaitingTask(t, store, o, ws, "conv-1")
+	before, err := store.GetTask(ctx, task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reaped := 0
+	reaper := orchestrator.NewReaper(o, 24*time.Hour,
+		orchestrator.WithReaperLogger(func(format string, _ ...any) {
+			if strings.Contains(format, "reaped task") {
+				reaped++
+			}
+		}),
+		orchestrator.WithReaperClock(func() time.Time { return time.Now().Add(48 * time.Hour) }))
+	reaper.Sweep(ctx)
+	first := reapedAt(t, store, task.ID)
+	reaper.Sweep(ctx)
+	if again := reapedAt(t, store, task.ID); reaped != 1 || first == nil || !again.Equal(*first) {
+		t.Errorf("reaped %d times, at %v then %v; want once", reaped, first, again)
+	}
+	after, err := store.GetTask(ctx, task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !after.UpdatedAt.Equal(before.UpdatedAt) {
+		t.Errorf("updated_at moved from %v to %v when reaped", before.UpdatedAt, after.UpdatedAt)
+	}
+}
+
 // awaitingTask launches a task in ws and leaves it waiting for a
 // follow-up, the one state the reaper closes.
 func awaitingTask(t *testing.T, store registry.Store, o *orchestrator.Orchestrator, ws *registry.Workspace, conv string) *registry.Task {

@@ -95,6 +95,10 @@ func Run(t *testing.T, newStore func(t *testing.T) registry.Store) {
 	t.Run("StreamCursors", func(t *testing.T) { testStreamCursors(t, newStore(t)) })
 	t.Run("DispatchWithUserMessage", func(t *testing.T) { testDispatchWithUserMessage(t, newStore(t)) })
 	t.Run("Confirmations", func(t *testing.T) { testConfirmations(t, newStore(t)) })
+	t.Run("Waits", func(t *testing.T) { testWaits(t, newStore(t)) })
+	t.Run("WaitsRange", func(t *testing.T) { testWaitsRange(t, newStore(t)) })
+	t.Run("WaitsRetention", func(t *testing.T) { testWaitsRetention(t, newStore(t)) })
+	t.Run("WaitsConcurrent", func(t *testing.T) { testWaitsConcurrent(t, newStore(t)) })
 	t.Run("DispatchEvents", func(t *testing.T) { testDispatchEvents(t, newStore(t)) })
 	t.Run("DispatchConfirmationID", func(t *testing.T) { testDispatchConfirmationID(t, newStore(t)) })
 	t.Run("DispatchIdempotencyKeyUnique", func(t *testing.T) { testDispatchIdempotencyKeyUnique(t, newStore(t)) })
@@ -1699,6 +1703,9 @@ func testTaskSetReapedAt(t *testing.T, s registry.Store) {
 	got, err := s.GetTask(ctx, task.ID)
 	if err != nil {
 		t.Fatalf("GetTask: %v", err)
+	}
+	if !got.UpdatedAt.Equal(task.UpdatedAt) {
+		t.Errorf("UpdatedAt moved from %v to %v (LOOM-322)", task.UpdatedAt, got.UpdatedAt)
 	}
 	if got.ReapedAt == nil || !got.ReapedAt.Equal(at) {
 		t.Errorf("ReapedAt = %v, want %v", got.ReapedAt, at)

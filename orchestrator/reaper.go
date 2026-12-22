@@ -136,7 +136,8 @@ func WithTurnRetention(d time.Duration) ReaperOption {
 }
 
 // WithEventRetention makes each sweep delete dispatch events (LOOM-110's
-// audit trail) recorded more than d ago. Zero (the default) keeps them.
+// audit trail) recorded more than d ago, and waits on the user (LOOM-322)
+// that ended more than d ago. Zero (the default) keeps them.
 func WithEventRetention(d time.Duration) ReaperOption {
 	return func(r *Reaper) { r.eventRetention = d }
 }
@@ -199,6 +200,11 @@ func (r *Reaper) Sweep(ctx context.Context) {
 			r.logf("orchestrator: reaper: event retention: %v", err)
 		} else if n > 0 {
 			r.logf("orchestrator: reaper: deleted %d dispatch events older than %s", n, r.eventRetention)
+		}
+		if n, err := r.orch.store.DeleteWaitsEndedBefore(ctx, now.Add(-r.eventRetention)); err != nil {
+			r.logf("orchestrator: reaper: wait retention: %v", err)
+		} else if n > 0 {
+			r.logf("orchestrator: reaper: deleted %d waits ended more than %s ago", n, r.eventRetention)
 		}
 	}
 	r.reapIdle(ctx, workspaces, now)
@@ -351,9 +357,11 @@ func (r *Reaper) provisioningStale(ws *registry.Workspace, now time.Time) bool {
 }
 
 // isReapable reports whether t is a candidate for idle-reaping at all —
-// AwaitingInput only. See the Reaper doc comment for why Running and
-// HumanTakeover are excluded; Completed/Failed are already terminal, no
-// live session to speak of.
+// AwaitingInput only, and not reaped already: a reaped task keeps its
+// status and its updated_at (LOOM-322), so it would be idle at every
+// sweep. See the Reaper doc comment for why Running and HumanTakeover are
+// excluded; Completed/Failed are already terminal, no live session to
+// speak of.
 func isReapable(t *registry.Task) bool {
-	return t.Status == registry.TaskStatusAwaitingInput
+	return t.Status == registry.TaskStatusAwaitingInput && t.ReapedAt == nil
 }
