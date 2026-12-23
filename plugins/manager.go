@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"reflect"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -133,6 +134,9 @@ type Manager struct {
 	// from SocketWaitBackoff, doubling, up to SocketWaitMaxBackoff.
 	// NewManager sets the defaults; a zero SocketWait fails at once.
 	SocketWait, SocketWaitBackoff, SocketWaitMaxBackoff time.Duration
+	// CheckRetryPause is the wait before a check without a verdict is
+	// asked again (see check). NewManager sets the default.
+	CheckRetryPause time.Duration
 
 	mu        sync.Mutex // guards the maps below
 	instances map[string]*Instance
@@ -141,6 +145,11 @@ type Manager struct {
 	checks    map[string]protocol.CheckResult
 	secrets   map[string][]string    // every secret value configured in this process, for redaction
 	locks     map[string]*sync.Mutex // the lifecycle lock per plugin id
+
+	// life ends when Close is called, and with it any check under way:
+	// Close needs the lifecycle lock a check holds.
+	life    context.Context
+	endLife context.CancelFunc
 
 	// seedMu runs one seed application at a time: each reads, then
 	// writes, the record of what the seed made (LOOM-349).
@@ -159,11 +168,14 @@ func NewManager(store registry.Store, catalog *Catalog, host protocol.HostInfo, 
 	if catalog.HostVersion == "" {
 		catalog.HostVersion = host.Version
 	}
+	life, endLife := context.WithCancel(context.Background())
 	return &Manager{
+		life: life, endLife: endLife,
 		store: store, catalog: catalog, host: host, logger: logger, met: met,
 		instances: map[string]*Instance{}, checks: map[string]protocol.CheckResult{},
 		secrets: map[string][]string{}, locks: map[string]*sync.Mutex{}, waits: map[string]*socketWait{},
 		SocketWait: DefaultSocketWait, SocketWaitBackoff: DefaultSocketWaitBackoff, SocketWaitMaxBackoff: DefaultSocketWaitMaxBackoff,
+		CheckRetryPause: DefaultCheckRetryPause,
 	}
 }
 
@@ -174,6 +186,18 @@ const (
 	DefaultSocketWaitBackoff    = time.Second
 	DefaultSocketWaitMaxBackoff = 30 * time.Second
 )
+
+// A check without a verdict is asked again this many times, this far
+// apart. The Kubernetes plugin's check itself waits 15 s for its
+// network-isolation canary, so this gives a slow node about a minute.
+const (
+	checkRetries           = 3
+	DefaultCheckRetryPause = time.Second
+)
+
+// failTimeout bounds stopping a failed plugin's instance (which has
+// DefaultStopTimeout) and recording why.
+const failTimeout = DefaultStopTimeout + 5*time.Second
 
 // ReasonWaitingForSocket is the instance reason (state restarting) of a
 // sidecar plugin whose socket isn't there yet.
@@ -854,6 +878,7 @@ func (m *Manager) Running(id string) bool {
 
 // Close stops every running plugin and ends every socket wait.
 func (m *Manager) Close(ctx context.Context) error {
+	m.endLife()
 	// The waits first: one retrying now may still start an instance.
 	// Once closed, a start that finds no socket fails instead of
 	// beginning a wait nothing would end.
@@ -1085,9 +1110,28 @@ func (m *Manager) instanceRecovered(id string, i *Instance) {
 	_ = m.check(ctx, p, i)
 }
 
-// check runs the plugin's check and records the row's status from it.
+// check runs the plugin's check and records the row's status from it. A
+// check that isn't OK but reports no error has no verdict yet (the
+// Kubernetes plugin's isolation canary is still running, say): it's
+// asked again a few times first, since nothing else would ask before
+// someone enabled the plugin by hand. Close ends it without a word on
+// the row: the next start checks again.
 func (m *Manager) check(ctx context.Context, p *registry.Plugin, inst *Instance) error {
-	res, err := inst.Check(ctx)
+	checkCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	defer context.AfterFunc(m.life, cancel)()
+	res, err := inst.Check(checkCtx)
+	for i := 0; i < checkRetries && err == nil && noVerdict(res); i++ {
+		select {
+		case <-checkCtx.Done():
+			err = checkCtx.Err()
+		case <-time.After(m.CheckRetryPause):
+			res, err = inst.Check(checkCtx)
+		}
+	}
+	if m.life.Err() != nil {
+		return fmt.Errorf("plugins: %s: the Manager was closed during the check", p.Label)
+	}
 	if err != nil {
 		return m.fail(ctx, p, "check: "+m.redact(p.ID, safeError(err)), nil)
 	}
@@ -1101,14 +1145,26 @@ func (m *Manager) check(ctx context.Context, p *registry.Plugin, inst *Instance)
 	return m.setStatus(ctx, p, registry.PluginStatusInstalled, "")
 }
 
+// noVerdict: not OK, with something to say and no error among it.
+func noVerdict(res protocol.CheckResult) bool {
+	return !res.OK && len(res.Problems) > 0 && !slices.ContainsFunc(res.Problems, func(pr protocol.Problem) bool {
+		return pr.Severity == protocol.SeverityError
+	})
+}
+
 // problemsReason is a check's failure in one line: its error-severity
-// messages, redacted.
+// messages, redacted, or its warnings when it reported no error.
 func (m *Manager) problemsReason(id string, problems []protocol.Problem) string {
-	var reasons []string
+	var reasons, warnings []string
 	for _, pr := range problems {
 		if pr.Severity == protocol.SeverityError {
 			reasons = append(reasons, m.redact(id, pr.Message))
+		} else {
+			warnings = append(warnings, m.redact(id, pr.Message))
 		}
+	}
+	if len(reasons) == 0 {
+		reasons = warnings
 	}
 	if len(reasons) == 0 {
 		return "the plugin's check failed"
@@ -1120,6 +1176,10 @@ func (m *Manager) problemsReason(id string, problems []protocol.Problem) string 
 // reason is redacted here, whoever built it, so no caller can relay a
 // plugin's text unscrubbed.
 func (m *Manager) fail(ctx context.Context, p *registry.Plugin, reason string, problems []protocol.Problem) error {
+	// Also when the caller has gone: a stopped instance whose row still
+	// says installed would look healthy.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), failTimeout)
+	defer cancel()
 	reason = m.redact(p.ID, reason)
 	m.stopInstance(ctx, p.ID)
 	if err := m.setStatus(ctx, p, registry.PluginStatusError, reason); err != nil {

@@ -145,6 +145,109 @@ func TestManagerInstallCheckFails(t *testing.T) {
 	}
 }
 
+// A check with no verdict yet (not OK, but nothing wrong either) is asked
+// again instead of leaving a healthy plugin in status error.
+func TestManagerCheckPendingIsAskedAgain(t *testing.T) {
+	m, _, _ := newManager(t)
+	m.CheckRetryPause = time.Millisecond
+	v := install(t, m, "pending", map[string]any{"mode": fake.ModePendingCheck})
+	if v.Status != registry.PluginStatusInstalled || v.Instance.State != plugins.StateRunning {
+		t.Fatalf("after a pending check = %s (%s), instance %s", v.Status, v.StatusReason, v.Instance.State)
+	}
+}
+
+// One that never reaches a verdict still fails closed, and says why.
+func TestManagerCheckPendingForeverFails(t *testing.T) {
+	m, _, _ := newManager(t)
+	m.CheckRetryPause = time.Millisecond
+	v, err := m.Install(context.Background(), plugins.InstallRequest{Name: "fake", Source: registry.PluginSourceBundled, Label: "forever", Config: map[string]any{"mode": fake.ModePendingForever}})
+	var cf *plugins.CheckFailedError
+	if !errors.As(err, &cf) {
+		t.Fatalf("want *CheckFailedError, got %v", err)
+	}
+	if v == nil || v.Status != registry.PluginStatusError || !strings.Contains(v.StatusReason, "still looking") {
+		t.Fatalf("view = %+v", v)
+	}
+	if v.Instance.State == plugins.StateRunning {
+		t.Error("a failed plugin's instance should be stopped")
+	}
+}
+
+// installPending starts installing a plugin whose check never has a
+// verdict, waits until its instance runs, and returns the install's
+// result to come. The check then waits an hour before asking again.
+func installPending(ctx context.Context, t *testing.T, m *plugins.Manager) (id string, done chan error) {
+	t.Helper()
+	m.CheckRetryPause = time.Hour
+	done = make(chan error, 1)
+	go func() {
+		_, err := m.Install(ctx, plugins.InstallRequest{Name: "fake", Source: registry.PluginSourceBundled, Label: "pending", Config: map[string]any{"mode": fake.ModePendingForever}})
+		done <- err
+	}()
+	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		views, err := m.List(context.Background())
+		if err != nil {
+			t.Fatalf("List: %v", err)
+		}
+		if len(views) == 1 && views[0].Instance.State == plugins.StateRunning {
+			return views[0].ID, done
+		}
+	}
+	t.Fatal("the plugin never started")
+	return "", nil
+}
+
+// A request canceled while its check waits still records the failure:
+// a stopped plugin must not stay on the books as installed.
+func TestManagerCheckCanceledIsRecorded(t *testing.T) {
+	m, store, _ := newManager(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	id, done := installPending(ctx, t, m)
+	cancel()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Error("a canceled install should fail")
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("the canceled check kept waiting")
+	}
+	row, err := store.GetPlugin(context.Background(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row.Status != registry.PluginStatusError {
+		t.Errorf("status = %s, want error", row.Status)
+	}
+}
+
+// Close doesn't wait out a check's retries, and doesn't blame the plugin.
+func TestManagerCloseEndsPendingCheck(t *testing.T) {
+	m, store, _ := newManager(t)
+	id, done := installPending(context.Background(), t, m)
+	closed := make(chan error, 1)
+	go func() { closed <- m.Close(context.Background()) }()
+	select {
+	case err := <-closed:
+		if err != nil {
+			t.Errorf("Close: %v", err)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("Close waited for the check")
+	}
+	if err := <-done; err == nil {
+		t.Error("the interrupted install should fail")
+	}
+	row, err := store.GetPlugin(context.Background(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row.Status == registry.PluginStatusError {
+		t.Errorf("closing marked the plugin error: %s", row.StatusReason)
+	}
+}
+
 func TestManagerSetConfigKeepsOmittedSecret(t *testing.T) {
 	m, store, _ := newManager(t)
 	v := install(t, m, "cfg", map[string]any{"token": "s3cret", "greeting": "hello"})
