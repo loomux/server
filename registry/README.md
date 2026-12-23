@@ -21,7 +21,9 @@ on top of it.
   is ever stored, never the raw token. `Task.ReapedAt` is set by the idle
   reaper (`orchestrator.Reaper`, LOOM-16) — purely informational, doesn't
   change `Task.Status` or gate anything by itself; see
-  `orchestrator/README.md`.
+  `orchestrator/README.md`. `Wait` (`wait.go`, LOOM-322) is one stretch a
+  conversation waited on the user. `Store` has no method to write one:
+  the store records it with the change that opens or closes it.
 - `storetest/` — the backend-conformance test suite (`storetest.Run`).
   Any backend implementation should pass this suite unmodified.
 - `sqlite/` — the first `Store` implementation, backed by SQLite via the

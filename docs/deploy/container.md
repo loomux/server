@@ -240,7 +240,7 @@ persistent machine a plugin created is stopped once idle this long, and
 started again by the next request to it; see [plugins.md](plugins.md)),
 `LOOMUX_TURN_RETENTION` (720h; `0` keeps
 per-turn transcripts forever), `LOOMUX_EVENT_RETENTION` (2160h; `0` keeps the
-dispatch audit trail forever), `LOOMUX_SESSION_RETENTION` (168h: how long
+dispatch audit trail, and the record of waits on the user, forever), `LOOMUX_SESSION_RETENTION` (168h: how long
 a session's row is kept after it expired; `0` keeps them),
 `LOOMUX_DISPATCH_RETENTION` (2160h after a dispatch finished; never a queued
 or running one; its messages stay), `LOOMUX_CONFIRMATION_RETENTION` (720h

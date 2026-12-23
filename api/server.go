@@ -244,6 +244,7 @@ type Server struct {
 	agentSignIns         AgentSignIns
 	taskTurns            TaskTurnStore
 	events               EventStore
+	userWaits            WaitStore
 	scanHostKey          HostKeyScanner
 	hostKeys             HostKeyStore
 	scans                *scanResults
@@ -460,6 +461,7 @@ func NewServer(dispatcher Dispatcher, sessions SessionStore, workspaces Workspac
 	mux.HandleFunc("PATCH /api/v1/workspaces/{id}", s.requireAuth(s.handlePatchWorkspace))
 	mux.HandleFunc("GET /api/v1/conversations", s.requireAuth(s.handleListConversations))
 	mux.HandleFunc("GET /api/v1/stream", s.requireAuth(s.handleListStream))
+	mux.HandleFunc("GET /api/v1/waits", s.requireAuth(s.handleListWaits))
 	mux.HandleFunc("GET /api/v1/conversations/{id}", s.requireAuth(s.handleGetConversation))
 	mux.HandleFunc("GET /api/v1/conversations/{id}/stream", s.requireAuth(s.handleStream))
 	mux.HandleFunc("GET /api/v1/conversations/{id}/events", s.requireAuth(s.handleConversationEvents))
@@ -872,6 +874,11 @@ type conversationSummary struct {
 	// answered by POST /dispatch with confirmation_id. Absent when there
 	// is none (LOOM-267).
 	PendingConfirmationID string `json:"pending_confirmation_id,omitempty"`
+	// WaitingSince is when the wait Status is about began, for a row
+	// whose latest task is stopped at a prompt or awaits a reply:
+	// earlier than UpdatedAt if one prompt replaced another. Absent for
+	// any other (LOOM-322).
+	WaitingSince *time.Time `json:"waiting_since,omitempty"`
 }
 
 // heldBy is a list row's holder: the hold's client and when it was
@@ -969,6 +976,11 @@ func (s *Server) handleListConversations(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusInternalServerError, "could not list conversations")
 		return
 	}
+	waits, err := s.waitingSince(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "could not list conversations")
+		return
+	}
 	conversationOf := make(map[string]string, len(tasks))
 	for _, t := range tasks {
 		conversationOf[t.ID] = t.ConversationID
@@ -986,6 +998,7 @@ func (s *Server) handleListConversations(w http.ResponseWriter, r *http.Request)
 			WorkspaceID:    t.WorkspaceID,
 			Status:         apiTaskStatus(t.Status),
 			UpdatedAt:      t.UpdatedAt,
+			WaitingSince:   waitingSinceOf(waits, t),
 		}
 	}
 	for _, a := range activity {
@@ -1091,6 +1104,10 @@ type conversationTask struct {
 	// active watch holds, oldest first; empty when nobody watches
 	// (LOOM-271). Never the drive hold.
 	WatchHolds []*holdResponse `json:"watch_holds"`
+	// WaitingSince is when the task began to wait on the user, while it
+	// is needs_attention or awaiting_input and the conversation's newest:
+	// earlier than UpdatedAt if one prompt replaced another (LOOM-322).
+	WaitingSince *time.Time `json:"waiting_since,omitempty"`
 }
 
 type messageSummary struct {
@@ -1178,6 +1195,11 @@ func (s *Server) handleGetConversation(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "could not fetch conversation")
 		return
 	}
+	waits, err := s.waitingSince(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "could not fetch conversation")
+		return
+	}
 
 	out := make([]conversationTask, 0)
 	for _, t := range tasks {
@@ -1203,6 +1225,7 @@ func (s *Server) handleGetConversation(w http.ResponseWriter, r *http.Request) {
 			Attention:     t.Attention,
 			Hold:          newHoldResponse(holds[t.ID].drive),
 			WatchHolds:    newHoldResponses(holds[t.ID].watch),
+			WaitingSince:  waitingSinceOf(waits, t),
 		})
 	}
 

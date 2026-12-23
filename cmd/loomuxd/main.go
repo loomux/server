@@ -168,6 +168,7 @@ func runServer(ctx context.Context, loomux *app.App, apiCfg *api.Config) {
 		api.WithPersonaAgentCheck(loomux.CheckPersonaAgent),
 		api.WithTaskTurns(loomux.Store()),
 		api.WithEvents(loomux.Store()),
+		api.WithWaits(loomux.Store()),
 		api.WithHostKeyPinning(loomux.ScanHostKey, loomux.Store()),
 		api.WithHealthChecker(loomux.HealthChecker()),
 		api.WithCredentials(loomux.Store()),

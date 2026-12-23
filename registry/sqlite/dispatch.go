@@ -49,6 +49,14 @@ func (s *Store) CreateDispatch(ctx context.Context, d *registry.Dispatch, userMe
 		return fmt.Errorf("sqlite: create dispatch: %w", err)
 	}
 
+	// Sending anything answers the turn that failed before it.
+	if err := closeWaits(ctx, tx, registry.WaitAnswered, now, `kind = 'failed' AND conversation_id = ?`, d.ConversationID); err != nil {
+		return err
+	}
+	if err := recordFailedDispatch(ctx, tx, d, now); err != nil {
+		return err
+	}
+
 	if userMessage != nil {
 		userMessage.DispatchID = d.ID
 		userMessage.CreatedAt = now
@@ -144,7 +152,12 @@ func (s *Store) listDispatches(ctx context.Context, query string, args ...any) (
 
 func (s *Store) TransitionDispatch(ctx context.Context, d *registry.Dispatch, from registry.DispatchStatus) error {
 	updatedAt := time.Now().UTC()
-	res, err := s.db.ExecContext(ctx, `
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("sqlite: transition dispatch: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	res, err := tx.ExecContext(ctx, `
 		UPDATE dispatches SET status = ?, reply = ?, error = ?, error_class = ?, updated_at = ?, started_at = ?, finished_at = ?
 		WHERE id = ? AND status = ?`,
 		string(d.Status), d.Reply, d.Error, string(d.ErrorClass), updatedAt, d.StartedAt, d.FinishedAt, d.ID, string(from),
@@ -157,10 +170,17 @@ func (s *Store) TransitionDispatch(ctx context.Context, d *registry.Dispatch, fr
 		return fmt.Errorf("sqlite: transition dispatch: %w", err)
 	}
 	if n == 0 {
+		_ = tx.Rollback()
 		if _, err := s.GetDispatch(ctx, d.ID); err != nil {
 			return err
 		}
 		return fmt.Errorf("%w: dispatch %q is no longer %s", registry.ErrDispatchStateChanged, d.ID, from)
+	}
+	if err := recordFailedDispatch(ctx, tx, d, updatedAt); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("sqlite: transition dispatch: %w", err)
 	}
 	d.UpdatedAt = updatedAt
 	return nil

@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/Loomux/server/completion"
+	"github.com/Loomux/server/dispatch"
 	"github.com/Loomux/server/internal/tmuxtest"
 	"github.com/Loomux/server/registry"
 	"github.com/Loomux/server/registry/sqlite"
@@ -223,12 +224,16 @@ func TestBuild_IdleReaper_TearsDownRealSessionAutomatically(t *testing.T) {
 	// Follow-up for the same conversation: the router-level stale-session
 	// fallback (also LOOM-16) should transparently launch a fresh real
 	// session rather than erroring out.
-	reply, err = a.Dispatch(ctx, "conv-1", "keep going", "")
+	// Sent as a client sends it, so the reply is on record as a dispatch.
+	d, err := a.Dispatches().Submit(ctx, dispatch.Request{ConversationID: "conv-1", Message: "keep going"})
 	if err != nil {
-		t.Fatalf("Dispatch (after reap): %v", err)
+		t.Fatalf("Submit (after reap): %v", err)
 	}
-	if reply != "still working on it" {
-		t.Fatalf("reply (after reap) = %q, want %q", reply, "still working on it")
+	if d, err = a.Dispatches().Wait(ctx, d.ID); err != nil {
+		t.Fatalf("Wait (after reap): %v", err)
+	}
+	if d.Status != registry.DispatchStatusSucceeded || d.Reply != "still working on it" {
+		t.Fatalf("dispatch (after reap) = %s, reply %q, error %q, want %q", d.Status, d.Reply, d.Error, "still working on it")
 	}
 
 	tasksAfter, err := a.store.ListTasksByWorkspace(ctx, workspaceID)
@@ -239,5 +244,16 @@ func TestBuild_IdleReaper_TearsDownRealSessionAutomatically(t *testing.T) {
 	// kills it.
 	if len(tasksAfter) != 2 {
 		t.Fatalf("ListTasksByWorkspace = %+v, want 2 tasks (the reaped one, now Failed, plus a fresh one)", tasksAfter)
+	}
+
+	// The first agent waited until that reply, and the reply is what ended
+	// the wait, though its session was long gone (LOOM-322).
+	waits, _, err := a.store.ListWaits(ctx, reaped.UpdatedAt.Add(-time.Hour), time.Now().Add(time.Hour))
+	if err != nil {
+		t.Fatalf("ListWaits: %v", err)
+	}
+	if len(waits) != 1 || waits[0].TaskID != task.ID || !waits[0].OpenedAt.Equal(reaped.UpdatedAt) ||
+		waits[0].CloseReason != registry.WaitAnswered {
+		t.Fatalf("ended waits = %+v, want the reaped task's, opened %v and answered", waits, reaped.UpdatedAt)
 	}
 }

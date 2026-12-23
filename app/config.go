@@ -109,9 +109,9 @@ type Config struct {
 	// (LOOM-122); zero keeps them. LoadConfig defaults it to
 	// defaultTurnRetention.
 	TurnRetention time.Duration
-	// EventRetention is how long the dispatch audit trail is kept
-	// (LOOM-110); zero keeps it. LoadConfig defaults it to
-	// defaultEventRetention.
+	// EventRetention is how long the dispatch audit trail (LOOM-110) and
+	// the record of ended waits on the user (LOOM-322) are kept; zero
+	// keeps them. LoadConfig defaults it to defaultEventRetention.
 	EventRetention time.Duration
 	// PluginBundleDir, PluginDir and PluginSocketDir are where plugins
 	// are found (LOOM-178, docs/design/target-providers.md §1.8): the

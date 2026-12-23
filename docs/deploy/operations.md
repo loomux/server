@@ -87,7 +87,8 @@ the tag in a manifest works the same way.
 - **Disk:** the database grows with conversations and per-turn
   transcripts; transcripts older than `LOOMUX_TURN_RETENTION` (30 days
   by default) are deleted, and dispatch audit events older than
-  `LOOMUX_EVENT_RETENTION` (90 days). An hourly retention sweep
+  `LOOMUX_EVENT_RETENTION` (90 days), as are the waits on the user
+  (LOOM-322) that ended longer ago than that. An hourly retention sweep
   (LOOM-193) deletes sessions 7 days after they expired
   (`LOOMUX_SESSION_RETENTION`), finished dispatches 90 days after they
   finished (`LOOMUX_DISPATCH_RETENTION`) and answered or expired

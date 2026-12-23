@@ -192,6 +192,7 @@ GET /api/v1/conversations response .conversations[].pending_confirmation_id stri
 GET /api/v1/conversations response .conversations[].preview string
 GET /api/v1/conversations response .conversations[].status string
 GET /api/v1/conversations response .conversations[].updated_at time
+GET /api/v1/conversations response .conversations[].waiting_since time omitempty nullable
 GET /api/v1/conversations response .conversations[].watchers number omitempty
 GET /api/v1/conversations response .conversations[].workspace_id string
 GET /api/v1/conversations response .has_more boolean
@@ -283,6 +284,7 @@ GET /api/v1/conversations/{id} response .tasks[].output_tail string omitempty
 GET /api/v1/conversations/{id} response .tasks[].started_at time omitempty nullable
 GET /api/v1/conversations/{id} response .tasks[].status string
 GET /api/v1/conversations/{id} response .tasks[].updated_at time
+GET /api/v1/conversations/{id} response .tasks[].waiting_since time omitempty nullable
 GET /api/v1/conversations/{id} response .tasks[].watch_holds []object
 GET /api/v1/conversations/{id} response .tasks[].watch_holds[].acquired_at time
 GET /api/v1/conversations/{id} response .tasks[].watch_holds[].client_kind string
@@ -911,6 +913,29 @@ GET /api/v1/version response .api_version string
 GET /api/v1/version response .server_version string
 GET /api/v1/version response-header Content-Type
 GET /api/v1/version status 200
+GET /api/v1/waits
+GET /api/v1/waits query from
+GET /api/v1/waits query to
+GET /api/v1/waits request-header Authorization
+GET /api/v1/waits response - object
+GET /api/v1/waits response .recorded_since time
+GET /api/v1/waits response .waits []object
+GET /api/v1/waits response .waits[].close_reason string
+GET /api/v1/waits response .waits[].closed_at time
+GET /api/v1/waits response .waits[].confirmation_id string omitempty
+GET /api/v1/waits response .waits[].conversation_id string
+GET /api/v1/waits response .waits[].dispatch_id string omitempty
+GET /api/v1/waits response .waits[].id string
+GET /api/v1/waits response .waits[].kind string
+GET /api/v1/waits response .waits[].opened_at time
+GET /api/v1/waits response .waits[].task_id string omitempty
+GET /api/v1/waits response .waits[].workspace_id string omitempty
+GET /api/v1/waits response-header Content-Type
+GET /api/v1/waits status 200
+GET /api/v1/waits status 400
+GET /api/v1/waits status 401
+GET /api/v1/waits status 500
+GET /api/v1/waits status 501
 GET /api/v1/web/version
 GET /api/v1/web/version request-header Authorization
 GET /api/v1/web/version response - object

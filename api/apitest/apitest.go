@@ -150,6 +150,7 @@ func New(tb testing.TB, opts ...Option) *Server {
 		api.WithTaskCanceller(canceller{s}),
 		api.WithTaskTurns(store),
 		api.WithEvents(store),
+		api.WithWaits(store),
 		api.WithAgentTypes([]string{DefaultAgentType}),
 	}
 	s.API = api.NewServer(s.Dispatcher.jobs, store, store, store, store, store, store, hash, append(apiOpts, cfg.apiOpts...)...)
