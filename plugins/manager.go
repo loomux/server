@@ -146,8 +146,8 @@ type Manager struct {
 	secrets   map[string][]string    // every secret value configured in this process, for redaction
 	locks     map[string]*sync.Mutex // the lifecycle lock per plugin id
 
-	// life ends when Close is called, and with it any check under way:
-	// Close needs the lifecycle lock a check holds.
+	// life ends when Stopping or Close is called, and with it any run of
+	// check under way: Close needs the lifecycle lock it holds.
 	life    context.Context
 	endLife context.CancelFunc
 
@@ -875,9 +875,15 @@ func (m *Manager) Running(id string) bool {
 	return inst != nil && inst.Status().State == StateRunning
 }
 
+// Stopping says the process is shutting down: a check under way ends,
+// and a start or check that fails from now on isn't put on the plugin's
+// row. Call it before canceling a context the Manager was given; Close
+// follows.
+func (m *Manager) Stopping() { m.endLife() }
+
 // Close stops every running plugin and ends every socket wait.
 func (m *Manager) Close(ctx context.Context) error {
-	m.endLife()
+	m.Stopping()
 	// The waits first: one retrying now may still start an instance.
 	// Once closed, a start that finds no socket fails instead of
 	// beginning a wait nothing would end.
@@ -1113,8 +1119,9 @@ func (m *Manager) instanceRecovered(id string, i *Instance) {
 // check that isn't OK but reports no error has no verdict yet (the
 // Kubernetes plugin's isolation canary is still running, say): it's
 // asked again a few times first, since nothing else would ask before
-// someone enabled the plugin by hand. Close ends it without a word on
-// the row: the next start checks again.
+// someone enabled the plugin by hand. The caller's lifecycle lock is held
+// throughout, so an Enable, Disable or Uninstall meanwhile waits too.
+// Stopping and Close end the check (see fail).
 func (m *Manager) check(ctx context.Context, p *registry.Plugin, inst *Instance) error {
 	checkCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -1127,9 +1134,6 @@ func (m *Manager) check(ctx context.Context, p *registry.Plugin, inst *Instance)
 		case <-time.After(m.CheckRetryPause):
 			res, err = inst.Check(checkCtx)
 		}
-	}
-	if m.life.Err() != nil {
-		return fmt.Errorf("plugins: %s: the Manager was closed during the check", p.Label)
 	}
 	if err != nil {
 		return m.fail(ctx, p, "check: "+m.redact(p.ID, safeError(err)), nil)
@@ -1174,6 +1178,10 @@ func (m *Manager) problemsReason(id string, problems []protocol.Problem) string 
 // fail records p as error with reason and stops its instance. The
 // reason is redacted here, whoever built it, so no caller can relay a
 // plugin's text unscrubbed.
+//
+// Once the process is shutting down (Stopping, Close) the row is left as
+// it was: what failed may only have been interrupted, and the next start
+// checks again.
 func (m *Manager) fail(ctx context.Context, p *registry.Plugin, reason string, problems []protocol.Problem) error {
 	// Also when the caller has gone: a stopped instance whose row still
 	// says installed would look healthy. The write's time starts after
@@ -1181,6 +1189,9 @@ func (m *Manager) fail(ctx context.Context, p *registry.Plugin, reason string, p
 	ctx = context.WithoutCancel(ctx)
 	reason = m.redact(p.ID, reason)
 	m.stopInstance(ctx, p.ID)
+	if m.life.Err() != nil {
+		return fmt.Errorf("plugins: %s: interrupted by the shutdown: %s", p.Label, reason)
+	}
 	ctx, cancel := context.WithTimeout(ctx, failWriteTimeout)
 	defer cancel()
 	if err := m.setStatus(ctx, p, registry.PluginStatusError, reason); err != nil {

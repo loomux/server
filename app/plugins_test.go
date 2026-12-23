@@ -11,6 +11,7 @@ import (
 	"github.com/Loomux/server/plugins"
 	"github.com/Loomux/server/plugins/fake"
 	"github.com/Loomux/server/registry"
+	"github.com/Loomux/server/registry/sqlite"
 )
 
 // buildFakePlugin builds cmd/loomux-plugin-fake into a bundle directory
@@ -89,5 +90,62 @@ func TestBuild_PluginsStartWithTheApp(t *testing.T) {
 			t.Fatalf("the installed plugin didn't start with the app: %+v", views)
 		}
 		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// Shutting down while a plugin's boot check runs says nothing about the
+// plugin: its row stays as it was, and the next start checks again.
+func TestClose_DuringABootCheckLeavesThePluginAlone(t *testing.T) {
+	cfg := testConfig(t, fakeRouterServer(t).URL)
+	cfg.MasterKey = []byte("01234567890123456789012345678901")
+	cfg.PluginBundleDir = buildFakePlugin(t)
+	ctx := context.Background()
+
+	first, err := Build(cfg)
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	v, err := first.Plugins().Install(ctx, plugins.InstallRequest{Name: "fake", Source: registry.PluginSourceBundled, Label: "one"})
+	if err != nil {
+		t.Fatalf("Install: %v", err)
+	}
+	// From the next start on, its check never answers.
+	row, err := first.Store().GetPlugin(ctx, v.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row.Config["mode"] = fake.ModeHangOnCheck
+	if err := first.Store().SetPluginConfig(ctx, v.ID, row.Config, row.Secrets); err != nil {
+		t.Fatal(err)
+	}
+	if err := first.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+
+	second, err := Build(cfg)
+	if err != nil {
+		t.Fatalf("second Build: %v", err)
+	}
+	for deadline := time.Now().Add(20 * time.Second); !second.Plugins().Running(v.ID); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			second.Close()
+			t.Fatal("the plugin didn't start with the app")
+		}
+	}
+	if err := second.Close(); err != nil {
+		t.Fatalf("second Close: %v", err)
+	}
+
+	store, err := sqlite.Open(cfg.DBPath, sqlite.WithMasterKey(cfg.MasterKey))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	row, err = store.GetPlugin(ctx, v.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row.Status != registry.PluginStatusInstalled || row.StatusReason != "" {
+		t.Errorf("after the shutdown the row says %s (%q), want installed", row.Status, row.StatusReason)
 	}
 }
