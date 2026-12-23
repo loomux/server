@@ -197,6 +197,9 @@ func deleteTasks(ctx context.Context, tx *sql.Tx, where, arg string) (int64, err
 
 	now := time.Now().UTC()
 	for _, conversationID := range conversations {
+		if conversationID == "" {
+			continue // none, not one its tasks share; openWait records no wait for it
+		}
 		if err := closeWaits(ctx, tx, registry.WaitEnded, now, isTaskWait+` AND conversation_id = ?
 			AND NOT EXISTS (SELECT 1 FROM tasks WHERE tasks.id = waits.task_id)`, conversationID); err != nil {
 			return 0, err

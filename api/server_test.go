@@ -413,10 +413,9 @@ func TestListSessions_MultipleLogins_ListsAllMarkingCurrent(t *testing.T) {
 // still sit in the store, unexpired-looking, until someone tried to use
 // it.
 func TestListSessions_ExpiredSession_ExcludedFromListing(t *testing.T) {
-	// Seconds, not milliseconds: a bcrypt login under -race on a slow CI
-	// runner can take longer than a short TTL, expiring the fresh session
-	// before it's used.
-	srv, dispatcher, _ := newTestServer(t, api.WithSessionTTL(2*time.Second))
+	const ttl = time.Hour
+	clock := newStepClock()
+	srv, dispatcher, _ := newTestServer(t, api.WithSessionTTL(ttl), api.WithClock(clock.Now))
 	dispatcher.DispatchFunc = func(ctx context.Context, conversationID, message, workspaceHint string) (string, error) {
 		return "ok", nil
 	}
@@ -426,7 +425,7 @@ func TestListSessions_ExpiredSession_ExcludedFromListing(t *testing.T) {
 		t.Fatalf("login (stale) status = %d", status)
 	}
 
-	time.Sleep(2500 * time.Millisecond) // past sessionTTL, staleToken's session is now expired
+	clock.Advance(ttl + time.Millisecond) // staleToken's session is now expired
 
 	freshToken, status := login(t, srv.URL, testPassword)
 	if status != http.StatusOK {
@@ -549,13 +548,15 @@ func TestRevokeSession_CurrentSession_BehavesLikeLogout(t *testing.T) {
 }
 
 func TestSession_ExpiresAfterTTL(t *testing.T) {
-	srv, dispatcher, _ := newTestServer(t, api.WithSessionTTL(50*time.Millisecond))
+	const ttl = time.Hour
+	clock := newStepClock()
+	srv, dispatcher, _ := newTestServer(t, api.WithSessionTTL(ttl), api.WithClock(clock.Now))
 	dispatcher.DispatchFunc = func(ctx context.Context, conversationID, message, workspaceHint string) (string, error) {
 		return "ok", nil
 	}
 	token, _ := login(t, srv.URL, testPassword)
 
-	time.Sleep(100 * time.Millisecond)
+	clock.Advance(ttl + time.Millisecond)
 
 	body, _ := json.Marshal(map[string]string{"conversation_id": "c1", "message": "hi"})
 	resp := authedRequest(t, http.MethodPost, srv.URL+"/api/v1/dispatch?wait=true", token, body)
@@ -649,7 +650,8 @@ func TestSession_Lifetime_ReadsOnlyTheSessionClock(t *testing.T) {
 }
 
 func TestLogin_RepeatedFailures_TriggersBackoffWith429AndRetryAfter(t *testing.T) {
-	srv, _, _ := newTestServer(t, api.WithLoginBackoff(200*time.Millisecond, 30*time.Second))
+	// An hour, which no slow request outlasts; nothing waits it out.
+	srv, _, _ := newTestServer(t, api.WithLoginBackoff(time.Hour, time.Hour))
 
 	_, status := login(t, srv.URL, "wrong")
 	if status != http.StatusUnauthorized {
@@ -730,7 +732,7 @@ func TestLogin_NeverPermanentlyLocksOut(t *testing.T) {
 // different X-Forwarded-For on each request (this server doesn't even
 // read that header, on purpose — see throttle.go).
 func TestLogin_ThrottleIsGlobalNotPerClient(t *testing.T) {
-	srv, _, _ := newTestServer(t, api.WithLoginBackoff(200*time.Millisecond, 30*time.Second))
+	srv, _, _ := newTestServer(t, api.WithLoginBackoff(time.Hour, time.Hour))
 
 	req1, _ := http.NewRequest(http.MethodPost, srv.URL+"/api/v1/login", bytes.NewReader(mustJSON(t, map[string]string{"password": "wrong"})))
 	req1.Header.Set("Content-Type", "application/json")

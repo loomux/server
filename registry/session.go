@@ -10,6 +10,8 @@ import "time"
 type Session struct {
 	ID        string
 	TokenHash string
+	// CreatedAt, like LastUsedAt, is the caller's to set, by the clock it
+	// expires sessions by; left zero, CreateSession sets it to now.
 	CreatedAt time.Time
 	// LastUsedAt drives sliding-expiration: a caller (api package) treats
 	// a session as expired once too much time has passed since this was

@@ -13,15 +13,16 @@ func TestLoginThrottle_NoFailures_NoWait(t *testing.T) {
 }
 
 func TestLoginThrottle_AfterFailure_WaitsAtLeastBase(t *testing.T) {
-	th := newLoginThrottle(50*time.Millisecond, 30*time.Second)
+	const base = time.Hour
+	th := newLoginThrottle(base, 2*base)
 	th.recordFailure()
 
 	w := th.wait()
-	if w <= 0 || w > 50*time.Millisecond {
-		t.Errorf("wait() = %v, want a positive value <= base (50ms)", w)
+	if w <= 0 || w > base {
+		t.Errorf("wait() = %v, want a positive value <= base (%v)", w, base)
 	}
 
-	time.Sleep(60 * time.Millisecond)
+	th.lastFailureAt = th.lastFailureAt.Add(-base)
 	if w := th.wait(); w != 0 {
 		t.Errorf("wait() = %v, want 0 once the base delay has elapsed", w)
 	}
@@ -50,7 +51,8 @@ func TestLoginThrottle_ZeroBase_NeverWaits(t *testing.T) {
 }
 
 func TestLoginThrottle_SuccessResetsCounter(t *testing.T) {
-	th := newLoginThrottle(50*time.Millisecond, 30*time.Second)
+	const base = time.Hour
+	th := newLoginThrottle(base, 100*base)
 	th.recordFailure()
 	th.recordFailure()
 	th.recordFailure()
@@ -66,8 +68,8 @@ func TestLoginThrottle_SuccessResetsCounter(t *testing.T) {
 	// happens to return 0 once.
 	th.recordFailure()
 	w := th.wait()
-	if w <= 0 || w > 50*time.Millisecond {
-		t.Errorf("wait() after one failure post-reset = %v, want a positive value <= base (50ms), not wherever the pre-reset backoff had grown to", w)
+	if w <= 0 || w > base {
+		t.Errorf("wait() after one failure post-reset = %v, want a positive value <= base (%v), not wherever the pre-reset backoff had grown to", w, base)
 	}
 }
 

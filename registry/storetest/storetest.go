@@ -1009,6 +1009,18 @@ func testSessionCRUD(t *testing.T, s registry.Store) {
 	if err := s.CreateSession(ctx, plain); err != nil {
 		t.Fatalf("CreateSession: %v", err)
 	}
+	// CreatedAt is the caller's when set, like LastUsedAt.
+	created := lastUsed.Add(-48 * time.Hour)
+	dated := &registry.Session{ID: "sess-dated", TokenHash: "hash-dated", CreatedAt: created, LastUsedAt: lastUsed}
+	if err := s.CreateSession(ctx, dated); err != nil {
+		t.Fatalf("CreateSession: %v", err)
+	}
+	if d, _ := s.GetSessionByTokenHash(ctx, "hash-dated"); d == nil || !d.CreatedAt.Equal(created) || !d.LastUsedAt.Equal(lastUsed) {
+		t.Fatalf("a session created at %v = %+v", created, d)
+	}
+	if err := s.DeleteSession(ctx, dated.ID); err != nil {
+		t.Fatal(err)
+	}
 	if p, _ := s.GetSessionByTokenHash(ctx, "hash-plain"); p == nil || p.Label != "" || p.ClientKind != "" || p.Origin != "" {
 		t.Fatalf("a session with nothing set = %+v", p)
 	}

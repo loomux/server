@@ -485,6 +485,23 @@ func testWaits(t *testing.T, s registry.Store) {
 			}
 			c.check(waitWant{kind: registry.WaitAwaiting, ref: "t2", opened: a})
 		}},
+		{"deleting a task with no conversation leaves the others alone", func(c *waitScene) {
+			c.conv = "" // none, not one these tasks share
+			c.agent("t1")
+			a := c.to("t1", awaiting)
+			c.agent("t2")
+			if err := c.s.DeleteTask(ctx, c.id("t2")); err != nil {
+				c.t.Fatal(err)
+			}
+			t1, err := c.s.GetTask(ctx, c.id("t1"))
+			if err != nil {
+				c.t.Fatal(err)
+			}
+			if !t1.UpdatedAt.Equal(a) {
+				c.t.Errorf("updated_at = %v, want %v as before the deletion", t1.UpdatedAt, a)
+			}
+			c.check()
+		}},
 		{"a whole-row update records like a transition", func(c *waitScene) {
 			c.agent("t1")
 			task, err := c.s.GetTask(ctx, c.id("t1"))

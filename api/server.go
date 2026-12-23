@@ -622,7 +622,8 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	// A login is the web's (its only caller, LOOM-268), and the only
 	// kind of session that may approve a link.
-	sess := &registry.Session{ID: uuid.NewString(), TokenHash: tokenHash, LastUsedAt: s.now().UTC(),
+	now := s.now().UTC()
+	sess := &registry.Session{ID: uuid.NewString(), TokenHash: tokenHash, CreatedAt: now, LastUsedAt: now,
 		ClientKind: registry.SessionKindWeb, Origin: registry.SessionOriginLogin}
 	if err := s.sessions.CreateSession(r.Context(), sess); err != nil {
 		writeError(w, http.StatusInternalServerError, "could not create session")
