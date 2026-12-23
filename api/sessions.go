@@ -73,10 +73,12 @@ func (s *Server) handleLinkSession(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, `client_kind must be "tui", "app" or "web"`)
 		return
 	}
+	now := s.now().UTC()
 	sess := &registry.Session{
 		ID:         uuid.NewString(),
 		TokenHash:  req.TokenHash,
-		LastUsedAt: s.now().UTC(),
+		CreatedAt:  now,
+		LastUsedAt: now,
 		Label:      label,
 		ClientKind: req.ClientKind,
 		Origin:     registry.SessionOriginLink,

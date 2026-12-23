@@ -1508,7 +1508,9 @@ func scanCredential(row rowScanner, key []byte) (*registry.Credential, error) {
 
 func (s *Store) CreateSession(ctx context.Context, sess *registry.Session) error {
 	now := time.Now().UTC()
-	sess.CreatedAt = now
+	if sess.CreatedAt.IsZero() {
+		sess.CreatedAt = now
+	}
 	if sess.LastUsedAt.IsZero() {
 		sess.LastUsedAt = now
 	}
