@@ -150,3 +150,47 @@ func TestMigration17BackfillsMessageOrigin(t *testing.T) {
 		t.Errorf("origins = %q, %q, %q; want personal, work, unknown", msgs[0].Origin, msgs[1].Origin, msgs[2].Origin)
 	}
 }
+
+// TestMigration41CommittedButNotRecorded: 00041 commits its own
+// transaction, and goose records it with a write after that. A process
+// killed between the two leaves a database that has 00041's changes but
+// says it is at 40, and running 00041 on it again fails on the column it
+// adds. Open must take it from there instead, or the server never starts
+// again.
+func TestMigration41CommittedButNotRecorded(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "killed.db")
+	seedAt(t, dbPath, 41, `
+		INSERT INTO targets (id, name, kind, created_at, updated_at) VALUES ('t1', 'local', 'local', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
+		INSERT INTO workspaces (id, name, path, target_id, status, created_at, updated_at)
+			VALUES ('w1', 'ws', '/tmp', 't1', 'active', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
+		INSERT INTO tasks (id, workspace_id, kind, agent_type, tmux_session, status, conversation_id, created_at, updated_at)
+			VALUES ('k1', 'w1', 'agent', 'codex', 's', 'awaiting-input', 'c1', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
+		INSERT INTO messages (id, conversation_id, task_id, role, content, created_at)
+			VALUES ('m1', 'c1', 'k1', 'user', 'hi', CURRENT_TIMESTAMP);
+		DELETE FROM schema_migrations WHERE version_id = 41;`)
+
+	// Twice: what the first Open records must satisfy the next one too.
+	for i := range 2 {
+		store, err := Open(dbPath)
+		if err != nil {
+			t.Fatalf("Open %d of a database whose migration 41 committed but wasn't recorded: %v", i+1, err)
+		}
+		if task, err := store.GetTask(ctx, "k1"); err != nil || task.Status != "awaiting-input" {
+			t.Errorf("task = %+v, %v", task, err)
+		}
+		if msgs, err := store.ListMessagesByConversation(ctx, "c1"); err != nil || len(msgs) != 1 || msgs[0].TaskID != "k1" {
+			t.Errorf("messages = %+v, %v", msgs, err)
+		}
+		if waits, err := store.ListOpenTaskWaits(ctx); err != nil || len(waits) != 1 {
+			t.Errorf("open waits = %+v, %v; want the migrations after 41 applied", waits, err)
+		}
+		var recorded int
+		if err := store.db.QueryRowContext(ctx, `SELECT count(*) FROM schema_migrations WHERE version_id = 41`).Scan(&recorded); err != nil || recorded != 1 {
+			t.Errorf("migration 41 recorded %d times, %v; want once", recorded, err)
+		}
+		if err := store.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
