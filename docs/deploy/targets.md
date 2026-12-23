@@ -2,9 +2,10 @@
 
 Do these once per execution target (a host Loomux runs agents on, e.g.
 workhost or host-a) before dispatching agent work to it. Loomux sets
-everything else **per launch**, on the command line, and never edits the
-target's own agent config (`~/.claude.json`, `~/.claude/settings.json`,
-`~/.codex/config.toml`). Targets can be shared work hosts.
+everything else **per launch**, on the command line, and doesn't edit the
+target's own agent config (`~/.claude/settings.json`,
+`~/.codex/config.toml`), except for two keys in `~/.claude.json` (see
+"Claude Code's folder trust" below). Targets can be shared work hosts.
 
 - [ ] **SSH access works** from the Loomux pod as the target user. See
   `ssh.md`.
@@ -16,25 +17,32 @@ target's own agent config (`~/.claude.json`, `~/.claude/settings.json`,
   `claude` once and complete `/login`, and run `codex login`. Versions
   must be at least claude **2.1.0** and codex **0.150.0**; older ones
   are refused at launch (see `agents/README.md`).
-- [ ] **Trust the workspace root in Claude Code, once.** Claude Code
-  stops at "Do you trust the files in this folder?" in any directory that
-  isn't trusted, with **"No, exit"** pre-selected. It has no per-launch
-  flag to skip the prompt, and Loomux doesn't edit `~/.claude.json`. A
-  directory counts as trusted when one of its ancestors is trusted, so do
-  this once on the target:
+- [ ] **`python3` is installed**, for Claude Code's folder trust and
+  first-run screen. Claude Code stops at both, and has no per-launch flag
+  to skip either. So before each claude-code launch Loomux sets two keys
+  in the target user's `~/.claude.json` and leaves the rest as it is:
+  - `hasTrustDialogAccepted`, for that one workspace folder: Claude Code
+    doesn't ask "Do you trust the files in this folder?" there.
+  - `hasCompletedOnboarding`, for the user: Claude Code doesn't open at
+    its first-run screen (the theme choice). Signing in through Loomux
+    leaves that screen unseen, and a task that stops at it is reported as
+    not signed in.
+
+  Codex needs neither: Loomux trusts the workspace per launch.
+
+  To keep Loomux out of `~/.claude.json`, set `pre_trust` to `false` for
+  `claude-code` in `LOOMUX_AGENT_PROFILES` (it applies to every target).
+  Then, or without `python3`, do this once on the target:
 
   ```sh
   mkdir -p <workspace-root> && cd <workspace-root> && claude
-  # choose "Yes, I trust this folder", then /exit
+  # pick a theme, choose "Yes, I trust this folder", then /exit
   ```
 
   `<workspace-root>` is the directory Loomux creates workspaces under on
-  this target. Every workspace below it is then trusted. To check, run
-  `claude` in a fresh subdirectory: it should open with no trust prompt.
-  If you skip this step, claude-code tasks in new workspaces sit at the
-  trust prompt until someone attaches and answers it. The first message
-  waits behind the dialog rather than answering it. Codex needs no setup
-  here: Loomux trusts the workspace per launch.
+  this target. A folder counts as trusted when one of its ancestors is,
+  so every workspace below it is then trusted. To check, run `claude` in
+  a fresh subdirectory: it should open with no trust prompt.
 - [ ] **Shared host? Decide about prompts in argv.** By default the
   first message of a task is passed to the agent as a command-line
   argument (it avoids a send-keys race). While the agent runs, **any

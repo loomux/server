@@ -138,7 +138,8 @@ func ClaudeCode() router.AgentType {
 			// Claude Code has no per-launch way to trust a folder: trust
 			// lives in ~/.claude.json. Before each launch Loomux marks that
 			// one workspace path trusted there (approved 2026-10-04 for this
-			// narrow purpose; never a global trust).
+			// narrow purpose; never a global trust), and the first-run
+			// screen done (see claudeTrustScript).
 			TrustCommand: claudeTrustCommand,
 			PromptAsArg:  true,
 		},
@@ -311,9 +312,13 @@ func codexNotifyArgv() []string {
 // For this process, it replaces the user's [projects] table. Nothing
 // is written to ~/.codex/config.toml.
 // claudeTrustScript sets projects[<realpath of argv[1]>].hasTrustDialogAccepted
-// in ~/.claude.json, keeping every other key, writing atomically and
-// keeping the file's mode. Python 3 because the target may have neither
-// jq nor Node (Claude Code's native install brings no Node).
+// in ~/.claude.json, and hasCompletedOnboarding: `claude auth login`,
+// Loomux's sign-in, leaves that unset, and on a machine where nobody has
+// opened Claude Code yet the launch would stop at the first-run screen
+// (the theme) instead of taking its prompt. It keeps every other key,
+// writing atomically and keeping the file's mode. Python 3 because the
+// target may have neither jq nor Node (Claude Code's native install
+// brings no Node).
 const claudeTrustScript = `import json, os, sys, tempfile
 p = os.path.expanduser("~/.claude.json")
 d = {}
@@ -322,6 +327,7 @@ if os.path.exists(p):
         d = json.load(f)
 ws = os.path.realpath(os.path.expanduser(sys.argv[1]))
 d.setdefault("projects", {}).setdefault(ws, {})["hasTrustDialogAccepted"] = True
+d["hasCompletedOnboarding"] = True
 mode = os.stat(p).st_mode & 0o777 if os.path.exists(p) else 0o600
 fd, tmp = tempfile.mkstemp(dir=os.path.dirname(p), prefix=".claude.json.")
 with os.fdopen(fd, "w") as f:

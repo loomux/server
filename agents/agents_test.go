@@ -324,6 +324,11 @@ func TestClaudeCode_TrustCommandMarksOnlyThatPath(t *testing.T) {
 	if got := projects[other].(map[string]any); got["hasTrustDialogAccepted"] != false || got["allowedTools"] == nil {
 		t.Errorf("another project was changed: %v", got)
 	}
+	// Without it a claude signed in with `claude auth login` alone opens at
+	// its first-run screen, which reads as not signed in.
+	if after["hasCompletedOnboarding"] != true {
+		t.Errorf("hasCompletedOnboarding = %v, want true", after["hasCompletedOnboarding"])
+	}
 	if after["numStartups"] != float64(7) || len(projects) != 2 {
 		t.Errorf("rest of the file changed: %v", after)
 	}
