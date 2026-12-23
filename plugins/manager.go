@@ -195,9 +195,8 @@ const (
 	DefaultCheckRetryPause = time.Second
 )
 
-// failTimeout bounds stopping a failed plugin's instance (which has
-// DefaultStopTimeout) and recording why.
-const failTimeout = DefaultStopTimeout + 5*time.Second
+// failWriteTimeout bounds recording a failure whose caller may be gone.
+const failWriteTimeout = 10 * time.Second
 
 // ReasonWaitingForSocket is the instance reason (state restarting) of a
 // sidecar plugin whose socket isn't there yet.
@@ -1177,11 +1176,13 @@ func (m *Manager) problemsReason(id string, problems []protocol.Problem) string 
 // plugin's text unscrubbed.
 func (m *Manager) fail(ctx context.Context, p *registry.Plugin, reason string, problems []protocol.Problem) error {
 	// Also when the caller has gone: a stopped instance whose row still
-	// says installed would look healthy.
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), failTimeout)
-	defer cancel()
+	// says installed would look healthy. The write's time starts after
+	// the stop, which has its own limits and may use all of them.
+	ctx = context.WithoutCancel(ctx)
 	reason = m.redact(p.ID, reason)
 	m.stopInstance(ctx, p.ID)
+	ctx, cancel := context.WithTimeout(ctx, failWriteTimeout)
+	defer cancel()
 	if err := m.setStatus(ctx, p, registry.PluginStatusError, reason); err != nil {
 		return err
 	}
