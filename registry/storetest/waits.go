@@ -62,6 +62,21 @@ func (c *waitScene) to(id string, status registry.TaskStatus) time.Time {
 	return task.UpdatedAt
 }
 
+// fail fails a task as the router does, with why.
+func (c *waitScene) fail(id string, class registry.ErrorClass) time.Time {
+	c.t.Helper()
+	task, err := c.s.GetTask(context.Background(), c.id(id))
+	if err != nil {
+		c.t.Fatalf("GetTask(%s): %v", id, err)
+	}
+	from := task.Status
+	task.Status, task.Attention, task.ErrorClass, task.FailureReason = registry.TaskStatusFailed, nil, class, "test"
+	if applied, err := c.s.TransitionTask(context.Background(), task, from); err != nil || !applied {
+		c.t.Fatalf("TransitionTask(%s, failed %s): %v, %v", id, class, applied, err)
+	}
+	return task.UpdatedAt
+}
+
 func (c *waitScene) submit(id string) *registry.Dispatch {
 	c.t.Helper()
 	d := newTestDispatch(c.id(id), c.conv)
@@ -363,6 +378,89 @@ func testWaits(t *testing.T, s registry.Store) {
 			b := c.to("t1", registry.TaskStatusCompleted)
 			c.finish(d, registry.DispatchStatusSucceeded, "")
 			c.check(waitWant{registry.WaitAwaiting, "t1", a, b, registry.WaitEnded})
+		}},
+		{"reply to an agent whose session was reaped answers it", func(c *waitScene) {
+			// Asked on Friday, reaped over the weekend, answered on Monday:
+			// the router fails the lost task and starts a fresh agent.
+			d1 := c.submit("d1")
+			c.agent("t1")
+			a := c.to("t1", awaiting)
+			c.finish(d1, registry.DispatchStatusSucceeded, "")
+			if err := c.s.SetTaskReapedAt(ctx, c.id("t1"), time.Now().UTC()); err != nil {
+				c.t.Fatal(err)
+			}
+			c.submit("d2")
+			b := c.fail("t1", registry.ErrorClassSessionLost)
+			c.agent("t2")
+			c.check(waitWant{registry.WaitAwaiting, "t1", a, b, registry.WaitAnswered})
+		}},
+		{"reply to a prompt whose session is gone answers it", func(c *waitScene) {
+			d1 := c.submit("d1")
+			c.agent("t1")
+			a := c.to("t1", attention)
+			c.finish(d1, registry.DispatchStatusSucceeded, "")
+			c.submit("d2")
+			b := c.fail("t1", registry.ErrorClassSessionLost)
+			c.check(waitWant{registry.WaitPrompt, "t1", a, b, registry.WaitAnswered})
+		}},
+		{"reply that finds the agent exited answers it", func(c *waitScene) {
+			// It was there when the router looked, and gone when the reply
+			// was pasted.
+			d1 := c.submit("d1")
+			c.agent("t1")
+			a := c.to("t1", awaiting)
+			c.finish(d1, registry.DispatchStatusSucceeded, "")
+			d2 := c.submit("d2")
+			b := c.fail("t1", registry.ErrorClassAgentExited)
+			f := c.finish(d2, registry.DispatchStatusFailed, registry.ErrorClassAgentExited)
+			d3 := c.submit("d3")
+			c.check(waitWant{registry.WaitAwaiting, "t1", a, b, registry.WaitAnswered},
+				waitWant{registry.WaitFailed, "d2", f, d3.CreatedAt, registry.WaitAnswered})
+		}},
+		{"reply cancelled before it reached the agent ends it", func(c *waitScene) {
+			c.agent("t1")
+			a := c.to("t1", awaiting)
+			c.submit("d1")
+			b := c.fail("t1", registry.ErrorClassCancelled)
+			c.check(waitWant{registry.WaitAwaiting, "t1", a, b, registry.WaitEnded})
+		}},
+		{"reply sent without a dispatch to a lost session answers it", func(c *waitScene) {
+			// loomuxd -message goes straight to the router.
+			c.agent("t1")
+			a := c.to("t1", awaiting)
+			b := c.fail("t1", registry.ErrorClassSessionLost)
+			c.check(waitWant{registry.WaitAwaiting, "t1", a, b, registry.WaitAnswered})
+		}},
+		{"reply that can't be sent answers it", func(c *waitScene) {
+			c.agent("t1")
+			a := c.to("t1", awaiting)
+			b := c.fail("t1", registry.ErrorClassSendFailed)
+			c.check(waitWant{registry.WaitAwaiting, "t1", a, b, registry.WaitAnswered})
+		}},
+		{"reply to a prompt on an unreachable target answers it", func(c *waitScene) {
+			d1 := c.submit("d1")
+			c.agent("t1")
+			a := c.to("t1", attention)
+			c.finish(d1, registry.DispatchStatusSucceeded, "")
+			c.submit("d2")
+			b := c.fail("t1", registry.ErrorClassTargetUnreachable)
+			c.check(waitWant{registry.WaitPrompt, "t1", a, b, registry.WaitAnswered})
+		}},
+		{"target lost while the turn that opened the wait is relayed ends it", func(c *waitScene) {
+			// A turn without a dispatch (loomuxd -message): with one, the
+			// wait is dropped.
+			c.agent("t1")
+			a := c.to("t1", awaiting)
+			b := c.fail("t1", registry.ErrorClassTargetUnreachable)
+			c.check(waitWant{registry.WaitAwaiting, "t1", a, b, registry.WaitEnded})
+		}},
+		{"retired as a duplicate under a reply to another task ends it", func(c *waitScene) {
+			c.agent("t1")
+			c.agent("t2")
+			a := c.to("t2", awaiting)
+			c.submit("d1") // goes to t1, whose session is the live one
+			b := c.fail("t2", registry.ErrorClassInternal)
+			c.check(waitWant{registry.WaitAwaiting, "t2", a, b, registry.WaitEnded})
 		}},
 		{"takeover at a prompt during its turn ends the wait", func(c *waitScene) {
 			c.submit("d1")

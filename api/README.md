@@ -602,10 +602,11 @@ or gave one the server refused.
       `failed` (a dispatch that failed or was interrupted, until the
       conversation's next one; not a cancelled or taken-over one), with
       the id of the thing it was about.
-    - `close_reason` is `answered`, `expired` (an offer that timed out,
-      or that a restart forgot) or `ended` (taken over, cancelled,
-      deleted, or superseded by another task of the conversation). Read
-      a value you don't know as `ended`.
+    - `close_reason` is `answered` (also when the reply found the
+      agent's session gone), `expired` (an offer that timed out, or that
+      a restart forgot) or `ended` (taken over, cancelled, deleted, or
+      superseded by another task of the conversation). Read a value you
+      don't know as `ended`.
     - `workspace_id` may name a workspace deleted since.
     - `recorded_since` is the time from which no wait is missing: when
       the server began to keep this record, or later. It moves forward

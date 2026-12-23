@@ -205,6 +205,25 @@ func TestDispatch_StaleSessionAfterReap_FallsBackToFreshLaunch(t *testing.T) {
 	if freshTask.Status != registry.TaskStatusCompleted {
 		t.Fatalf("fresh task Status = %q, want %q (Done: true on turn 2)", freshTask.Status, registry.TaskStatusCompleted)
 	}
+	assertWaitClosed(t, store, staleTask.ID, registry.WaitAnswered)
+}
+
+// assertWaitClosed checks how taskID's one ended wait closed (LOOM-322).
+func assertWaitClosed(t *testing.T, store registry.Store, taskID string, want registry.WaitCloseReason) {
+	t.Helper()
+	waits, _, err := store.ListWaits(context.Background(), time.Now().Add(-time.Hour), time.Now().Add(time.Hour))
+	if err != nil {
+		t.Fatalf("ListWaits: %v", err)
+	}
+	var got []registry.WaitCloseReason
+	for _, w := range waits {
+		if w.TaskID == taskID {
+			got = append(got, w.CloseReason)
+		}
+	}
+	if len(got) != 1 || got[0] != want {
+		t.Errorf("task %s's ended waits closed as %q, want one, %q", taskID, got, want)
+	}
 }
 
 // TestDispatch_DifferentConversation_DoesNotReuseAnOpenTask proves the
@@ -348,6 +367,8 @@ func TestDispatch_DuplicateActiveTasksHeal(t *testing.T) {
 	if len(all) != 2 {
 		t.Errorf("tasks = %d, want no new launch", len(all))
 	}
+	// The reply went to the other task (LOOM-322).
+	assertWaitClosed(t, store, retired.ID, registry.WaitEnded)
 }
 
 func contains(ss []string, s string) bool {

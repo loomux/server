@@ -280,9 +280,13 @@ type Store interface {
 	//     from when its status was written: another task of the
 	//     conversation created or written ends the wait. A prompt that
 	//     replaces a prompt stays in the same one. Going to running
-	//     answers it, anything else ends it. One the task's own turn
-	//     opened and then finished or failed, its dispatch still in
-	//     flight, is dropped: nothing was asked.
+	//     answers it, and so does failing because a reply found the
+	//     agent's session gone or couldn't be sent to it (session_lost,
+	//     agent_exited, send_failed, or target_unreachable with a
+	//     dispatch sent since it opened in flight). Anything else ends
+	//     it. One the task's own turn opened and then finished or
+	//     failed, its dispatch still in flight, is dropped: nothing was
+	//     asked.
 	//   - A dispatch that failed or was interrupted (not cancelled, not
 	//     taken_over) waits (failed) until the conversation's next one.
 	//   - A pending confirmation waits (offer) until resolved, or its

@@ -24,6 +24,7 @@ type WaitCloseReason string
 
 const (
 	// WaitAnswered: the user replied, chose, approved, denied or retried.
+	// A reply counts even if it found the agent's session gone.
 	WaitAnswered WaitCloseReason = "answered"
 	// WaitExpired: an offer ran out of time, or a restart forgot it.
 	WaitExpired WaitCloseReason = "expired"

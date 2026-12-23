@@ -451,7 +451,9 @@ Lifecycle for an `agent` task:
    too (LOOM-322), in `waits`: an offer, an agent's prompt, an agent
    waiting for a reply, a failed turn. The store writes these itself, in
    the transaction of the task, dispatch or confirmation change that
-   opens or closes the wait, so the record can't disagree with it.
+   opens or closes the wait, so the record can't disagree with it. A
+   reply answers the wait even when the agent's session is gone (reaped,
+   crashed) and the router fails that task and routes the message anew.
    `GET /api/v1/waits` lists the ended ones by time range, for a client
    that shows past days, and a waiting task says `waiting_since`. They are
    kept as long as the events. For this record to hold, a task's

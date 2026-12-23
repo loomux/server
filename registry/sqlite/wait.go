@@ -75,16 +75,41 @@ func taskWaitKind(kind registry.TaskKind, status registry.TaskStatus) registry.W
 	return ""
 }
 
+// repliedTo reports whether the task of the open wait waitID got to this
+// status, and class if it failed, because the user replied: it runs
+// again, or the reply found the agent's session gone (reaped, crashed) or
+// couldn't be sent to it. Nothing else fails a waiting task with those
+// classes, except that a target can also be lost while the turn that
+// opened the wait is relayed: that one takes a dispatch sent since.
+func repliedTo(ctx context.Context, tx *sql.Tx, waitID string, status registry.TaskStatus, class registry.ErrorClass) (bool, error) {
+	if status != registry.TaskStatusFailed {
+		return status == registry.TaskStatusRunning, nil
+	}
+	switch class {
+	case registry.ErrorClassSessionLost, registry.ErrorClassAgentExited, registry.ErrorClassSendFailed:
+		return true, nil
+	case registry.ErrorClassTargetUnreachable:
+		var sent bool
+		err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM waits w JOIN dispatches d ON d.conversation_id = w.conversation_id
+			WHERE w.id = ? AND d.status IN ('queued', 'running') AND d.created_at > w.opened_at)`, waitID).Scan(&sent)
+		if err != nil {
+			return false, fmt.Errorf("sqlite: record task wait: %w", err)
+		}
+		return sent, nil
+	}
+	return false, nil
+}
+
 // recordTaskWait brings the open task wait of taskID's conversation in
 // line with the task as just written: created, or its status written.
 // That makes it the conversation's newest task, the only one a client
 // looks at, so a wait of another task ends here. A prompt that replaced a
 // prompt keeps the wait it is in.
 func recordTaskWait(ctx context.Context, tx *sql.Tx, taskID string) error {
-	var kind, status string
+	var kind, status, errorClass string
 	w := registry.Wait{TaskID: taskID}
-	if err := tx.QueryRowContext(ctx, `SELECT kind, status, conversation_id, workspace_id, updated_at FROM tasks WHERE id = ?`, taskID).
-		Scan(&kind, &status, &w.ConversationID, &w.WorkspaceID, &w.OpenedAt); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT kind, status, error_class, conversation_id, workspace_id, updated_at FROM tasks WHERE id = ?`, taskID).
+		Scan(&kind, &status, &errorClass, &w.ConversationID, &w.WorkspaceID, &w.OpenedAt); err != nil {
 		return fmt.Errorf("sqlite: record task wait: %w", err)
 	}
 	w.Kind = taskWaitKind(registry.TaskKind(kind), registry.TaskStatus(status))
@@ -117,8 +142,14 @@ func recordTaskWait(ctx context.Context, tx *sql.Tx, taskID string) error {
 			}
 		}
 		reason := registry.WaitEnded
-		if openTask == taskID && status == string(registry.TaskStatusRunning) {
-			reason = registry.WaitAnswered
+		if openTask == taskID {
+			replied, err := repliedTo(ctx, tx, openID, registry.TaskStatus(status), registry.ErrorClass(errorClass))
+			if err != nil {
+				return err
+			}
+			if replied {
+				reason = registry.WaitAnswered
+			}
 		}
 		if err := closeWaits(ctx, tx, reason, at, `id = ?`, openID); err != nil {
 			return err
