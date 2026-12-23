@@ -182,6 +182,12 @@ func (r *Router) answerAttention(ctx context.Context, log *slog.Logger, task *re
 
 	live, err := r.sessionIsLive(ctx, task)
 	if err != nil {
+		if ctx.Err() == nil {
+			// Unknown is not gone (LOOM-318), and nothing was typed: the
+			// task stays at its prompt, to be answered once its target is
+			// back. Not when the turn itself was stopped: that ends it.
+			err = fmt.Errorf("%w: %w", errSessionUnknown, err)
+		}
 		return "", true, fmt.Errorf("router: answer prompt: %w", err)
 	}
 	if !live {

@@ -852,7 +852,9 @@ Four independent axes:
 
 - **Target unreachable** (SSH connection fails): task marked `failed`,
   workspace status reverts to idle, a clear error surfaces to chat — never
-  a silent hang.
+  a silent hang. An answer to an agent's prompt that can't be sent because
+  of it leaves the task at the prompt: nothing was typed, and the agent may
+  still be waiting.
 - **Agent CLI missing or exiting at once** (LOOM-71): probed for before
   launch and answered with an install offer (§6); if it still exits
   mid-turn, the task is `failed` and the error quotes its last output

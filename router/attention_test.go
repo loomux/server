@@ -292,3 +292,58 @@ func TestDispatch_LoginRequiredNamesTheInstancesSocket(t *testing.T) {
 		t.Errorf("error missing %q: %v", want, err)
 	}
 }
+
+// TestDispatch_AnswerWhileUnreachableKeepsThePrompt: an answer sent while
+// the target can't be reached never got to the pane, so the prompt is
+// still there to answer and the agent waiting at it isn't given up: a
+// failed task's next message would start a fresh agent and kill this one.
+func TestDispatch_AnswerWhileUnreachableKeepsThePrompt(t *testing.T) {
+	ctx := context.Background()
+	store, exec, r, ws := attentionHarness(t)
+	task := stopAtPrompt(t, store, r, ws)
+
+	exec.set(func() { exec.unreachableFor = 1 })
+	_, err := r.Dispatch(ctx, "conv-1", "approve")
+	if class := router.ClassifyError(err); class != registry.ErrorClassTargetUnreachable {
+		t.Fatalf("Dispatch with the target unreachable = %v (class %q), want target_unreachable", err, class)
+	}
+	if n := len(exec.sessionFor(task.TmuxSession).namedKeys); n != 0 {
+		t.Fatalf("%d keys reached the pane", n)
+	}
+	if got, err := store.GetTask(ctx, task.ID); err != nil || got.Status != registry.TaskStatusNeedsAttention || got.Attention == nil {
+		t.Fatalf("task = %+v, %v; want it still waiting at its prompt", got, err)
+	}
+
+	// The target is back: the same answer reaches the same agent.
+	exec.set(func() { exec.fileExists = true })
+	if _, err := r.Dispatch(ctx, "conv-1", "approve"); err != nil {
+		t.Fatalf("the answer sent again: %v", err)
+	}
+	if n := len(exec.sessionFor(task.TmuxSession).namedKeys); n == 0 {
+		t.Error("the answer sent again pressed no key in the waiting agent's pane")
+	}
+	if tasks, err := store.ListTasksByWorkspace(ctx, ws.ID); err != nil || len(tasks) != 1 {
+		t.Errorf("%d tasks, %v; want the one agent", len(tasks), err)
+	}
+}
+
+// TestDispatch_StopWhileAnswerCheckHangs: Stop during an answer's check of
+// an unreachable target still ends the task, as Stop does anywhere else.
+func TestDispatch_StopWhileAnswerCheckHangs(t *testing.T) {
+	store, exec, r, ws := attentionHarness(t)
+	task := stopAtPrompt(t, store, r, ws)
+
+	ctx, cancel := context.WithCancelCause(context.Background())
+	defer cancel(nil)
+	exec.set(func() {
+		exec.unreachableFor = 1
+		exec.onUnreachable = func() { cancel(orchestrator.ErrCancelled) }
+	})
+	if _, err := r.Dispatch(ctx, "conv-1", "approve"); err == nil {
+		t.Fatal("Dispatch = nil, want the check's error")
+	}
+	got, err := store.GetTask(context.Background(), task.ID)
+	if err != nil || got.Status != registry.TaskStatusFailed || got.ErrorClass != registry.ErrorClassCancelled {
+		t.Fatalf("task = %+v, %v; want it failed as cancelled", got, err)
+	}
+}
