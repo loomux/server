@@ -8,7 +8,9 @@ Rule for every adapter: whatever the agent needs from Loomux is passed
 **per launch** (CLI flags, plus the `LOOMUX_*` env vars `router.launchAgent`
 sets). Never edit the target's own agent config (`~/.claude/settings.json`,
 `~/.claude.json`, `~/.codex/config.toml`). Targets can be shared work hosts
-(workhost is one), and that config belongs to the person who uses them.
+(workhost is one), and that config belongs to the person who uses them. The
+one exception is two keys in `~/.claude.json` that Claude Code has no flag
+for: see "Claude Code workspace trust" below.
 
 ## Completion hooks (LOOM-75)
 
@@ -53,7 +55,8 @@ per-tool approval prompt. Its first message was typed in with send-keys
 before the TUI was ready: Claude Code's trust dialog has **"No, exit"**
 pre-selected, so a typed message plus Enter could quit the agent. Each
 adapter now carries a `router.LaunchProfile`. Every part of it is passed
-on the command line, for that launch only:
+on the command line, for that launch only, except Claude Code's workspace
+pre-trust, which writes two keys to `~/.claude.json`:
 
 ```
 <binary> <permission args> <trust args> <completion hook args> -- '<first message>'
@@ -66,7 +69,7 @@ on the command line, for that launch only:
 | Permission args (mode `auto`) | `--permission-mode auto` | `--ask-for-approval on-request --sandbox workspace-write` |
 | Runs without asking | Whatever Claude Code's auto-mode classifier judges routine: edits and ordinary commands. | Commands inside Codex's sandbox: read anywhere, write inside the workspace and temp dirs, **no network**. |
 | Still asks a human | Anything the classifier flags as risky. | Anything the model wants to run outside the sandbox (network, writes elsewhere). |
-| Workspace pre-trust | Before each launch, `hasTrustDialogAccepted` for exactly that workspace path in `~/.claude.json` (see below). | `-c 'projects={"<workspace>"={trust_level="trusted"}}'` for this process. Nothing is written to `~/.codex/config.toml`. |
+| Workspace pre-trust | Before each launch, `hasTrustDialogAccepted` for exactly that workspace path in `~/.claude.json`, and `hasCompletedOnboarding` for the user (see below). | `-c 'projects={"<workspace>"={trust_level="trusted"}}'` for this process. Nothing is written to `~/.codex/config.toml`. |
 | First message | Positional argument after `--`. | Positional argument after `--`. |
 
 **Codex's startup update check.** Codex's TUI checks for a newer release
@@ -101,12 +104,22 @@ trust a folder; trust lives in the user's `~/.claude.json`. Before every
 launch Loomux runs a small Python 3 script on the target
 (`claudeTrustCommand`) that sets `projects["<realpath of the workspace>"]
 .hasTrustDialogAccepted = true`. It keeps every other key, writes
-atomically and keeps the file's mode. This is the one write Loomux makes to
-an agent's own config (approved 2026-10-04 for this narrow purpose). It is
+atomically and keeps the file's mode. This script is the one place Loomux
+writes to an agent's own config. The trust (approved 2026-10-04) is
 scoped to that exact path, never a global trust, and covers both directories
 Loomux creates and existing ones a workspace is attached to. It needs
 `python3` on the target. If it fails, the launch goes ahead and the trust
 dialog shows in the pane.
+
+The same script sets one more key, `hasCompletedOnboarding = true`
+(approved 2026-12-24), on every target. It is not scoped to a path: it
+skips Claude Code's first-run screen (the theme choice) for that user on
+that target, also when they open Claude Code themselves. `claude auth
+login`, which is Loomux's sign-in, doesn't set it, so on a machine where
+nobody has opened Claude Code yet the launch would stop there, and
+Loomux would report a signed-in agent as not signed in. It doesn't hide
+a missing sign-in: Claude Code then answers "Please run /login", which
+Loomux reports. `pre_trust: false` turns off both keys.
 
 **First message on the command line.** Passing the first message as an
 argument removes the send-keys race on turn 1. Turns 2 and later are
@@ -137,7 +150,8 @@ default.
 
 - `permission_args`: replaces the default list. `[]` means no flags (the
   CLI's own interactive default).
-- `pre_trust: false`: drops the trust args. `true` can't add a trust
+- `pre_trust: false`: drops the trust args; for Claude Code, Loomux then
+  writes neither key to `~/.claude.json`. `true` can't add a trust
   mechanism to an agent that has none.
 - `prompt_as_arg`: on or off.
 

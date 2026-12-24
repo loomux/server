@@ -157,9 +157,10 @@ one word), and the adapters in package `agents` set them:
   program).
 
 Both hooks `mkdir -p` the marker's directory first (nothing creates it on
-a target), and do nothing when `LOOMUX_MARKER_PATH` is unset. The user's
-agent config files on the target are never read or written; targets can
-be shared work hosts.
+a target), and do nothing when `LOOMUX_MARKER_PATH` is unset. They never
+read or write the user's agent config files on the target; targets can be
+shared work hosts. (The one thing that does is Claude Code's `TrustCommand`,
+two keys in `~/.claude.json`: see `agents/README.md`.)
 
 ## Launch profiles (LOOM-78)
 

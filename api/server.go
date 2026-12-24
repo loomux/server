@@ -9,6 +9,8 @@ package api
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1887,21 +1889,20 @@ func newStaticHandler(dir func() string) http.HandlerFunc {
 			return
 		}
 		defer f.Close()
-		info, err := f.Stat()
-		if err != nil {
-			http.NotFound(w, r)
-			return
-		}
 		html, err := io.ReadAll(f)
 		if err != nil {
 			http.NotFound(w, r)
 			return
 		}
 		// Revalidated on every load: after a deploy an old index.html
-		// would point at asset hashes that no longer exist.
+		// would point at asset hashes that no longer exist. By its
+		// content, not its date: a rollback serves an older file, which a
+		// browser asking by date would take for unchanged.
 		w.Header().Set("Cache-Control", "no-cache")
 		w.Header().Set("Content-Security-Policy", appCSP(inlineScriptHashes(html)))
-		http.ServeContent(w, r, "index.html", info.ModTime(), bytes.NewReader(html))
+		sum := sha256.Sum256(html)
+		w.Header().Set("ETag", `"`+hex.EncodeToString(sum[:])+`"`)
+		http.ServeContent(w, r, "index.html", time.Time{}, bytes.NewReader(html))
 	}
 	// serveFallback answers a path that isn't a file. Only a client-side
 	// route gets the SPA shell (LOOM-158): a missing asset — anything

@@ -91,6 +91,8 @@ type fakeExecutor struct {
 	// unreachableFor makes the next that many HasSession calls fail as
 	// unreachable (a target that comes back).
 	unreachableFor int
+	// onUnreachable, when set, runs in each call unreachableFor fails.
+	onUnreachable func()
 }
 
 func newFakeExecutor() *fakeExecutor {
@@ -148,6 +150,9 @@ func (e *fakeExecutor) HasSession(ctx context.Context, session string) (bool, er
 	defer e.mu.Unlock()
 	if e.unreachableFor > 0 {
 		e.unreachableFor--
+		if e.onUnreachable != nil {
+			e.onUnreachable()
+		}
 		return false, targets.ErrUnreachable
 	}
 	if e.hasSessionErr != nil {

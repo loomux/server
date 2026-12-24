@@ -852,7 +852,10 @@ Four independent axes:
 
 - **Target unreachable** (SSH connection fails): task marked `failed`,
   workspace status reverts to idle, a clear error surfaces to chat — never
-  a silent hang.
+  a silent hang. An answer to an agent's prompt is different while nothing
+  has been typed: when the check of the agent's session gets no answer, the
+  dispatch fails and the task stays at its prompt, since the agent may
+  still be waiting. A connection lost while typing fails the task.
 - **Agent CLI missing or exiting at once** (LOOM-71): probed for before
   launch and answered with an install offer (§6); if it still exits
   mid-turn, the task is `failed` and the error quotes its last output
@@ -891,9 +894,10 @@ Four independent axes:
   so nothing is left `running` with no explanation. A refusal because a
   human has taken the task over is not a failure. Two exceptions leave the
   task as it is: a turn cut off by server shutdown, for startup
-  reconciliation (LOOM-82) to pick up; and a resumed turn whose session
-  tmux couldn't be asked about (not "gone", LOOM-318), which fails the turn
-  but keeps the task, since its session may still be running. At startup a job left
+  reconciliation (LOOM-82) to pick up; and a resumed turn, or an answer to
+  a prompt, whose session tmux couldn't be asked about (not "gone",
+  LOOM-318), which fails the turn but keeps the task, since its session may
+  still be running. At startup a job left
   mid-turn re-attaches to its agent if the session is still alive (the
   reply is delivered once the agent finishes), and a task whose session
   vanished during the downtime is failed with a reason.

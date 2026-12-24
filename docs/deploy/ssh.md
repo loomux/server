@@ -351,5 +351,5 @@ and they are the two things most likely to be wrong. It would decouple the
 key path from the mount layout, nothing more.
 
 Once SSH works, prepare each target with the operator checklist in
-`targets.md` (agent CLIs and login, one-time Claude Code workspace trust,
-prompt visibility on shared hosts).
+`targets.md` (agent CLIs and login, `python3` for Claude Code's workspace
+trust, prompt visibility on shared hosts).

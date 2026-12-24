@@ -1804,3 +1804,60 @@ func TestAttachInfo_NamesTheInstancesSocket(t *testing.T) {
 		t.Errorf("attach_commands = %+v, want the ssh form running %q", out.AttachCommands, want)
 	}
 }
+
+// TestStaticFileServing_RollbackIndex: index.html is revalidated on every
+// load, and a server rolled back to an older web bundle must answer that
+// with its own page. Validating by the file's date answered 304, since
+// the older bundle's file wasn't modified since the newer one's, and the
+// browser kept the newer page, whose assets are gone.
+func TestStaticFileServing_RollbackIndex(t *testing.T) {
+	bundle := func(html string, at time.Time) string {
+		dir := t.TempDir()
+		p := filepath.Join(dir, "index.html")
+		if err := os.WriteFile(p, []byte(html), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(p, at, at); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+	newer, _, _ := newTestServer(t, api.WithStaticDir(bundle(`<script src="/assets/new.js"></script>`, time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC))))
+	older, _, _ := newTestServer(t, api.WithStaticDir(bundle(`<script src="/assets/old.js"></script>`, time.Date(2026, 11, 26, 10, 0, 0, 0, time.UTC))))
+
+	first, err := http.Get(newer.URL + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	first.Body.Close()
+	// revalidate asks as a browser holding the first answer does.
+	revalidate := func(url string) (int, string) {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodGet, url+"/", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if v := first.Header.Get("Last-Modified"); v != "" {
+			req.Header.Set("If-Modified-Since", v)
+		}
+		if v := first.Header.Get("ETag"); v != "" {
+			req.Header.Set("If-None-Match", v)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		body, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp.StatusCode, string(body)
+	}
+	if code, body := revalidate(older.URL); code != http.StatusOK || !strings.Contains(body, "old.js") {
+		t.Errorf("after a rollback GET / = %d %q, want 200 with the older bundle's page", code, body)
+	}
+	if code, _ := revalidate(newer.URL); code != http.StatusNotModified {
+		t.Errorf("unchanged GET / = %d, want 304", code)
+	}
+}

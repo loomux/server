@@ -127,8 +127,38 @@ func migrate(db *sql.DB) error {
 	if err := goose.SetDialect("sqlite3"); err != nil {
 		return fmt.Errorf("sqlite: set migration dialect: %w", err)
 	}
+	if err := recordMigration41(db); err != nil {
+		return err
+	}
 	if err := goose.Up(db, "migrations"); err != nil {
 		return fmt.Errorf("sqlite: run migrations: %w", err)
+	}
+	return nil
+}
+
+// recordMigration41 records migration 41 if the database already has its
+// changes. 00041 commits its own transaction (it can't run in goose's:
+// foreign keys must be off) and goose records it with a separate write
+// after that, so a process killed between the two leaves it applied but
+// unrecorded. Running it again would fail on the column it adds, at this
+// start and every later one. The column and the table rebuild are in one
+// transaction, so the column says all of it is there. Of the other
+// migrations that commit for themselves, 00013 can run twice, and 00008
+// is older than any release (v0.1.0 shipped with 18).
+func recordMigration41(db *sql.DB) error {
+	// Creates the version table in a new database. Every start's first
+	// access to the file, so its error isn't about migration 41.
+	version, err := goose.EnsureDBVersion(db)
+	if err != nil {
+		return fmt.Errorf("sqlite: read schema version: %w", err)
+	}
+	if version != 40 {
+		return nil
+	}
+	_, err = db.Exec(`INSERT INTO schema_migrations (version_id, is_applied)
+		SELECT 41, 1 WHERE EXISTS (SELECT 1 FROM pragma_table_info('dispatches') WHERE name = 'one_shot')`)
+	if err != nil {
+		return fmt.Errorf("sqlite: record migration 41: %w", err)
 	}
 	return nil
 }

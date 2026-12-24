@@ -324,6 +324,11 @@ func TestClaudeCode_TrustCommandMarksOnlyThatPath(t *testing.T) {
 	if got := projects[other].(map[string]any); got["hasTrustDialogAccepted"] != false || got["allowedTools"] == nil {
 		t.Errorf("another project was changed: %v", got)
 	}
+	// Without it a claude signed in with `claude auth login` alone opens at
+	// its first-run screen, which reads as not signed in.
+	if after["hasCompletedOnboarding"] != true {
+		t.Errorf("hasCompletedOnboarding = %v, want true", after["hasCompletedOnboarding"])
+	}
 	if after["numStartups"] != float64(7) || len(projects) != 2 {
 		t.Errorf("rest of the file changed: %v", after)
 	}
@@ -331,7 +336,7 @@ func TestClaudeCode_TrustCommandMarksOnlyThatPath(t *testing.T) {
 		t.Errorf("file mode = %v, want 0600 kept", info.Mode().Perm())
 	}
 
-	// No ~/.claude.json yet: created with just that trust.
+	// No ~/.claude.json yet: created with just the two keys.
 	home2 := t.TempDir()
 	cmd = exec.Command("sh", "-c", agents.ClaudeCode().Profile.TrustCommand(ws))
 	cmd.Env = append(os.Environ(), "HOME="+home2)
@@ -339,7 +344,7 @@ func TestClaudeCode_TrustCommandMarksOnlyThatPath(t *testing.T) {
 		t.Fatalf("trust command (no file): %v\n%s", err, out)
 	}
 	data, _ = os.ReadFile(filepath.Join(home2, ".claude.json"))
-	if !strings.Contains(string(data), "hasTrustDialogAccepted") {
+	if s := string(data); !strings.Contains(s, "hasTrustDialogAccepted") || !strings.Contains(s, `"hasCompletedOnboarding": true`) {
 		t.Errorf("new ~/.claude.json = %s", data)
 	}
 }
