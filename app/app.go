@@ -375,6 +375,11 @@ func (a *App) Close() error {
 		cancel()
 		_ = a.dispatches.Shutdown(ctx)
 	}
+	if a.plugins != nil {
+		// Before their context ends, or a boot check cut short would be
+		// recorded as the plugin's failure.
+		a.plugins.Stopping()
+	}
 	if a.stopReaper != nil {
 		a.stopReaper()
 		<-a.reaperDone

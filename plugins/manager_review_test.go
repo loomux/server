@@ -280,3 +280,40 @@ func TestManagerReplacedSecretStillScrubbed(t *testing.T) {
 		t.Errorf("the old value should be redacted in place: %q", cf.Reason)
 	}
 }
+
+// A plugin frozen solid takes two StopTimeouts to stop (one for the
+// shutdown call, one before the kill). Its failure is recorded all the
+// same, or a dead plugin stays listed as installed. The stop here is as
+// slow as a real one, so this runs beside the other tests.
+func TestManagerFrozenPluginFailureIsRecorded(t *testing.T) {
+	t.Parallel()
+	m, store, _ := newManager(t)
+	m.InstanceOptions = func(o *plugins.InstanceOptions) {
+		o.CallTimeout = 3 * time.Second
+		o.StopTimeout = 8 * time.Second
+	}
+	pidDir := t.TempDir()
+	v := install(t, m, "frozen", map[string]any{"pid_dir": pidDir})
+	pids := livePIDs(t, pidDir)
+	if len(pids) != 1 {
+		t.Fatalf("%d plugin processes, want 1", len(pids))
+	}
+	if err := syscall.Kill(pids[0], syscall.SIGSTOP); err != nil {
+		t.Fatal(err)
+	}
+	_, err := m.Check(context.Background(), v.ID)
+	var cf *plugins.CheckFailedError
+	if !errors.As(err, &cf) {
+		t.Errorf("Check = %v, want *CheckFailedError", err)
+	}
+	row, err := store.GetPlugin(context.Background(), v.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row.Status != registry.PluginStatusError || !strings.HasPrefix(row.StatusReason, "check: ") {
+		t.Errorf("row = %s (%q), want error with the check's reason", row.Status, row.StatusReason)
+	}
+	if n := len(livePIDs(t, pidDir)); n != 0 {
+		t.Errorf("%d plugin process(es) left", n)
+	}
+}

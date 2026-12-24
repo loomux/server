@@ -42,8 +42,12 @@ var MinHostVersion string
 
 // Modes the "mode" setting selects.
 const (
-	ModeOK                 = "ok"
-	ModeCrashOnCheck       = "crash_on_check"
+	ModeOK           = "ok"
+	ModeCrashOnCheck = "crash_on_check"
+	// ModePendingCheck: the first two checks have no verdict yet (not OK,
+	// only a warning), the third is OK. ModePendingForever never has one.
+	ModePendingCheck       = "pending_check"
+	ModePendingForever     = "pending_forever"
 	ModeHangOnCheck        = "hang_on_check"
 	ModeExitAfterConfigure = "exit_after_configure"
 	// ModeLeakToken makes the plugin misbehave the way the host must
@@ -75,6 +79,7 @@ type Plugin struct {
 	Stderr func(line string)
 
 	mu        sync.Mutex
+	checks    int
 	mode      string
 	token     string
 	prevToken string
@@ -174,8 +179,16 @@ func (p *Plugin) Configure(ctx context.Context, cp protocol.ConfigureParams) err
 func (p *Plugin) Check(ctx context.Context) (protocol.CheckResult, error) {
 	p.mu.Lock()
 	mode, token, prev := p.mode, p.token, p.prevToken
+	p.checks++
+	checks := p.checks
 	p.mu.Unlock()
 	switch mode {
+	case ModePendingCheck, ModePendingForever:
+		if mode == ModePendingForever || checks < 3 {
+			return protocol.CheckResult{Problems: []protocol.Problem{{
+				Code: "pending", Severity: protocol.SeverityWarning, Message: "still looking; check again",
+			}}}, nil
+		}
 	case ModeCrashOnCheck:
 		p.Exit(3)
 	case ModeHangOnCheck:
