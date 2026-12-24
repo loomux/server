@@ -62,8 +62,8 @@ type LaunchProfile struct {
 // PermissionArgs slice means "no permission flags at all").
 type ProfileOverride struct {
 	PermissionArgs *[]string `json:"permission_args,omitempty"`
-	// PreTrust false drops the profile's TrustArgs. true keeps them; it
-	// can't add a trust mechanism to a CLI that has none.
+	// PreTrust false drops the profile's TrustArgs and TrustCommand. true
+	// keeps them; it can't add a trust mechanism to a CLI that has none.
 	PreTrust    *bool `json:"pre_trust,omitempty"`
 	PromptAsArg *bool `json:"prompt_as_arg,omitempty"`
 }

@@ -55,7 +55,8 @@ per-tool approval prompt. Its first message was typed in with send-keys
 before the TUI was ready: Claude Code's trust dialog has **"No, exit"**
 pre-selected, so a typed message plus Enter could quit the agent. Each
 adapter now carries a `router.LaunchProfile`. Every part of it is passed
-on the command line, for that launch only:
+on the command line, for that launch only, except Claude Code's workspace
+pre-trust, which writes two keys to `~/.claude.json`:
 
 ```
 <binary> <permission args> <trust args> <completion hook args> -- '<first message>'
@@ -149,7 +150,8 @@ default.
 
 - `permission_args`: replaces the default list. `[]` means no flags (the
   CLI's own interactive default).
-- `pre_trust: false`: drops the trust args. `true` can't add a trust
+- `pre_trust: false`: drops the trust args; for Claude Code, Loomux then
+  writes neither key to `~/.claude.json`. `true` can't add a trust
   mechanism to an agent that has none.
 - `prompt_as_arg`: on or off.
 
