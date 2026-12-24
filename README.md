@@ -9,8 +9,10 @@ and you can attach to the live session whenever you want.
 
 Self-hosted and MIT-licensed. Not to be confused with loomux.dev, an unrelated commercial product.
 
-<!-- LOOM-310: the demo GIF and screenshots go here (a chat routing a task to a machine, the Approve / Deny /
-Reply card, the same session in tmux). -->
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/chat-dark.png">
+  <img alt="A new conversation in the Loomux web client. The message, not sent yet, reads: In the todo-api repo on demo-1, make the failing test pass. Run the tests before you finish." src="docs/media/chat-light.png" width="100%">
+</picture>
 
 ## What it is
 
@@ -34,6 +36,14 @@ message to the one already running, and the answer comes back into the conversat
   environment at launch, never on a command line.
 - **Verifiable images.** The server and agent images carry GitHub build-provenance attestations, and each
   release names its image digests.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/policy-dark.png">
+  <img alt="A machine's settings in the web client: what may run there, whether new work asks first, the agents' permission mode (Agent default), and what the router models see (Nothing)." src="docs/media/policy-light.png" width="100%">
+</picture>
+
+*One machine's policy. Here the router models see none of the agents' output; on a personal
+machine the default is everything.*
 
 ## What it isn't
 
