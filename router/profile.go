@@ -26,8 +26,10 @@ type LaunchProfile struct {
 	// TrustCommand, if set, returns a shell command that marks exactly
 	// workspaceDir as trusted in the agent's own config on the target. It
 	// runs before every launch, for a CLI with no per-launch way to do it
-	// (Claude Code). It persists, so it must touch only that one path:
-	// never a global "trust all" (user decision 2026-10-04).
+	// (Claude Code). It persists, so it must trust only that one path:
+	// never a global "trust all" (user decision 2026-10-04). The one other
+	// thing it may write is that the CLI's first-run screen is done, which
+	// is per user, not per path (approved 2026-12-24).
 	TrustCommand func(workspaceDir string) string
 	// PermissionModes maps each registry.PermissionMode* name to this
 	// CLI's flags for it, so a target can pick one (Target.PermissionMode).

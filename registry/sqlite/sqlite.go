@@ -128,7 +128,7 @@ func migrate(db *sql.DB) error {
 		return fmt.Errorf("sqlite: set migration dialect: %w", err)
 	}
 	if err := recordMigration41(db); err != nil {
-		return fmt.Errorf("sqlite: record migration 41: %w", err)
+		return err
 	}
 	if err := goose.Up(db, "migrations"); err != nil {
 		return fmt.Errorf("sqlite: run migrations: %w", err)
@@ -146,17 +146,21 @@ func migrate(db *sql.DB) error {
 // migrations that commit for themselves, 00013 can run twice, and 00008
 // is older than any release (v0.1.0 shipped with 18).
 func recordMigration41(db *sql.DB) error {
-	// Creates the version table in a new database.
+	// Creates the version table in a new database. Every start's first
+	// access to the file, so its error isn't about migration 41.
 	version, err := goose.EnsureDBVersion(db)
 	if err != nil {
-		return err
+		return fmt.Errorf("sqlite: read schema version: %w", err)
 	}
 	if version != 40 {
 		return nil
 	}
 	_, err = db.Exec(`INSERT INTO schema_migrations (version_id, is_applied)
 		SELECT 41, 1 WHERE EXISTS (SELECT 1 FROM pragma_table_info('dispatches') WHERE name = 'one_shot')`)
-	return err
+	if err != nil {
+		return fmt.Errorf("sqlite: record migration 41: %w", err)
+	}
+	return nil
 }
 
 // Close closes the underlying database connection.

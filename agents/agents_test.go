@@ -336,7 +336,7 @@ func TestClaudeCode_TrustCommandMarksOnlyThatPath(t *testing.T) {
 		t.Errorf("file mode = %v, want 0600 kept", info.Mode().Perm())
 	}
 
-	// No ~/.claude.json yet: created with just that trust.
+	// No ~/.claude.json yet: created with just the two keys.
 	home2 := t.TempDir()
 	cmd = exec.Command("sh", "-c", agents.ClaudeCode().Profile.TrustCommand(ws))
 	cmd.Env = append(os.Environ(), "HOME="+home2)
@@ -344,7 +344,7 @@ func TestClaudeCode_TrustCommandMarksOnlyThatPath(t *testing.T) {
 		t.Fatalf("trust command (no file): %v\n%s", err, out)
 	}
 	data, _ = os.ReadFile(filepath.Join(home2, ".claude.json"))
-	if !strings.Contains(string(data), "hasTrustDialogAccepted") {
+	if s := string(data); !strings.Contains(s, "hasTrustDialogAccepted") || !strings.Contains(s, `"hasCompletedOnboarding": true`) {
 		t.Errorf("new ~/.claude.json = %s", data)
 	}
 }

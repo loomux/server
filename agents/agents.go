@@ -8,7 +8,8 @@
 // flags and the LOOMUX_* env vars router.launchAgent sets — never by
 // editing the target's own agent config (~/.claude/settings.json,
 // ~/.codex/config.toml). Targets can be shared work hosts whose agent
-// config belongs to their user (LOOM-75).
+// config belongs to their user (LOOM-75). The one exception is the two
+// keys in ~/.claude.json that claudeTrustScript sets.
 package agents
 
 import (
